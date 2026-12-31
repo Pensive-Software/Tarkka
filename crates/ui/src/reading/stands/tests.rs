@@ -78,15 +78,12 @@ fn a_merged_one_says_by_whom_and_when() {
     let mut full = discussed();
     full.pull.state = PullRequestState::Merged;
     full.merged = Some(MergedBy {
-        name: full.me.clone(),
-        at: as_of() - Duration::from_secs(20),
-    });
-    assert_eq!(note(&full), "By you, just now");
-    full.merged = Some(MergedBy {
         name: "ragna".into(),
         at: as_of() - Duration::from_secs(2 * 3600),
     });
-    assert_eq!(note(&full), "By ragna, 2h ago");
+    assert_eq!(stands(&full, as_of()), ("Merged", None));
+    let (by, when) = merged(&full, as_of()).unwrap();
+    assert_eq!((by.as_ref(), when.as_str()), ("ragna", "2h ago"));
 }
 
 #[test]
@@ -95,7 +92,7 @@ fn a_draft_and_one_you_may_not_merge_say_nothing_of_merging() {
     full.mergeable = None;
     assert_eq!(stands(&full, as_of()), ("Open", None));
     full.change(StateChange::ConvertToDraft);
-    assert_eq!(stands(&full, as_of()).0, "Draft");
+    assert_eq!(stands(&full, as_of()), ("Draft", None));
 }
 
 #[test]

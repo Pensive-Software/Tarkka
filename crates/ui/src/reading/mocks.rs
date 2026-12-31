@@ -194,7 +194,7 @@ fn merge(full: &mut PullRequest) {
     full.mergeable = None;
     full.merged = Some(MergedBy {
         name: full.me.clone(),
-        at: fixtures::as_of(),
+        at: fixtures::as_of() - Duration::from_secs(2 * 60 * 60),
     });
 }
 

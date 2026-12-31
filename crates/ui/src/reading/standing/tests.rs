@@ -1,8 +1,8 @@
 use gpui::{TestAppContext, size};
 use model::{
-    Block, ForgeBackend as _, ForgeProblem, MergeQueue, Mergeable, PullRequest, PullRequestState,
-    QueuePlace, StateChange,
-    fixtures::{FailingRead, pull_requests},
+    Block, ForgeBackend as _, ForgeProblem, MergeQueue, Mergeable, MergedBy, PullRequest,
+    PullRequestState, QueuePlace, StateChange,
+    fixtures::{FailingRead, as_of, pull_requests},
 };
 
 use crate::{
@@ -68,6 +68,21 @@ fn what_s_in_the_way_never_goes_behind_the_button(cx: &mut TestAppContext) {
     let note = page.cx.debug_bounds("stands-note").unwrap();
     let button = page.cx.debug_bounds("button:Merge").unwrap();
     assert!(note.right() <= button.left());
+}
+
+#[gpui::test]
+fn a_merged_one_shows_who_merged_it_beside_the_word(cx: &mut TestAppContext) {
+    let merged = |full: &mut PullRequest| {
+        full.pull.state = PullRequestState::Merged;
+        full.mergeable = None;
+        full.merged = Some(MergedBy {
+            name: "ragna".into(),
+            at: as_of(),
+        });
+    };
+    let mut page = Shown::with(merged, cx);
+    assert!(page.has("stands:Merged") && page.has("merged-by:ragna"));
+    assert!(!page.has("stands-note"));
 }
 
 #[gpui::test]

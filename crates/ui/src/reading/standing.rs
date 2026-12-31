@@ -1,7 +1,9 @@
 //! Where a pull request stands, such as a draft, with the button that takes it further, a menu of
 //! what else can be done to it, and the question before some of that.
 
-use components::{Button, Icon, IconName, MenuAction, SplitButton, WarningDialog};
+use components::{
+    Avatar, Button, Icon, IconName, MenuAction, SplitButton, WarningDialog, text_tooltip,
+};
 use gpui::{AnyElement, App, Context, Div, FontWeight, SharedString, Window, div, prelude::*};
 use model::{
     Asked, CheckState, Mergeable, PullRequest, PullRequestState, PullRequestSummary, QueuePlace,
@@ -15,7 +17,7 @@ use super::{
     facts::ROW,
     pull_request::PullRequestPage,
     saving::why_not,
-    stands::{above, others, stands},
+    stands::{above, merged, others, stands},
 };
 use crate::{
     popover::{self, ClosePopover, Popover, PopoverHost},
@@ -137,7 +139,22 @@ impl ReadingView {
     /// `lay_out` places the word and what it leaves out.
     fn state(&self, full: &PullRequest, lay_out: impl FnOnce(Div) -> Div, cx: &App) -> Div {
         let colors = &cx.theme().colors;
-        let (state, note) = stands(full, self.projects.read(cx).now());
+        let now = self.projects.read(cx).now();
+        let (state, note) = stands(full, now);
+        let merged = merged(full, now).map(|(by, when)| {
+            let name = if *by == full.me { "you" } else { by };
+            div()
+                .id("merged-by")
+                .debug_selector(|| format!("merged-by:{by}"))
+                .flex()
+                .items_center()
+                .gap(dp(6.))
+                .typeset(cx.density().small)
+                .text_color(colors.text_faint)
+                .tooltip(text_tooltip(format!("Merged by {name}").into()))
+                .child(Avatar::new(by.clone()).small())
+                .child(when)
+        });
         let sized = |icon: Icon| icon.size(IconSize::Medium).into_any_element();
         let mark = match (full.queued(), full.mergeable) {
             (Some(QueuePlace { checking: true, .. }), _) => {
@@ -157,10 +174,18 @@ impl ReadingView {
             .h(cx.density().body.line_height)
             .child(mark);
         let word = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_x(GAP)
             .max_w_full()
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(colors.text_strong)
-            .child(state);
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(colors.text_strong)
+                    .child(state),
+            )
+            .children(merged);
         let note = note.map(|note| {
             div()
                 .debug_selector(|| "stands-note".into())

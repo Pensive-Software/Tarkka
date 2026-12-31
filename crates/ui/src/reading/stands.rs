@@ -2,6 +2,7 @@
 
 use std::time::SystemTime;
 
+use gpui::SharedString;
 use model::{
     Block, Mergeable, PullRequest, PullRequestState, PullRequestSummary, QueuePlace, UnderBlock,
     merging_before,
@@ -12,16 +13,16 @@ use crate::age::{about, ago};
 /// More pull requests than this are counted instead of named.
 const MOST_NAMED: usize = 3;
 
-/// Such as "Merged", with what that word leaves out.
+/// Such as "Ready to merge", with what those words leave out. [`merged`] has it for a merged one.
 pub(super) fn stands(full: &PullRequest, now: SystemTime) -> (&'static str, Option<String>) {
     if let Some(place) = full.queued() {
         return ("In the merge queue", in_queue(place));
     }
     let dropped = || dropped(full, now);
     match (full.pull.state, full.mergeable) {
-        (PullRequestState::Merged, _) => ("Merged", merged(full, now)),
-        (PullRequestState::Closed, _) => ("Closed", Some("Not merged".into())),
-        _ if full.pull.draft => ("Draft", Some("Not up for review yet".into())),
+        (PullRequestState::Merged, _) => ("Merged", None),
+        (PullRequestState::Closed, _) => ("Closed", None),
+        _ if full.pull.draft => ("Draft", None),
         (_, None) => ("Open", dropped()),
         (_, Some(Mergeable::Unknown)) => (
             "Open",
@@ -63,13 +64,10 @@ fn dropped(full: &PullRequest, now: SystemTime) -> Option<String> {
     })
 }
 
-fn merged(full: &PullRequest, now: SystemTime) -> Option<String> {
+/// Who merged it, and how long ago.
+pub(super) fn merged(full: &PullRequest, now: SystemTime) -> Option<(&SharedString, String)> {
     let merged = full.merged.as_ref()?;
-    let by = match merged.name == full.me {
-        true => "you",
-        false => &merged.name,
-    };
-    Some(format!("By {by}, {}", ago(now, merged.at)))
+    Some((&merged.name, ago(now, merged.at)))
 }
 
 fn ready(full: &PullRequest) -> Option<String> {
