@@ -31,7 +31,7 @@ pub(super) struct Search {
 
 pub(super) struct Found {
     /// Lowered.
-    words: Vec<String>,
+    pub words: Vec<String>,
     pub shas: Vec<SharedString>,
     /// How many commits were looked through.
     of: usize,
@@ -149,10 +149,6 @@ impl ChangesPanel {
                 let Some(search) = &mut this.search else {
                     return;
                 };
-                let before = search.found.as_ref();
-                if before.is_none_or(|before| before.words != found.words) {
-                    this.timeline.scroll_to_top();
-                }
                 search.found = Some(Arc::new(found));
                 cx.notify();
             })

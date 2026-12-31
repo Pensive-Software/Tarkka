@@ -370,3 +370,39 @@ fn a_search_reads_again_once_more_is_typed_after_a_failure(cx: &mut TestAppConte
     window.type_text("caret");
     assert!(window.shows(&format!("commit:{FAR_BACK}")));
 }
+
+#[gpui::test]
+fn a_search_starts_at_its_first_commit_and_leaves_the_list_where_it_was(cx: &mut TestAppContext) {
+    let mut app = App::new(cx);
+    let mut window = app.open_changes(TARKKA);
+    window.resize(1000., 400.);
+    let newest = format!("commit:{}", app.changes(TARKKA_ROOT).commits[0].title);
+    window.scroll("row:row.rs", 3.);
+    let unsearched = window.bounds(&newest);
+
+    window.press(Key::SearchCommits);
+    // Every commit has it.
+    window.type_text("e");
+    let first = window.bounds(&newest);
+    window.type_text("zzz");
+    assert!(!window.shows(&newest));
+    for _ in 0.."zzz".len() {
+        window.press(Key::Backspace);
+    }
+    assert_eq!(window.bounds(&newest), first);
+    window.type_text("zzz");
+    window.press(Key::Dismiss);
+    assert_eq!(window.bounds(&newest), unsearched);
+}
+
+#[gpui::test]
+fn escape_leaves_a_search_that_isnt_showing(cx: &mut TestAppContext) {
+    let mut window = App::new(cx).open_changes(TARKKA);
+    window.press(Key::SearchCommits);
+    window.click("rail:Files");
+    window.press(Key::Dismiss);
+    window.click("rail:Changes");
+    assert!(window.shows("icon-button:Close search"));
+    window.press(Key::Dismiss);
+    assert!(!window.shows("icon-button:Close search"));
+}

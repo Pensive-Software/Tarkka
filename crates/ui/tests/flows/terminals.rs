@@ -285,3 +285,15 @@ fn ending_a_terminal_from_the_menu_closes_its_tab(cx: &mut TestAppContext) {
     assert_eq!(terminals(&mut window), (1, Some(0)));
     assert!(one_terminal_tab(&mut window), "its tab stayed");
 }
+
+#[gpui::test]
+fn escape_goes_to_a_focused_terminal_and_not_to_an_open_search(cx: &mut TestAppContext) {
+    let (app, mut window) = with_terminals(cx);
+    window.press(Key::SearchCommits);
+    window.click("terminal");
+    assert!(window.focus_is_in(Area::Terminal));
+    window.press(Key::Dismiss);
+    assert!(window.shows("icon-button:Close search"));
+    let screens = app.terminal_screens(TARKKA_ROOT).concat();
+    assert_eq!(screens.matches("^[").count(), 1);
+}

@@ -81,7 +81,8 @@ pub(crate) fn bind_keys(cx: &mut App) {
         key_binding("secondary-p", FilterFiles, Some(CONTEXT), cx),
         key_binding("secondary-alt-b", ToggleBlame, Some(CONTEXT), cx),
         key_binding("secondary-f", SearchCommits, Some(CONTEXT), cx),
-        key_binding("escape", Disarm, Some(CONTEXT), cx),
+        // A program in a terminal gets its Esc.
+        key_binding("escape", Disarm, Some("ProjectView && !Terminal"), cx),
     ]);
     files_panel::new_file::bind_keys(cx);
     conflict_screen::bind_keys(cx);
@@ -545,8 +546,9 @@ impl ProjectView {
     }
 
     fn disarm(&mut self, _: &Disarm, window: &mut Window, cx: &mut Context<Self>) {
+        let shows = self.panel(cx) == Panel::Changes;
         let stopped = (self.changes_panel).update(cx, |panel, cx| {
-            panel.disarm_abort(cx) || panel.close_search(window, cx)
+            panel.disarm_abort(cx) || shows && panel.close_search(window, cx)
         });
         if !stopped {
             cx.propagate();

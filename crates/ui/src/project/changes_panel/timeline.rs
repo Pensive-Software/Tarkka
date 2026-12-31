@@ -149,7 +149,20 @@ impl ChangesPanel {
         let was = self.timeline.inputs.as_ref();
         self.timeline.follow |= was.is_some_and(|was| was.layout != layout);
         let items = timeline_items(changes, &inputs);
-        splice_keyed(&self.timeline.list, &self.timeline.items, &items);
+        let searched = |inputs: &TimelineInputs| inputs.found.as_ref().map(|it| it.words.clone());
+        let (before, now) = (was.and_then(searched), searched(&inputs));
+        if before == now {
+            splice_keyed(&self.timeline.list, &self.timeline.items, &items);
+        } else {
+            self.timeline.scroll.stop();
+            if before.is_none() {
+                self.timeline.unsearched_at = self.timeline.list.logical_scroll_top();
+            }
+            self.timeline.list.reset(items.len());
+            if now.is_none() {
+                self.timeline.list.scroll_to(self.timeline.unsearched_at);
+            }
+        }
         self.timeline.items = items;
         self.timeline.inputs = Some(inputs);
     }
@@ -693,6 +706,8 @@ pub(super) struct Timeline {
     /// What `items` came from, to lay them out again only when it changes.
     inputs: Option<TimelineInputs>,
     measured_at: Option<RowMetrics>,
+    /// Where it was scrolled to when a search took its place.
+    unsearched_at: ListOffset,
     /// Brings the file being read into view.
     pub(super) follow: bool,
 }
@@ -706,13 +721,9 @@ impl Timeline {
             items: Vec::new(),
             inputs: None,
             measured_at: None,
+            unsearched_at: ListOffset::default(),
             follow: false,
         }
-    }
-
-    pub(super) fn scroll_to_top(&self) {
-        self.scroll.stop();
-        self.list.scroll_to(ListOffset::default());
     }
 }
 
