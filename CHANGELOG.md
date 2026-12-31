@@ -2,6 +2,41 @@
 
 What each version changes, for the people who use Tarkka. The Update button shows a version's section before it's installed.
 
+## 0.1.3
+
+**New on pull requests**
+
+- Merge a pull request from its overview, along with the ones under it in its stack. `M` opens the form, where you pick how to merge and edit the message.
+- The overview says whether a pull request can merge and, if not, what's in the way.
+- If the branch has a merge queue, merging adds the pull request to it. You can see its place and take it out again, and Tarkka tells you if it's dropped.
+- Convert a pull request to a draft, mark it as ready, close it or reopen it.
+- A stacked pull request lists its whole stack over its files. `]` and `[` go up and down the stack.
+- You can review a pull request that changes no files.
+
+**New for files**
+
+- Right-click a file or folder to show it in File Explorer, Finder or your Linux file manager.
+
+**Changed**
+
+- A pull request's checks and reviewers are beside its text, or under its title in a small window. Everyone asked for a review is listed by name.
+- The Review button is now called Submit review and stands out more.
+- Merged pull requests have a purple icon, and closed ones a red one.
+- The Newest button is gone from a pull request's conversation.
+- A file with no changes shows whole beside the Changes panel, instead of folded.
+- Staged files and settled conflicts have a plain filled circle, without a check in it.
+- The Changes panel refreshes much faster in big repositories.
+
+**Fixed**
+
+- Trying again to save a line comment no longer posts it twice if your review was already sent from somewhere else.
+- A reply says that it was sent, or why it wasn't, even after its thread couldn't be resolved.
+- The button says "Save" when you edit a comment or reply, not "Add comment" or "Add reply".
+- The mouse wheel scrolls the page with the pointer on a pinned title, a comment box or anything else that floats over it.
+- The Files panel no longer keeps a new file you discarded.
+- The cursor stays in view when you switch a folded file to File or Plain.
+- The seconds on a closed terminal's toast count down.
+
 ## 0.1.2
 
 **Changed**
