@@ -99,6 +99,49 @@ opt-level = 2
 [profile.dev.package.windows]
 opt-level = 0
 
+# The website's demo, which is downloaded on each visit, so it's built small. What draws a frame is
+# built fast, or frames take about twice as long. Building all of it fast adds 6 MB for no gain.
+[profile.website]
+inherits = "release"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+
+[profile.website.package.components]
+opt-level = 3
+
+[profile.website.package.gpui]
+opt-level = 3
+
+[profile.website.package.gpui_platform_web]
+opt-level = 3
+
+[profile.website.package.gpui_refineable]
+opt-level = 3
+
+[profile.website.package.gpui_renderer_wgpu]
+opt-level = 3
+
+[profile.website.package.gpui_shared_string]
+opt-level = 3
+
+[profile.website.package.gpui_sum_tree]
+opt-level = 3
+
+[profile.website.package.gpui_util]
+opt-level = 3
+
+[profile.website.package.ropey]
+opt-level = 3
+
+[profile.website.package.smallvec]
+opt-level = 3
+
+[profile.website.package.taffy]
+opt-level = 3
+
 # Opt-in full debug info for Tarkka and its dependencies, unoptimized so a
 # debugger can step through them. See CONTRIBUTING.md.
 [profile.debug-deps]

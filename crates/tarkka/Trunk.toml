@@ -3,6 +3,8 @@
 
 [build]
 target = "index.html"
+# Adds the sample projects and the mock browser. `script/website-demo` asks for more.
+features = ["demo"]
 dist = "../../target/web"
 
 [watch]
