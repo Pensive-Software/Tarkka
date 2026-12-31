@@ -41,7 +41,7 @@ impl ChangesPanel {
     }
 
     /// Has `message` ready to commit with, unless something else is typed.
-    fn offer_message(&mut self, offered: SharedString, cx: &mut Context<Self>) {
+    pub(super) fn offer_message(&mut self, offered: SharedString, cx: &mut Context<Self>) {
         self.message.update(cx, |message, cx| {
             if message.text().to_string().is_empty() {
                 message.set_text_from_top(offered, cx)
@@ -137,17 +137,29 @@ impl ChangesPanel {
         let abort = match in_progress {
             InProgress::Merge(_) => Projects::abort_merge,
             InProgress::Rebase(_) => Projects::abort_rebase,
+            InProgress::Settling(_) if self.worktree.state.read(cx).abortable().is_some() => {
+                Projects::undo_revert
+            }
             InProgress::Settling(_) => return,
         };
         let merging = self.worktree.changes(cx).merging().cloned();
-        let done = move |this: &mut Self, (), cx: &mut Context<Self>| {
-            // The message a merge offered goes with it.
-            match merging.is_some_and(|it| it.message == *this.message.read(cx).text()) {
-                true => this.committed(cx),
-                false => cx.emit(ChangesEvent::UncommittedTaken),
-            }
-        };
+        let offered = merging.map(|it| it.message);
+        let offered = offered.or_else(|| self.revert_message(cx));
+        let done =
+            move |this: &mut Self, (), cx: &mut Context<Self>| this.withdraw_message(offered, cx);
         self.run_git(Control::Abort, abort, done, cx);
+    }
+
+    /// Empties the commit box of the message that something `offered` before it was taken back.
+    pub(super) fn withdraw_message(
+        &mut self,
+        offered: Option<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        match offered.is_some_and(|offered| offered == *self.message.read(cx).text()) {
+            true => self.committed(cx),
+            false => cx.emit(ChangesEvent::UncommittedTaken),
+        }
     }
 
     /// What's left to finish, or `None` when there's nothing or the window has to ask for trust

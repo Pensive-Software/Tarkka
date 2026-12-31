@@ -25,10 +25,12 @@ pub enum GitWork {
     AbortMerge,
     AbortRebase,
     EndSettling,
+    Revert,
+    AbortRevert,
 }
 
 impl GitWork {
-    pub const ALL: [GitWork; 12] = [
+    pub const ALL: [GitWork; 14] = [
         GitWork::Fetch,
         GitWork::Pull,
         GitWork::Push,
@@ -41,6 +43,8 @@ impl GitWork {
         GitWork::AbortMerge,
         GitWork::AbortRebase,
         GitWork::EndSettling,
+        GitWork::Revert,
+        GitWork::AbortRevert,
     ];
 
     /// Whether it talks to the remotes, which two at once of in one repository can make fail.
@@ -61,7 +65,9 @@ impl GitWork {
             | GitWork::ApplyStash
             | GitWork::ContinueRebase
             | GitWork::AbortMerge
-            | GitWork::AbortRebase => Touches::Files,
+            | GitWork::AbortRebase
+            | GitWork::Revert
+            | GitWork::AbortRevert => Touches::Files,
         }
     }
 
@@ -79,6 +85,8 @@ impl GitWork {
             GitWork::AbortMerge => "Couldn't abort the merge",
             GitWork::AbortRebase => "Couldn't abort the rebase",
             GitWork::EndSettling => "Couldn't finish",
+            GitWork::Revert => "Couldn't revert",
+            GitWork::AbortRevert => "Couldn't abort the revert",
         }
     }
 
@@ -96,6 +104,8 @@ impl GitWork {
             GitWork::AbortMerge => "aborting a merge",
             GitWork::AbortRebase => "aborting a rebase",
             GitWork::EndSettling => "finishing the conflicts",
+            GitWork::Revert => "reverting a commit",
+            GitWork::AbortRevert => "aborting a revert",
         }
     }
 
@@ -110,8 +120,9 @@ impl GitWork {
             GitWork::ApplyStash => "Applied",
             GitWork::DropStash => "Dropped",
             GitWork::ContinueRebase => "Rebased",
-            GitWork::AbortMerge | GitWork::AbortRebase => "Aborted",
+            GitWork::AbortMerge | GitWork::AbortRebase | GitWork::AbortRevert => "Aborted",
             GitWork::EndSettling => "Settled",
+            GitWork::Revert => "Reverted",
         }
     }
 }

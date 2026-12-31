@@ -126,11 +126,13 @@ pub enum Control {
     Fetch,
     Pull,
     Push,
-    /// Stands where Pull does while a merge or a rebase is left to finish.
+    /// Stands where Pull does while a merge, a rebase or a revert is left to finish.
     Abort,
     /// Continues a rebase too, while one is left to finish.
     Commit,
     StageAll,
+    /// On the row of the commit being reverted.
+    Revert,
     Stash,
     /// The Stashed row's Pop, where what's done to any stash reports.
     Stashed(StashVerb),
@@ -147,6 +149,7 @@ impl Control {
             Control::Abort => "Abort",
             Control::Commit => "Commit",
             Control::StageAll => "Stage all",
+            Control::Revert => "Revert",
             Control::Stash => "Stash",
             Control::Stashed(verb) => verb.name(),
             Control::NewFile => "New file",
@@ -461,6 +464,12 @@ impl ProjectView {
                 (self.main_view).update(cx, |main_view, cx| main_view.show_changes_unless_file(cx))
             }
             ChangesEvent::CommitUndone(sha) => self.close_undone_commit(sha, cx),
+            ChangesEvent::Reverted => {
+                (self.changes_panel).update(cx, |panel, cx| panel.close_search(window, cx));
+                (self.main_view).update(cx, |main_view, cx| {
+                    main_view.open_page(&Source::Uncommitted, cx);
+                });
+            }
             ChangesEvent::Answered => self.show_panel(Panel::Changes, cx),
         }
     }

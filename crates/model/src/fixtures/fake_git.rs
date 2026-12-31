@@ -6,6 +6,7 @@ mod leftovers;
 mod pull_requests;
 mod rebase;
 mod removal;
+mod revert;
 mod worktree;
 
 use std::{
@@ -27,9 +28,9 @@ use crate::{
     Base, Blame, Blamed, Branch, ChangedFile, Changes, Checkout, Commit, CommitChanges, Comparison,
     ConflictSide, ConflictSides, Earlier, FileSource, FileVersions, FixtureGap, FolderContents,
     GitBackend, GitProblem, Head, InProgress, LeftBy, Loss, Merged, Popped, Prompts,
-    PullRequestCommits, Rebasing, Reconcile, RemoteBranch, Repository, Restore, Restored, Source,
-    Stash, TomlFile, Tracking, Trust, Unmerged, Upstream, Version, Worktree, WorktreeFiles, clock,
-    git_order,
+    PullRequestCommits, Rebasing, Reconcile, RemoteBranch, Repository, Restore, Restored, Reverted,
+    Source, Stash, TomlFile, Tracking, Trust, Unmerged, Upstream, Version, Worktree, WorktreeFiles,
+    clock, git_order,
 };
 pub(super) use rebase::BeforeRebase;
 pub(super) use worktree::{ConflictStages, Described, FakeWorktree, Recorded, SetAside, Tree, set};
@@ -637,7 +638,7 @@ impl FakeGit {
     /// A sha no commit or stash has had, starting with `prefix`.
     fn new_sha(&self, prefix: &str) -> SharedString {
         let made = self.shas_made.fetch_add(1, Ordering::Relaxed);
-        format!("{prefix}{made:036x}").into()
+        format!("{prefix}{made:03x}{:033x}", 0).into()
     }
 
     /// Lists `files` set aside in `worktree` as its repository's newest stash, and returns its
@@ -1005,6 +1006,16 @@ impl GitBackend for FakeGit {
     fn undo_commit(&self, worktree: &Path, trust: Trust) -> Result<()> {
         trust.allow_write()?;
         self.in_worktree(worktree, FakeWorktree::undo_commit)
+    }
+
+    fn revert(&self, worktree: &Path, trust: Trust, sha: &str) -> Result<Reverted> {
+        trust.allow_write()?;
+        self.in_worktree(worktree, |state| state.revert(sha))
+    }
+
+    fn undo_revert(&self, worktree: &Path, trust: Trust, reverted: &Reverted) -> Result<()> {
+        trust.allow_write()?;
+        self.in_worktree(worktree, |state| state.undo_revert(reverted))
     }
 
     /// The samples' remotes have nothing new.

@@ -15,6 +15,7 @@ mod popped;
 mod pull_request;
 mod recent;
 mod removal;
+mod revert;
 mod saves;
 mod shared;
 mod trust;
@@ -259,6 +260,8 @@ pub struct WorktreeState {
     /// The amend that can still be undone.
     amended: Option<amend::Pending>,
     popped: Option<Popped>,
+    /// The last revert, while it can be taken back.
+    reverted: Option<revert::Kept>,
 }
 
 /// Every known project, cached so that reading it never runs Git.

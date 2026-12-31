@@ -182,6 +182,18 @@ pub trait GitBackend: Send + Sync + Debug {
     /// would commit again as an ordinary commit.
     fn undo_commit(&self, worktree: &Path, trust: Trust) -> Result<()>;
 
+    /// Stages the opposite of what the commit at `sha` changed, beside whatever was staged already.
+    /// For a merge that's everything it brought in. It stops where the files have moved on since,
+    /// and leaves the conflicts to settle. Fails, changing nothing, when a file it needs has edits
+    /// that aren't staged, when one Git doesn't track, ignored or not, is where it would put one
+    /// back, while a conflict is left, and when there's nothing left to take out.
+    fn revert(&self, worktree: &Path, trust: Trust, sha: &str) -> Result<Reverted>;
+
+    /// Puts back the files `reverted` changed and leaves every other one, staged or not. Its
+    /// conflicts go, with how they were settled. Fails, changing nothing, when something else ended
+    /// them, or when another file it changed has changed since, one it deleted made again included.
+    fn undo_revert(&self, worktree: &Path, trust: Trust, reverted: &Reverted) -> Result<()>;
+
     /// Downloads what the remotes have, so the changes can say how far behind the upstream is.
     /// Returns whether a remote branch moved.
     fn fetch(&self, worktree: &Path, trust: Trust, prompts: Prompts) -> Result<bool>;
@@ -486,6 +498,20 @@ pub enum Restored {
         /// Whether all of it came back. Git leaves out a new file where there's one already.
         whole: bool,
     },
+}
+
+/// A commit whose opposite was staged.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reverted {
+    pub sha: SharedString,
+    /// Git's message for the commit that would take it out.
+    pub message: SharedString,
+    /// The tree of what was staged before.
+    pub before: SharedString,
+    /// The same with the revert, or [`Settling::merged`](crate::Settling::merged) when it
+    /// conflicted.
+    pub after: SharedString,
+    pub conflicted: bool,
 }
 
 /// A stash that was popped and left conflicts.

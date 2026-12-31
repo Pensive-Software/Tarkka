@@ -363,6 +363,33 @@ pub fn cherry_picking_projects(cx: &mut App) -> Projects {
     merging_projects_after(pick, cx)
 }
 
+/// The sample projects with a commit of the dotfiles just reverted, which conflicts when a later
+/// one `changed_again` what it did.
+pub fn reverted_projects(changed_again: bool, cx: &mut App) -> Projects {
+    let mut reverted = None;
+    let revert = |git: &FakeGit, root: &Path| {
+        let path = Path::new("tmux.conf");
+        let commit = |text: &str, title: &str| {
+            git.write_file(root, path, text.as_bytes())?;
+            git.set_staged(root, Trust::Trusted, &[path.into()], true)?;
+            git.commit(root, Trust::Trusted, title)?;
+            git.changes(root, Trust::Trusted, Earlier::up_to(0), None)
+        };
+        let made = commit("set -g mouse on\n", "Turn on the mouse in tmux").and_then(|made| {
+            if changed_again {
+                commit("set -g mouse off\n", "Turn the mouse off again")?;
+            }
+            let sha = made.head.unwrap_or_default();
+            git.revert(root, Trust::Trusted, &sha)
+        });
+        reverted = Some(made.expect("nothing is staged there"));
+    };
+    let mut projects = projects_after(DOTFILES_ROOT, revert, cx);
+    let reverted = reverted.expect("it was just reverted");
+    projects.show_reverted(Path::new(DOTFILES_ROOT), reverted, cx);
+    projects
+}
+
 /// [`merging_projects_after`] when the merge brings in `more` too.
 pub fn merging_more_projects(
     more: Vec<Incoming>,

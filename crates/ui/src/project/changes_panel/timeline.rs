@@ -129,6 +129,7 @@ impl ChangesPanel {
             branch: self.worktree.branch(cx),
             discarded: state.discarded().cloned().collect(),
             amended: state.amended().cloned(),
+            reverted: (state.reverted().filter(|it| !it.conflicted)).map(|it| it.sha.clone()),
             merges: self.shows_merges(cx),
             layout,
             // A flat list is the same whatever is being read.
@@ -261,6 +262,9 @@ impl ChangesPanel {
             }
             Item::Amended(replaced) => {
                 file_line(TimelineLine::Solid, self.amended_line(&replaced, cx)).into_any_element()
+            }
+            Item::Reverted(sha) => {
+                file_line(TimelineLine::Dashed, self.reverted_line(&sha, cx)).into_any_element()
             }
             Item::Head => {
                 let search = (changes.head.is_some()).then(|| self.search_button(cx));
@@ -499,15 +503,15 @@ impl ChangesPanel {
                         .child(div().flex_1())
                 }
             })
-            .child(
+            .children((!self.shows_reverting(&commit.sha, cx)).then(|| {
                 div()
                     .flex_none()
                     .font_family(cx.theme().fonts.code.clone())
                     .typeset(density.small)
                     .line_height(density.body.line_height)
                     .text_color(colors.text_faint)
-                    .child(short_sha(&commit.sha).to_owned()),
-            );
+                    .child(short_sha(&commit.sha).to_owned())
+            }));
 
         let row = TimelineRow::new().below(TimelineLine::Solid);
         let row = row.when(!first, |row| row.above(TimelineLine::Solid));
@@ -544,6 +548,7 @@ impl ChangesPanel {
                     }))
                 }),
         )
+        .children(self.revert_result(&commit.sha, cx))
         .into_any_element()
     }
 }
@@ -588,6 +593,7 @@ fn timeline_items(changes: &Changes, inputs: &TimelineInputs) -> Vec<Item> {
         }
         items.extend(rows);
     }
+    items.extend(inputs.reverted.clone().map(Item::Reverted));
     items.push(Item::Head);
     // Git's next read leaves the base's merges out as well, so the folded list still fills.
     let listed = |commit: &&Commit| inputs.merges || !commit.merge;
@@ -677,6 +683,8 @@ enum Item {
     Discarded(SharedString),
     /// The line under the commit with this sha, which an amend just made.
     Amended(SharedString),
+    /// The line under the uncommitted files that a revert of the commit with this sha staged.
+    Reverted(SharedString),
     /// The marker where committed work starts.
     Head,
     /// The marker where pushed work starts.
@@ -754,6 +762,8 @@ struct TimelineInputs {
     branch: Option<SharedString>,
     discarded: Vec<Discarded>,
     amended: Option<Amended>,
+    /// The commit whose opposite is staged.
+    reverted: Option<SharedString>,
     merges: bool,
     layout: FileLayout,
     reading: Option<FileKey>,
@@ -786,6 +796,7 @@ impl PartialEq for TimelineInputs {
             && self.branch == other.branch
             && self.discarded == other.discarded
             && self.amended == other.amended
+            && self.reverted == other.reverted
             && self.merges == other.merges
             && self.layout == other.layout
             && self.reading == other.reading

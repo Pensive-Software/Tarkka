@@ -10,7 +10,10 @@ use std::{
 use anyhow::{Result, bail};
 use gpui::SharedString;
 
-use super::rebase::{BeforeRebase, Diverged, Replay};
+use super::{
+    rebase::{BeforeRebase, Diverged, Replay},
+    revert::Revert,
+};
 use crate::{
     Base, ChangedFile, Changes, Commit, ConflictSide, Earlier, FileChange, FileOrigin, FileSource,
     FileStatus, FileVersions, FolderContents, Head, InProgress, Joining, LeftBy, LineDiff, Merged,
@@ -48,6 +51,7 @@ pub(crate) struct FakeWorktree {
     pub replaying: VecDeque<Replay>,
     pub before_rebase: Option<BeforeRebase>,
     pub replaced: Option<Replaced>,
+    pub reverted: Option<Revert>,
     /// Folders `.gitignore` leaves out whole.
     pub ignored_folders: Vec<PathBuf>,
     /// Line counts for files whose versions are the ones they describe.
@@ -792,7 +796,7 @@ fn renamed(text: &str, [ours, theirs]: &[String; 2]) -> String {
 
 /// What's on disk where a stash's version meets one committed since: the two between markers, or the
 /// only one that has text.
-fn popped_onto(ours: Option<&Version>, theirs: Option<&Version>) -> Version {
+pub(super) fn popped_onto(ours: Option<&Version>, theirs: Option<&Version>) -> Version {
     match (ours, theirs) {
         (Some(Version::Text(ours)), Some(Version::Text(theirs))) => Version::Text(format!(
             "<<<<<<< Updated upstream\n{ours}=======\n{theirs}>>>>>>> Stashed changes\n"

@@ -13,6 +13,7 @@ fn inputs(changes: &Arc<Changes>, history: Option<Arc<History>>) -> TimelineInpu
         branch: None,
         discarded: Vec::new(),
         amended: None,
+        reverted: None,
         merges: true,
         layout: FileLayout::Flat,
         reading: None,

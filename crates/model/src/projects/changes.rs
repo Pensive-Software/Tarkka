@@ -235,6 +235,7 @@ impl Projects {
             if finished {
                 if let Some(changes) = state.changes().cloned() {
                     state.forget_stale_pop(&changes);
+                    state.forget_stale_revert(&changes);
                 }
                 cx.notify();
             }

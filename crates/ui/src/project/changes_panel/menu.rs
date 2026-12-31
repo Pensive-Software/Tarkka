@@ -39,6 +39,7 @@ enum MenuOn {
         amend: bool,
         /// Whether it can be undone, which a merge can't.
         undo: bool,
+        revert: bool,
     },
 }
 
@@ -52,6 +53,7 @@ enum Item {
     DiscardAll,
     Amend,
     UndoCommit,
+    Revert,
     CopySha,
     Search,
 }
@@ -84,21 +86,29 @@ impl ChangesMenu {
                     action(discard, "Discard all changes", Item::DiscardAll),
                 ]
             }
-            MenuOn::Commit { amend, undo, .. } => {
+            MenuOn::Commit {
+                amend,
+                undo,
+                revert,
+                ..
+            } => {
                 let icon = IconName::GitCommitHorizontal;
                 let amend = amend.then(|| action(icon, "Amend commit…", Item::Amend));
                 let undo =
                     undo.then(|| action(IconName::RotateCcw, "Undo commit", Item::UndoCommit));
                 let mut items: Vec<_> = amend.into_iter().chain(undo).collect();
-                let copy = MenuAction::new(IconName::Copy, "Copy SHA");
-                let copy = match items.is_empty() {
-                    true => copy,
-                    false => copy.divided(),
-                };
+                let revert = revert.then(|| action(IconName::Undo2, "Revert commit", Item::Revert));
+                let copy = action(IconName::Copy, "Copy SHA", Item::CopySha);
+                let mut any_commits: Vec<_> = revert.into_iter().chain([copy]).collect();
+                if !items.is_empty() {
+                    let (first, item) = any_commits.remove(0);
+                    any_commits.insert(0, (first.divided(), item));
+                }
                 let search = MenuAction::new(IconName::Search, "Search commits")
                     .keys(shortcut(&SearchCommits, cx))
                     .divided();
-                items.extend([(copy, Item::CopySha), (search, Item::Search)]);
+                items.extend(any_commits);
+                items.push((search, Item::Search));
                 items
             }
         }
@@ -169,8 +179,16 @@ impl ChangesPanel {
         cx: &mut Context<Self>,
     ) {
         let amend = (self.rewritable(cx)).is_some_and(|newest| newest.sha == sha);
-        let undo = amend && self.worktree.changes(cx).can_undo_commit();
-        let on = MenuOn::Commit { sha, amend, undo };
+        let changes = self.worktree.changes(cx);
+        if !self.worktree.is_running(Control::Revert, cx) {
+            self.reverting = Some(sha.clone());
+        }
+        let on = MenuOn::Commit {
+            sha,
+            amend,
+            undo: amend && changes.can_undo_commit(),
+            revert: changes.offers_revert(),
+        };
         self.open_popover(ChangesMenu { position, on }, window, cx);
     }
 
@@ -209,6 +227,11 @@ impl ChangesPanel {
             }
             (Item::UndoCommit, _) => {
                 self.undo_last_commit(window, cx);
+            }
+            (Item::Revert, _) => {
+                if let Some(sha) = sha {
+                    self.revert(sha, cx)
+                }
             }
             (Item::CopySha, _) => cx.write_to_clipboard(ClipboardItem::new_string(
                 sha.unwrap_or_default().to_string(),

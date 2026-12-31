@@ -73,7 +73,7 @@ pub(crate) use generation::Ticket;
 pub use git::{
     ChangedFile, Checkout, CommitChanges, Comparison, ConflictSides, Earlier, GitBackend, Identity,
     Merged, Popped, Prompts, PullRequestCommits, Reconcile, Repository, Restore, Restored,
-    remote_key,
+    Reverted, remote_key,
 };
 pub use git_problem::{GitProblem, GitVersion, Platform};
 pub use history::History;

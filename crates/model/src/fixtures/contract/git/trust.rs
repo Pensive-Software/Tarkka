@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use crate::{Checkout, GitBackend, Loss, Prompts, Restore, Trust};
+use crate::{Checkout, GitBackend, Loss, Prompts, Restore, Reverted, Trust};
 use Trust::{Restricted, Trusted};
 
 use super::support::Snapshot;
@@ -30,6 +30,13 @@ pub(super) fn a_restricted_repository_is_only_read(backend: &dyn GitBackend, wor
     let all: Vec<_> = before.uncommitted.iter().map(|it| it.0.clone()).collect();
     let root = backend.repository(worktree, Trusted).unwrap().root;
     let branch = Checkout::New("restricted".into());
+    let reverted = Reverted {
+        sha: "HEAD".into(),
+        message: "".into(),
+        before: "HEAD".into(),
+        after: "HEAD".into(),
+        conflicted: false,
+    };
     let refused = [
         (
             "staging",
@@ -66,6 +73,14 @@ pub(super) fn a_restricted_repository_is_only_read(backend: &dyn GitBackend, wor
         (
             "undoing a commit",
             backend.undo_commit(worktree, Restricted),
+        ),
+        (
+            "reverting",
+            backend.revert(worktree, Restricted, "HEAD").map(drop),
+        ),
+        (
+            "undoing a revert",
+            backend.undo_revert(worktree, Restricted, &reverted),
         ),
         (
             "fetching",

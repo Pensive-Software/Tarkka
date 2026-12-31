@@ -262,6 +262,23 @@ pub(in crate::project) fn mocks() -> Vec<Mock> {
             let amended = fixtures::amended_projects(cx);
             panel(amended, TARKKA, PANEL, |_, _, _| {}, window, cx)
         }),
+        mock("reverted", |window, cx| {
+            let reverted = fixtures::reverted_projects(false, cx);
+            panel(reverted, DOTFILES, PANEL, offer_revert_message, window, cx)
+        }),
+        mock("revert_conflicted", |window, cx| {
+            let reverted = fixtures::reverted_projects(true, cx);
+            panel(reverted, DOTFILES, PANEL, offer_revert_message, window, cx)
+        }),
+        mock("revert_refused", |window, cx| {
+            let refuse = |panel: &mut ChangesPanel, _: &mut Window, cx: &mut Context<_>| {
+                let error = "root.rs has edits of yours. Commit or stash them, then revert \
+                    5e35ea9 again. Nothing was changed.";
+                panel.reverting = Some("5e35ea9".into());
+                panel.show_failure(Control::Revert, error, cx)
+            };
+            sample(refuse, window, cx)
+        }),
         mock("nothing_to_stash", |window, cx| {
             let stash = |panel: &mut ChangesPanel, _: &mut Window, cx: &mut Context<_>| {
                 panel.show_lasting(Control::Stash, Notice::hint("Nothing to stash"), cx)
@@ -332,6 +349,11 @@ pub(in crate::project) fn mocks() -> Vec<Mock> {
             )
         }),
     ]
+}
+
+fn offer_revert_message(panel: &mut ChangesPanel, _: &mut Window, cx: &mut Context<ChangesPanel>) {
+    let message = panel.revert_message(cx).expect("a commit is reverted");
+    panel.offer_message(message, cx)
 }
 
 /// Leaves room on each side for the tooltips and menus that run past the panel.

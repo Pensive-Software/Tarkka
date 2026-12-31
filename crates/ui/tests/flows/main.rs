@@ -26,6 +26,7 @@ mod quitting;
 mod reading;
 mod rebase_screen;
 mod removal;
+mod reverting;
 mod runs;
 mod settings;
 mod settling;

@@ -16,6 +16,7 @@ mod rebase;
 mod remote;
 mod removal;
 mod repo_config;
+mod revert;
 mod settling;
 mod staging;
 mod stash;
@@ -33,7 +34,7 @@ use model::{
     Blame, Blamed, Branch, ChangedFile, Changes, Checkout, Commit, CommitChanges, Comparison,
     ConflictSide, ConflictSides, Earlier, FileVersions, FolderContents, GitBackend, GitProblem,
     Head, Identity, Loss, Merged, Popped, Prompts, PullRequestCommits, Reconcile, RemoteBranch,
-    Repository, Restore, Restored, Source, TomlFile, Trust, Unmerged, Version, Worktree,
+    Repository, Restore, Restored, Reverted, Source, TomlFile, Trust, Unmerged, Version, Worktree,
     WorktreeFiles,
 };
 
@@ -278,6 +279,14 @@ impl GitBackend for GitCli {
 
     fn undo_commit(&self, worktree: &Path, trust: Trust) -> Result<()> {
         commit::undo(&self.writing(worktree, trust)?)
+    }
+
+    fn revert(&self, worktree: &Path, trust: Trust, sha: &str) -> Result<Reverted> {
+        revert::revert(&self.writing(worktree, trust)?, sha)
+    }
+
+    fn undo_revert(&self, worktree: &Path, trust: Trust, reverted: &Reverted) -> Result<()> {
+        revert::undo(&self.writing(worktree, trust)?, reverted)
     }
 
     fn fetch(&self, worktree: &Path, trust: Trust, prompts: Prompts) -> Result<bool> {

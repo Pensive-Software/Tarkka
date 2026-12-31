@@ -809,7 +809,7 @@ pub(super) fn stash_message<'a>(files: impl IntoIterator<Item = &'a FileChange>)
 }
 
 /// The first two `names`, and how many more there are.
-fn listed(names: impl Iterator<Item = impl AsRef<str>>) -> String {
+pub(super) fn listed(names: impl Iterator<Item = impl AsRef<str>>) -> String {
     let names: Vec<_> = names.collect();
     let names: Vec<_> = names.iter().map(AsRef::as_ref).collect();
     match &names[..] {

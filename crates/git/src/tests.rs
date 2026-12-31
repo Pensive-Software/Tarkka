@@ -1446,6 +1446,16 @@ fn keeps_the_contract_for_conflicts_a_stash_left() {
 }
 
 #[test]
+fn keeps_the_contract_for_a_revert() {
+    for keeps in [
+        contract::a_revert_is_staged_and_taken_back,
+        contract::a_revert_that_conflicts_is_taken_back,
+    ] {
+        keeps(&GitCli::from_env(), &in_state(State::Clean).path());
+    }
+}
+
+#[test]
 fn keeps_the_contract_for_a_stash_that_conflicts() {
     for keeps in [
         contract::a_popped_stash_is_dropped_with_its_conflicts,
@@ -2419,4 +2429,90 @@ fn a_text_conversion_isnt_run() {
     repo.commit_all("Write it");
     repo.run(&["config", "diff.converted.textconv", "echo"]);
     assert_eq!(blame_of_file(&repo).line_count(), 2);
+}
+
+#[test]
+fn reverting_a_merge_takes_out_everything_it_brought_in() {
+    let repo = Repo::new();
+    repo.write("mine", "mine\n");
+    repo.commit_all("base");
+    repo.run(&["switch", "-q", "-c", "other"]);
+    for file in ["one", "two"] {
+        repo.write(file, "theirs\n");
+        repo.commit_all(file);
+    }
+    repo.run(&["switch", "-q", "main"]);
+    repo.run(&["merge", "-q", "--no-ff", "--no-edit", "other"]);
+    let git = GitCli::from_env();
+    let merge = repo.changes().head.unwrap();
+    let reverted = git.revert(&repo.path(), Trust::Trusted, &merge).unwrap();
+    assert!(
+        reverted.message.contains("reversing"),
+        "{}",
+        reverted.message
+    );
+    let left = repo.changes().uncommitted;
+    let left: Vec<_> = left.iter().map(|it| (it.name(), it.status())).collect();
+    let deleted = ["one", "two"].map(|name| (name.into(), FileStatus::Deleted));
+    assert_eq!(left, deleted);
+}
+
+/// Git writes over a file it ignores without asking.
+#[test]
+fn a_revert_and_its_undo_never_go_over_an_ignored_file() {
+    let repo = Repo::new();
+    repo.write("kept", "kept\n");
+    repo.commit_all("base");
+    repo.write("f.log", "committed\n");
+    repo.commit_all("add");
+    let added = repo.changes().head.unwrap();
+    let exclude = repo.path().join(".git/info/exclude");
+    fs::write(exclude, "*.log\n").unwrap();
+    let (git, path) = (GitCli::from_env(), repo.path());
+    let file = path.join("f.log");
+    let text = || fs::read_to_string(&file).unwrap();
+
+    let reverted = git.revert(&path, Trust::Trusted, &added).unwrap();
+    repo.write("f.log", "made again\n");
+    let undo = || git.undo_revert(&path, Trust::Trusted, &reverted);
+    assert!(undo().is_err());
+    assert_eq!(text(), "made again\n");
+    fs::remove_file(&file).unwrap();
+    undo().unwrap();
+    assert_eq!(text(), "committed\n");
+
+    repo.run(&["rm", "-q", "f.log"]);
+    repo.run(&["commit", "-q", "-m", "stop tracking"]);
+    let deleted = repo.changes().head.unwrap();
+    repo.write("f.log", "mine\n");
+    let revert = || git.revert(&path, Trust::Trusted, &deleted);
+    let refused = revert().unwrap_err().to_string();
+    assert!(refused.contains("f.log is in the way"), "{refused}");
+    assert_eq!(text(), "mine\n");
+    assert!(repo.changes().uncommitted.is_empty());
+    fs::remove_file(&file).unwrap();
+    revert().unwrap();
+    assert_eq!(text(), "committed\n");
+}
+
+/// Git keeps neither version of it in the index by then.
+#[test]
+fn a_revert_whose_conflict_was_settled_by_deleting_the_file_is_taken_back() {
+    let repo = Repo::new();
+    repo.write("f.txt", "base\n");
+    repo.commit_all("base");
+    repo.write("f.txt", "changed\n");
+    repo.commit_all("change");
+    let change = repo.changes().head.unwrap();
+    repo.run(&["rm", "-q", "f.txt"]);
+    repo.commit_all("delete");
+    let (git, path) = (GitCli::from_env(), repo.path());
+    let reverted = git.revert(&path, Trust::Trusted, &change).unwrap();
+    assert!(reverted.conflicted);
+    git.delete_file(&path, Trust::Trusted, Path::new("f.txt"))
+        .unwrap();
+    git.undo_revert(&path, Trust::Trusted, &reverted).unwrap();
+    let changes = repo.changes();
+    assert!(changes.uncommitted.is_empty() && changes.in_progress.is_none());
+    assert!(!path.join("f.txt").exists());
 }

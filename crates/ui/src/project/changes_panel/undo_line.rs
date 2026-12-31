@@ -1,4 +1,4 @@
-//! The line on the timeline that says what a change took away and offers Undo for a while.
+//! The line on the timeline that says what a change took away and offers Undo.
 
 use components::{Button, ButtonStyle, FadeText, Icon, IconName, ListRow};
 use gpui::{AnyElement, Context, ElementId, SharedString, div, prelude::*};

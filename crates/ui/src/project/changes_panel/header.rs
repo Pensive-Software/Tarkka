@@ -4,7 +4,7 @@ use components::{
     ActionMenu, ConfirmButton, ConfirmState, FadeText, Icon, IconButton, IconName, MenuAction, Tone,
 };
 use gpui::{AnyElement, App, Context, Window, div, prelude::*};
-use model::{Changes, Joining, Merged, Reconcile};
+use model::{Changes, Merged, Reconcile};
 use theme::{ActiveTheme, IconSize, Typeset, dp};
 
 use super::ChangesPanel;
@@ -71,7 +71,7 @@ impl ChangesPanel {
                     cx,
                 ),
             )
-            .children(self.render_abort(changes, cx))
+            .children(self.render_abort(cx))
             .children(self.render_pull(changes, cx))
             .when(self.is_shown(Control::Push, ahead > 0, cx), |header| {
                 header.child(
@@ -158,14 +158,10 @@ impl ChangesPanel {
         Some(pull.into_any_element())
     }
 
-    /// Stands where Pull does while a merge or a rebase is left to finish. The first click asks and
+    /// Stands where Pull does while there's something to abort. The first click asks and
     /// the second aborts.
-    pub(super) fn render_abort(
-        &self,
-        changes: &Changes,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let what = changes.unfinished().map(Joining::name);
+    pub(super) fn render_abort(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let what = self.worktree.state.read(cx).abortable();
         let aborting = self.worktree.is_running(Control::Abort, cx);
         if !self.is_shown(Control::Abort, what.is_some() || aborting, cx) {
             return None;
@@ -197,7 +193,8 @@ impl ChangesPanel {
     /// Does nothing once there's nothing left to abort, as while the button says how that went.
     pub(super) fn arm_abort(&mut self, cx: &mut Context<Self>) {
         let changes = self.worktree.changes(cx);
-        self.aborting = changes.unfinished().and(changes.stopped());
+        let abortable = self.worktree.state.read(cx).abortable();
+        self.aborting = abortable.and(changes.stopped());
         cx.notify();
     }
 

@@ -15,6 +15,7 @@ mod menu;
 pub(crate) mod merge_commits;
 #[cfg(feature = "mocks")]
 mod mocks;
+mod revert;
 mod search;
 mod stash;
 mod timeline;
@@ -74,6 +75,8 @@ pub(crate) enum ChangesEvent {
     StashRestored,
     /// The commit with this sha came off the branch, and its files are uncommitted again.
     CommitUndone(SharedString),
+    /// A commit's opposite was staged, maybe with conflicts to settle.
+    Reverted,
     /// Something asked of the panel, maybe while another one shows, answers in it: with a hint, a
     /// warning, or the files of a commit being undone.
     Answered,
@@ -107,6 +110,8 @@ pub(crate) struct ChangesPanel {
     typed_before_merge: SharedString,
     /// The commit the commit box is amending, which only counts while it's the newest.
     amending: Option<SharedString>,
+    /// The commit whose menu opened last, whose row shows how reverting it goes.
+    reverting: Option<SharedString>,
     warning: Popover<Rewrite>,
     /// What waits for an answer about edits that aren't saved.
     unsaved: Popover<Taking>,
@@ -174,6 +179,7 @@ impl ChangesPanel {
             hovered: HoveredRow::default(),
             message,
             amending: None,
+            reverting: None,
             warning: Popover::default(),
             unsaved: Popover::default(),
             typed_before_merge: SharedString::default(),

@@ -244,7 +244,8 @@ impl Control {
             GitWork::ApplyStash => Control::Stashed(StashVerb::Apply),
             GitWork::DropStash => Control::Stashed(StashVerb::Drop),
             GitWork::ContinueRebase | GitWork::EndSettling => Control::Commit,
-            GitWork::AbortMerge | GitWork::AbortRebase => Control::Abort,
+            GitWork::AbortMerge | GitWork::AbortRebase | GitWork::AbortRevert => Control::Abort,
+            GitWork::Revert => Control::Revert,
         }
     }
 }

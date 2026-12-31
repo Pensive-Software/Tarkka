@@ -428,7 +428,7 @@ pub struct Settling {
 pub enum LeftBy {
     /// A stash that was popped or applied.
     Stash,
-    /// Another program copying a commit here, or undoing one.
+    /// A commit being copied here, or undone, by another program or, for a revert, by Tarkka.
     CherryPick(Picked),
     Revert(Picked),
     /// Settling the last file ends these.
@@ -586,6 +586,11 @@ impl Changes {
     pub fn offers_stashed(&self) -> bool {
         let settling = matches!(self.in_progress, Some(InProgress::Settling(_)));
         self.can_apply_stash() && !settling
+    }
+
+    /// Whether Tarkka offers to revert a commit: nothing is conflicted, under way or being settled.
+    pub fn offers_revert(&self) -> bool {
+        self.conflicted_count() == 0 && self.in_progress.is_none()
     }
 
     pub fn can_abort_merge(&self) -> bool {

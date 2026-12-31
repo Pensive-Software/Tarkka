@@ -128,7 +128,7 @@ impl ConflictScreen {
 
     /// `None` when there's nothing for Git to put back.
     fn abort_button(&self, cx: &mut Context<Self>) -> Option<ConfirmButton> {
-        let name = self.worktree.changes(cx).unfinished()?.name();
+        let name = self.worktree.state.read(cx).abortable()?;
         let question = match self.has_answers(cx) {
             true => "Abort and lose your answers?".to_owned(),
             false => format!("Abort {name}?"),
