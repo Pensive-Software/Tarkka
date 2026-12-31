@@ -4,14 +4,16 @@
 use std::rc::Rc;
 
 use gpui::{
-    Anchor, AnyElement, App, ElementId, FontWeight, SharedString, Window, anchored, deferred, div,
-    prelude::*, relative,
+    Anchor, AnyElement, App, ElementId, FontWeight, Pixels, ScrollHandle, SharedString, Window,
+    anchored, deferred, div, point, prelude::*, relative,
 };
 use markdown::Document;
 use theme::{ActiveTheme, Dp, HAIRLINE, IconSize, Shadow, Typeset, dp};
 
 use crate::{
-    Callback, Icon, IconName, MarkdownText, OnClick as _, Tone, callback, child_id, outcome,
+    Callback, Icon, IconName, MarkdownText, OnClick as _, Tone, callback, child_id,
+    fade_text::scroll_fades,
+    outcome,
     title_bar::{bar_height, nested},
 };
 
@@ -37,6 +39,7 @@ pub enum UpdateState {
 pub struct UpdateButton {
     state: UpdateState,
     changelog: Option<(SharedString, Rc<Document>)>,
+    scrolled: Dp,
     outcome: Tone,
     notice: Option<AnyElement>,
     corner_radius: Option<Dp>,
@@ -50,6 +53,7 @@ impl UpdateButton {
         Self {
             state,
             changelog: None,
+            scrolled: dp(0.),
             outcome: Tone::Neutral,
             notice: None,
             corner_radius: None,
@@ -112,7 +116,7 @@ impl RenderOnce for UpdateButton {
         let below = match (self.notice, self.changelog) {
             (Some(notice), _) => Some(notice),
             (None, Some((version, notes))) => {
-                let card = card(&id, version, notes, self.state, window, cx);
+                let card = card(&id, version, notes, self.scrolled, self.state, window, cx);
                 let card = div()
                     .id(child_id(&id, "card"))
                     .debug_selector(|| "update-card".into())
@@ -204,10 +208,18 @@ fn card(
     id: &ElementId,
     version: SharedString,
     notes: Rc<Document>,
+    scrolled: Dp,
     state: UpdateState,
-    window: &Window,
-    cx: &App,
+    window: &mut Window,
+    cx: &mut App,
 ) -> impl IntoElement + use<> {
+    let start = scrolled.to_pixels(window.rem_size());
+    let scroll = window.use_keyed_state(child_id(id, "scroll"), cx, |_, _| {
+        let scroll = ScrollHandle::new();
+        scroll.set_offset(point(Pixels::ZERO, -start));
+        scroll
+    });
+    let scroll = scroll.read(cx);
     let theme = cx.theme();
     let colors = &theme.colors;
     let density = cx.density();
@@ -217,14 +229,23 @@ fn card(
     let tallest = room.height - bar_height(density).to_pixels(rem) - margin;
     let inside = width - (CARD_PADDING * 2.).to_pixels(rem) - HAIRLINE * 2.;
     let notes = (!notes.blocks.is_empty()).then(|| {
-        div()
+        let notes = MarkdownText::new(child_id(id, "changelog"), notes, inside).small();
+        let notes = div()
             .id(child_id(id, "notes"))
             .min_h_0()
             .max_h(TALLEST_NOTES)
             .overflow_y_scroll()
+            .track_scroll(scroll)
             .px(CARD_PADDING)
             .pb_2()
-            .child(MarkdownText::new(child_id(id, "changelog"), notes, inside).small())
+            .child(notes);
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .min_h_0()
+            .child(notes)
+            .child(scroll_fades(scroll, colors.surface_raised, dp(0.)))
     });
     let next: SharedString = match state {
         UpdateState::Available => "Click Update to download it and restart Tarkka".into(),

@@ -4,15 +4,11 @@
 
 use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, FocusHandle, ScrollHandle, SharedString, Stateful,
-    Window, canvas, div, prelude::*,
+    Window, div, prelude::*,
 };
-use theme::{ActiveTheme, ColorRole, Dp, HAIRLINE, IconSize, Shadow, Typeset, dp};
+use theme::{ActiveTheme, ColorRole, Dp, IconSize, Shadow, Typeset, dp};
 
-use crate::{
-    Callback, Icon, IconName, OnClick as _,
-    fade_text::{Edge, paint_fade},
-    hanging::hanging,
-};
+use crate::{Callback, Icon, IconName, OnClick as _, fade_text::scroll_fades, hanging::hanging};
 
 /// The key context of a menu, which has it while it's focused. Its owner binds the keys.
 pub const MENU_CONTEXT: &str = "Menu";
@@ -107,16 +103,8 @@ pub(crate) fn menu_around(
             .px_1()
             .pt_1()
             .children(rows);
-        let more = canvas(
-            |_, _, _| {},
-            move |bounds, _, window, _| {
-                // Under a pixel is only rounding.
-                let left = scroll.max_offset().y + scroll.offset().y;
-                if left >= HAIRLINE {
-                    paint_fade(bounds, Edge::Bottom, background, window);
-                }
-            },
-        );
+        // Only as far in as the rows are.
+        let fades = scroll_fades(&scroll, background, dp(4.)).bottom_1();
         surface(focus, on_close, cx)
             .flex()
             .flex_col()
@@ -135,8 +123,7 @@ pub(crate) fn menu_around(
                     .when_some(around.tallest_rows, |rows, tallest| rows.max_h(tallest))
                     .pb_1()
                     .child(list)
-                    // Clear of the menu's rounded corners.
-                    .child(more.absolute().top_0().bottom_1().left_1().right_1()),
+                    .child(fades),
             )
             .children(around.foot.map(|foot| {
                 div()

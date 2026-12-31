@@ -1,13 +1,12 @@
 //! The dialog that warns before something that's hard to take back: what's about to happen, why
 //! to think twice, and the answers.
 
-use gpui::{App, ElementId, ScrollHandle, SharedString, Window, canvas, div, prelude::*};
-use theme::{ActiveTheme, Dp, HAIRLINE, Typeset, dp};
+use gpui::{App, ElementId, ScrollHandle, SharedString, Window, div, prelude::*};
+use theme::{ActiveTheme, Dp, Typeset, dp};
 
 use crate::{
-    Button, ButtonStyle, Callback, FadeText, IconName, callback, child_id,
-    dialog::dialog,
-    fade_text::{Edge, paint_fade},
+    Button, ButtonStyle, Callback, FadeText, IconName, callback, child_id, dialog::dialog,
+    fade_text::scroll_fades,
 };
 
 /// How tall the list gets before it scrolls.
@@ -260,18 +259,6 @@ impl RenderOnce for WarningDialog {
                 Row::Comment { lines, text } => named(lines, code, text),
             });
             let background = colors.surface_app;
-            let fade = {
-                let scroll = scroll.clone();
-                canvas(
-                    |_, _, _| {},
-                    move |bounds, _, window, _| {
-                        // Less than a pixel is a rounding error.
-                        if scroll.offset().y > HAIRLINE - scroll.max_offset().y {
-                            paint_fade(bounds, Edge::Bottom, background, window);
-                        }
-                    },
-                )
-            };
             div()
                 .flex()
                 .flex_col()
@@ -309,7 +296,7 @@ impl RenderOnce for WarningDialog {
                                 .children(rows)
                                 .children(text_in_list.map(|text| text.px_3().py_1())),
                         )
-                        .child(fade.absolute().inset_0()),
+                        .child(scroll_fades(&scroll, background, density.radius_md)),
                 )
         });
         let warning = |colors: &theme::ThemeColors| colors.diff_modified;

@@ -2,14 +2,13 @@
 //! says things in.
 
 use gpui::{
-    AnyElement, App, ElementId, FontWeight, Pixels, ScrollHandle, SharedString, Size, Window,
-    canvas, div, prelude::*,
+    AnyElement, App, ElementId, FontWeight, Pixels, ScrollHandle, SharedString, Size, Window, div,
+    prelude::*,
 };
 use theme::{ActiveTheme, ColorRole, Dp, HAIRLINE, IconSize, Shadow, Typeset, dp};
 
 use crate::{
-    Button, ButtonRow, ButtonStyle, Callback, Icon, IconName, child_id,
-    fade_text::{Edge, paint_fade},
+    Button, ButtonRow, ButtonStyle, Callback, Icon, IconName, child_id, fade_text::scroll_fades,
 };
 
 const WIDTH: Dp = dp(440.);
@@ -162,14 +161,6 @@ impl RenderOnce for FormPanel {
         let colors = &theme.colors;
         let density = cx.density();
         let background = colors.surface_app;
-        let fade = canvas(|_, _, _| {}, {
-            let scroll = scroll.clone();
-            move |bounds, _, window, _| {
-                if scroll.offset().y > HAIRLINE - scroll.max_offset().y {
-                    paint_fade(bounds, Edge::Bottom, background, window);
-                }
-            }
-        });
         let title = div()
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(colors.text_strong)
@@ -210,7 +201,7 @@ impl RenderOnce for FormPanel {
                     .flex_col()
                     .min_h_0()
                     .child(body)
-                    .child(fade.absolute().inset_0()),
+                    .child(scroll_fades(&scroll, background, density.radius_lg)),
             )
             .child(
                 div()

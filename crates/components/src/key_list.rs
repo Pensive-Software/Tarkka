@@ -1,12 +1,9 @@
 //! A raised list of what each key does, which scrolls when it's taller than there's room for.
 
-use gpui::{App, Pixels, ScrollEvent, SharedString, Window, canvas, div, prelude::*};
-use theme::{ActiveTheme, Dp, HAIRLINE, Shadow, Typeset, dp};
+use gpui::{App, Pixels, ScrollEvent, SharedString, Window, div, prelude::*};
+use theme::{ActiveTheme, Dp, Shadow, Typeset, dp};
 
-use crate::{
-    Kbd, SmoothScroll,
-    fade_text::{Edge, paint_fade},
-};
+use crate::{Kbd, SmoothScroll, fade_text::scroll_fades};
 
 const WIDTH: Dp = dp(384.);
 
@@ -76,15 +73,6 @@ impl RenderOnce for KeyList {
             .track_scroll(scroll.handle())
             .on_scroll(wheel)
             .children(rows);
-        let more = canvas(
-            |_, _, _| {},
-            move |bounds, _, window, _| {
-                let handle = scroll.handle();
-                if -handle.offset().y < handle.max_offset().y - HAIRLINE {
-                    paint_fade(bounds, Edge::Bottom, background, window);
-                }
-            },
-        );
         div()
             .debug_selector(|| "key-list".into())
             .relative()
@@ -102,14 +90,7 @@ impl RenderOnce for KeyList {
             .text_color(colors.text)
             .occlude()
             .child(list)
-            // Clear of the rounded corners.
-            .child(
-                more.absolute()
-                    .top_0()
-                    .bottom_0()
-                    .left(density.radius_lg)
-                    .right(density.radius_lg),
-            )
+            .child(scroll_fades(scroll.handle(), background, density.radius_lg))
     }
 }
 

@@ -1,6 +1,6 @@
 use gpui::{AnyElement, div, prelude::*};
 use markdown::Document;
-use theme::dp;
+use theme::{Dp, dp};
 
 use super::{UpdateButton, UpdateState};
 use crate::{RunButton, TitleBar, Tone, Tooltip};
@@ -8,6 +8,14 @@ use crate::{RunButton, TitleBar, Tone, Tooltip};
 const NOTES: &str = "- Review a pull request's changes commit by commit\n\
                      - `Ctrl G` goes to a line in the file shown\n\
                      - Fixed the branch menu closing when a fetch finishes";
+
+impl UpdateButton {
+    /// Starts with the notes scrolled this far, as a wheel would.
+    fn scrolled(mut self, by: Dp) -> Self {
+        self.scrolled = by;
+        self
+    }
+}
 
 /// `button` in a title bar beside the badge and Run, under its own `id`, so no two share the
 /// button's state.
@@ -73,6 +81,16 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                             430.,
                             changelog(UpdateState::Available, &long),
                         ),
+                        (
+                            "Scrolled partway",
+                            430.,
+                            changelog(UpdateState::Available, &long).scrolled(dp(100.)),
+                        ),
+                        (
+                            "Scrolled to the end",
+                            430.,
+                            changelog(UpdateState::Available, &long).scrolled(dp(9999.)),
+                        ),
                         ("No notes", 120., changelog(UpdateState::Downloaded, "")),
                     ]
                     .map(open),
@@ -95,6 +113,6 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                 )
                 .into_any_element()
         })
-        .size(800., 1960.),
+        .size(800., 2900.),
     ]
 }

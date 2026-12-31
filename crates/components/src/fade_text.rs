@@ -1,13 +1,14 @@
 //! One line of text that fades out at its end when it doesn't fit, instead of ending in an
-//! ellipsis.
+//! ellipsis, and the fades that boxes draw where they cut off what's in them.
 
 use std::{cell::Cell, ops::Range, rc::Rc};
 
 use gpui::{
-    App, Bounds, ElementId, Empty, HighlightStyle, Hsla, Pixels, SharedString, StyledText, Window,
-    canvas, div, fill, linear_color_stop, linear_gradient, point, prelude::*,
+    App, Bounds, Canvas, ElementId, Empty, HighlightStyle, Hsla, Pixels, ScrollHandle,
+    SharedString, StyledText, Window, canvas, div, fill, linear_color_stop, linear_gradient, point,
+    prelude::*,
 };
-use theme::{ActiveTheme, ColorRole, Dp, dp};
+use theme::{ActiveTheme, ColorRole, Dp, HAIRLINE, dp};
 
 use crate::tooltip::text_tooltip;
 
@@ -119,11 +120,37 @@ pub fn fade_cut(background: ColorRole, cx: &App) -> impl IntoElement + use<> {
     .inset_0()
 }
 
+/// Fades what scrolls through `scroll` into `background` at its top and bottom, wherever there's more
+/// past them. It goes over the box that scrolls, as a later child of the same parent, and keeps clear
+/// of corners rounded by `radius`.
+pub(crate) fn scroll_fades(scroll: &ScrollHandle, background: Hsla, radius: Dp) -> Canvas<()> {
+    let scroll = scroll.clone();
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let (at, most) = (scroll.offset().y, scroll.max_offset().y);
+            // Less than a pixel is a rounding error.
+            if at < -HAIRLINE {
+                paint_fade(bounds, Edge::Top, background, window);
+            }
+            if at > HAIRLINE - most {
+                paint_fade(bounds, Edge::Bottom, background, window);
+            }
+        },
+    )
+    .absolute()
+    .top_0()
+    .bottom_0()
+    .left(radius)
+    .right(radius)
+}
+
 /// Which edge of a box what's in it runs past.
 #[derive(Clone, Copy)]
 pub(crate) enum Edge {
     Start,
     End,
+    Top,
     Bottom,
 }
 
@@ -137,6 +164,9 @@ pub(crate) fn paint_fade(
     let fade = FADE.to_pixels(window.rem_size());
     let Bounds { origin, size } = bounds;
     let width = fade.min(size.width);
+    // Lines are taller than letters are wide, so they take longer to go. The top and bottom of a
+    // short box can both fade, so each keeps to its half.
+    let height = (fade * 2.).min(size.height / 2.);
     let (from, size, angle) = match edge {
         Edge::Start => (origin, gpui::size(width, size.height), 270.),
         Edge::End => (
@@ -144,15 +174,12 @@ pub(crate) fn paint_fade(
             gpui::size(width, size.height),
             90.,
         ),
-        // Lines are taller than letters are wide, so they take longer to go.
-        Edge::Bottom => {
-            let height = (fade * 2.).min(size.height);
-            (
-                point(bounds.left(), bounds.bottom() - height),
-                gpui::size(size.width, height),
-                180.,
-            )
-        }
+        Edge::Top => (origin, gpui::size(size.width, height), 0.),
+        Edge::Bottom => (
+            point(bounds.left(), bounds.bottom() - height),
+            gpui::size(size.width, height),
+            180.,
+        ),
     };
     window.paint_quad(fill(
         Bounds::new(from, size),
