@@ -16,6 +16,7 @@ Tarkka is a Cargo workspace, and its crates are its layers. A crate can only use
 | `text`, `language`, `markdown` | Text snapshots, syntax and Markdown. None of them knows GPUI or does I/O. |
 | `grammars` | The Tree-sitter grammars, apart from `language` so that test binaries don't link 150 MB of tables. |
 | `mock` | Renders named mocks without a window. |
+| `website_demo` | The sample project that the website's demo opens, which only `ui`'s mocks use. |
 | `assets` | Files bundled into the app, such as icons. |
 
 How one part works is in the comment at the top of its module.

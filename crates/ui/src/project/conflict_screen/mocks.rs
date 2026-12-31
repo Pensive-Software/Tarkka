@@ -2,17 +2,17 @@
 //! conflicts in one file, one in another, and a file work-setup deleted. Rebasing it stops on one
 //! file at a time.
 
-use std::path::Path;
+use std::{path::Path, time::Duration};
 
 use components::Answer;
-use gpui::{AnyView, App, Context, Focusable, Window};
+use gpui::{AnyView, App, Context, Entity, Focusable, Subscription, Window, div, prelude::*};
 use mock::Mock;
 use model::{
     ConflictSide, GitBackend as _, LeftBy, Projects, Trust,
     fixtures::{self, DOTFILES, DOTFILES_ROOT, FakeGit},
 };
 use settings::Scope;
-use theme::Theme;
+use theme::{ActiveTheme, Theme};
 
 use super::{ConflictScreen, file::ConflictFile};
 use crate::{
@@ -20,6 +20,7 @@ use crate::{
     editor::ACCEPTS_ONE,
     mock_window,
     project::{ProjectView, mocks::framed_on},
+    root::Tarkka,
 };
 
 impl ConflictScreen {
@@ -67,6 +68,9 @@ impl ConflictScreen {
 
 pub(in crate::project) fn mocks() -> Vec<Mock> {
     vec![
+        mock_window::website("conflicts", |window, cx| {
+            cx.new(|cx| Replayed::new(window, cx)).into()
+        }),
         // KEEP: the demo people are shown, played by hand from the pull to the merge commit. It
         // earns its place by working, not by its picture, so a mock audit doesn't apply to it.
         // `cargo demo -- --mock conflict_screen/working_demo` starts on it.
@@ -240,6 +244,74 @@ pub(in crate::project) fn mocks() -> Vec<Mock> {
             screen_of(rebasing, ".tmux.conf", settle, window, cx)
         }),
     ]
+}
+
+/// The screen alone, with nowhere to go back to. Once the merge is committed it starts over.
+struct Replayed {
+    tarkka: Entity<Tarkka>,
+    screen: Entity<ConflictScreen>,
+    _following: Subscription,
+}
+
+/// Long enough to see that it was committed.
+const REPLAY_AFTER: Duration = Duration::from_millis(1500);
+
+impl Replayed {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let tarkka = on_screen(".gitconfig", |_, _, _| {}, window, cx);
+        let tarkka = tarkka.downcast::<Tarkka>().expect("it is one");
+        let view = (tarkka.read(cx).project_view()).expect("it shows a project");
+        let view = view.clone();
+        let screen = view.read(cx).conflict_screen().expect("Git stopped");
+        Self {
+            screen: screen.clone(),
+            _following: cx.observe_in(&view, window, Self::stay),
+            tarkka,
+        }
+    }
+
+    fn stay(&mut self, view: Entity<ProjectView>, window: &mut Window, cx: &mut Context<Self>) {
+        if view.read(cx).conflict_screen().is_some() {
+            return;
+        }
+        let path = self.screen.read(cx).shown_path().map(Path::to_path_buf);
+        let stopped = self
+            .screen
+            .read(cx)
+            .worktree
+            .changes(cx)
+            .in_progress
+            .is_some();
+        if stopped {
+            view.update(cx, |view, cx| view.resolve_conflicts(path, window, cx));
+            return window.focus(&self.screen.focus_handle(cx), cx);
+        }
+        self._following = Subscription::new(|| {});
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(REPLAY_AFTER).await;
+            this.update_in(cx, |this, window, cx| {
+                *this = Self::new(window, cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+}
+
+impl Render for Replayed {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The window commits the merge, so it stays for as long.
+        let _ = &self.tarkka;
+        let theme = cx.theme();
+        div()
+            .flex()
+            .size_full()
+            .bg(theme.colors.surface_app)
+            .text_color(theme.colors.text)
+            .font_family(theme.fonts.ui.clone())
+            .child(self.screen.clone())
+    }
 }
 
 /// Settles tmux's conflict but for two of its marker lines.

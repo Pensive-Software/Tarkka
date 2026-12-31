@@ -1,0 +1,7 @@
+[[run]]
+name = "test"
+command = "cargo test"
+
+[[run]]
+name = "lint"
+command = "cargo clippy --all-targets"

@@ -11,7 +11,7 @@ Words that mean something specific in Tarkka, or that could mislead you if you k
 | Gallery | One mock of a component that shows all its states in a labeled grid. |
 | Atlas | An image of every mock of one subject in a numbered grid. A gallery is one mock, and an atlas is made from several. |
 | Mock browser | The screen in `cargo demo` that lists every mock and opens any of them in the window. |
-| Fixture | Fixed sample data for mocks, tests and `cargo demo`, in `model` behind its `fixtures` feature. |
+| Fixture | Fixed sample data for mocks, tests and `cargo demo`, in `model` behind its `fixtures` feature. The website's sample project is in `website_demo`. |
 | Fake | A test double for a backend, such as `FakeGit`, which answers from fixtures. Never called a mock. |
 | Contract | The checks every backend of a trait must pass, the real one and its fake alike. |
 | Flow | A test in `crates/ui/tests/flows` that does what a user does in a whole window, by keys and clicks. |

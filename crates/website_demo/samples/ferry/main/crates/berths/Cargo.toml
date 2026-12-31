@@ -1,0 +1,8 @@
+[package]
+name = "berths"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+jiff.workspace = true
+thiserror.workspace = true

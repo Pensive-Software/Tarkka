@@ -25,7 +25,8 @@ use crate::{
     blame::toggle_blame,
     editor::{Mode, SAVE, SaveMode},
     mock_window,
-    pull_requests::{Finder, Page},
+    pull_requests::{FiltersPanel, Finder, Page},
+    reading::ReadingView,
     sign_in::{Ask, Step},
 };
 
@@ -45,6 +46,18 @@ impl ProjectView {
         (self.rail).update(cx, |rail, cx| rail.show(Panel::PullRequests, cx));
         let shown = self.pull_requests.as_ref();
         shown.expect("it was just made").page.clone()
+    }
+
+    /// The filters and the list.
+    pub(crate) fn pull_request_list(&self) -> Option<(Entity<FiltersPanel>, Entity<Page>)> {
+        let shown = self.pull_requests.as_ref()?;
+        Some((shown.filters.clone(), shown.page.clone()))
+    }
+
+    /// The one that's open in place of the list.
+    pub(crate) fn open_pull(&self) -> Option<Entity<ReadingView>> {
+        let shown = self.pull_requests.as_ref()?;
+        Some(shown.open.as_ref()?.view.clone())
     }
 
     /// Runs `step` in a terminal and types `typed` into it, then does what `ask` says. A list

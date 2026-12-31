@@ -31,6 +31,7 @@ theme = { path = "crates/theme" }
 text = { path = "crates/text" }
 ui = { path = "crates/ui" }
 update = { path = "crates/update" }
+website_demo = { path = "crates/website_demo" }
 
 anyhow = "1"
 embed-resource = "3"

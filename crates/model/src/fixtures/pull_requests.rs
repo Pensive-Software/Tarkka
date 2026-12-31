@@ -15,7 +15,8 @@ use crate::{
     ReviewThread, StateChange, Verdict,
 };
 
-pub(super) const ME: &str = "vera";
+/// The person the samples are shown to.
+pub const ME: &str = "vera";
 
 /// The files in [`branch_files`].
 const CALENDAR: &str = "crates/berths/src/calendar.rs";
@@ -28,7 +29,7 @@ const DESIGN: (&str, [u8; 3]) = ("Design", [124, 80, 214]);
 const HARBOR: (&str, [u8; 3]) = ("From a harbor", [18, 126, 150]);
 
 /// A pull request with nothing said about it, updated and pushed `hours` ago.
-fn pull(
+pub fn pull(
     number: usize,
     author: &str,
     title: &str,

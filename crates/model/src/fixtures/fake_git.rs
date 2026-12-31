@@ -23,7 +23,7 @@ use anyhow::{Context as _, Result, bail};
 use gpui::SharedString;
 
 use super::states::State;
-use super::{BranchCommit, changes};
+use super::{BranchCommit, ProjectWorktree, changes};
 use crate::{
     Base, Blame, Blamed, Branch, ChangedFile, Changes, Checkout, Commit, CommitChanges, Comparison,
     ConflictSide, ConflictSides, Earlier, FileSource, FileVersions, FixtureGap, FolderContents,
@@ -33,7 +33,8 @@ use crate::{
     clock, git_order,
 };
 pub(super) use rebase::BeforeRebase;
-pub(super) use worktree::{ConflictStages, Described, FakeWorktree, Recorded, SetAside, Tree, set};
+pub(super) use worktree::{ConflictStages, Described, FakeWorktree, Recorded, SetAside, set};
+pub use worktree::{Tree, line_counts};
 
 /// The tarkka sample's `.tarkka/project.toml`. The other samples have none.
 pub(crate) const SAMPLE_PROJECT_FILE: &str = r#"[[run]]
@@ -245,6 +246,23 @@ impl FakeGit {
         });
         popped.expect("a sample worktree");
         git
+    }
+
+    /// The sample repositories with `repository` in place of the first, which has `worktrees` by
+    /// their folders.
+    pub fn with_first(
+        repository: Repository,
+        worktrees: HashMap<PathBuf, ProjectWorktree>,
+    ) -> Self {
+        let git = Self::default();
+        git.repositories.lock().expect("not poisoned")[0] = repository;
+        let states = worktrees.into_iter().map(|(path, it)| (path, it.state()));
+        git.worktrees.lock().expect("not poisoned").extend(states);
+        git
+    }
+
+    pub(super) fn first(&self) -> Repository {
+        self.repositories.lock().expect("not poisoned")[0].clone()
     }
 
     /// The sample repositories, each main worktree with its sample changes when `changed` says so.

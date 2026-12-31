@@ -9,7 +9,7 @@ use std::{
 };
 
 use components::RunAction;
-use gpui::{AnyView, App, AppContext as _, Context, Entity, Window};
+use gpui::{AnyView, App, AppContext as _, Context, Entity, Window, div, prelude::*};
 use mock::Mock;
 use model::{
     CommentedCode, CommentsOn, Desktop, DiffLine, ForgeRepository, GitBackend as _, Notice,
@@ -20,7 +20,7 @@ use model::{
         TARKKA, TARKKA_DETACHED, TARKKA_ROOT,
     },
 };
-use theme::Theme;
+use theme::{Theme, dp};
 
 use super::{
     ButtonMenu, Launch, RunControl, Screen, Tarkka,
@@ -102,6 +102,35 @@ fn title_menu(menu: TitleMenu, selected: usize, window: &mut Window, cx: &mut Ap
             .update(cx, |palette, _| palette.select(selected));
     });
     view.into()
+}
+
+/// The worktree menu alone. It opens again once a row or Escape closes it, on the worktree that was
+/// picked.
+fn worktree_menu(window: &mut Window, cx: &mut App) -> AnyView {
+    let tarkka = title_menu(TitleMenu::Worktrees, 2, window, cx);
+    let tarkka = tarkka.downcast::<Tarkka>().expect("it is one");
+    let reopened = window.observe(&tarkka, cx, |tarkka, window, cx| {
+        tarkka.update(cx, |tarkka, cx| {
+            let project = tarkka.screen.project();
+            if project.is_some_and(|project| project.palette.is_none()) {
+                tarkka.open_palette(OpenOn::Menu(TitleMenu::Worktrees), window, cx);
+            }
+        })
+    });
+    reopened.detach();
+    let draw = move |cx: &App| {
+        let menu = tarkka.read(cx).palette.clone();
+        let menu = div().flex().flex_col().max_h_full().child(menu);
+        div()
+            .flex()
+            .size_full()
+            .justify_center()
+            .items_start()
+            .p(dp(16.))
+            .child(menu)
+            .into_any_element()
+    };
+    mock_window::alone(draw, cx)
 }
 
 /// The tarkka project's window, where the title bar's button started the sample shell after a
@@ -419,6 +448,7 @@ pub(crate) fn mocks() -> Vec<Mock> {
         mock_window::mock("root", "menu_branch", |w, cx| {
             title_menu(TitleMenu::Branch, 0, w, cx)
         }),
+        mock_window::website("worktrees", worktree_menu),
         mock_window::mock("root", "menu_worktrees", |w, cx| {
             // On fix/tooltip-clip, which is merged.
             title_menu(TitleMenu::Worktrees, 2, w, cx)

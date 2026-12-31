@@ -221,6 +221,13 @@ impl FakeForge {
         brought.insert(commit.into(), number);
     }
 
+    /// `full` is everything about each of `pulls`.
+    pub fn with_all(pulls: PullRequests, full: Vec<PullRequest>) -> Self {
+        let mut forge = Self::new(pulls);
+        forge.said = Mutex::new(full.into_iter().map(Said::new).collect());
+        forge
+    }
+
     /// Answers with `pulls` from now on, as after someone pushes or merges.
     pub fn serve(&self, pulls: PullRequests) {
         let mut known = self.pulls.lock().expect("not poisoned");

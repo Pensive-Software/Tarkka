@@ -18,6 +18,11 @@ use crate::{
     view_callback,
 };
 
+/// Off in a build made with `TARKKA_SHOWCASE` set, such as the website's. It can still start on a
+/// mock, but offers no way to the others.
+#[cfg(feature = "mocks")]
+const OFFERS_MOCKS: bool = option_env!("TARKKA_SHOWCASE").is_none();
+
 #[cfg(feature = "mocks")]
 impl Tarkka {
     /// Ctrl Shift M: the browser from anywhere, closing the palette, back to it from a mock, or
@@ -185,7 +190,7 @@ impl Tarkka {
     /// The landing screen's way to the mock browser, which a window shown inside a mock leaves
     /// out, so its mocks show what the app does.
     pub(super) fn mocks_button(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
-        if !self.is_window_root(window, cx) {
+        if !OFFERS_MOCKS || !self.is_window_root(window, cx) {
             return None;
         }
         let button = Button::new("view-mocks", "Mock browser")
@@ -197,6 +202,9 @@ impl Tarkka {
     }
 
     pub(super) fn on_mock_keys(root: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
+        if !OFFERS_MOCKS {
+            return root;
+        }
         root.on_action(Self::from_window_root(
             cx,
             |this, _: &ViewMocks, window, cx| this.view_mocks(window, cx),

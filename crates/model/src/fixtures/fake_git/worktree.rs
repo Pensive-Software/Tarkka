@@ -23,7 +23,7 @@ use crate::{
 };
 
 /// Each file's contents, by its path.
-pub(crate) type Tree = BTreeMap<PathBuf, Version>;
+pub type Tree = BTreeMap<PathBuf, Version>;
 
 #[derive(Debug, Default)]
 pub(crate) struct FakeWorktree {
@@ -855,7 +855,7 @@ fn similar(old: &Version, new: &Version) -> bool {
 }
 
 /// The lines `new` adds and removes from `old`. A binary file has none.
-pub(super) fn line_counts(old: &Version, new: &Version) -> (usize, usize) {
+pub fn line_counts(old: &Version, new: &Version) -> (usize, usize) {
     fn text(version: &Version) -> Option<&str> {
         match version {
             Version::Text(text) => Some(text),

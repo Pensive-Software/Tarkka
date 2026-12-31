@@ -1,0 +1,19 @@
+[package]
+name = "website_demo"
+version = "0.1.0"
+description = "The sample project that the website's demo opens."
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+gpui = { workspace = true, optional = true }
+model = { workspace = true, optional = true }
+
+[features]
+# All of it. Without this the crate is empty, so that a build of the whole workspace doesn't turn on
+# `model`'s fixtures.
+fixtures = ["dep:gpui", "dep:model", "model/fixtures"]

@@ -1,0 +1,7 @@
+[package]
+name = "signs"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+tracing.workspace = true
