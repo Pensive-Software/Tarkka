@@ -26,13 +26,13 @@ What to draw, how many boards and how to lay them out is up to you. These are th
 
 - **Where it's seen.** Boards show inline in a chat, 728px wide, and narrower in a side pane or on a phone. A whole window has to be cropped or scaled to fit there, so write the scale on it.
 - **Which values.** Use the ones in `tokens.css`. Go beyond them when the design needs it, and mark it on the board, so the user knows they'd be approving something new.
-- **What can be built.** GPUI draws solid and linear-gradient fills, borders, box shadows, flex and grid. It animates opacity, position, size and color, and only SVGs can scale or rotate. Check its source at the tag pinned in the root `Cargo.toml` before you rule anything else in or out, and mark what would take hand-built work.
+- **What can be built.** GPUI draws solid and linear-gradient fills, borders, box shadows, flex and grid. It animates opacity, position, size and color, and only SVGs can scale or rotate. Check its source at the version in `Cargo.lock` before you rule anything else in or out, and mark what would take hand-built work.
 - **How choices get made.** The user picks by looking, one thing at a time, and a page of options at once is too much. `questions.html`, next to this file, asks that way and ends in text they copy into the chat. It shows small drawings side by side, or one at full size that the options switch. Ask what changes how it looks or works, and settle the rest yourself.
 
 ## Showing a board
 
 1. Put the page in one file, with `tokens.css` inlined and the theme's fonts from Google Fonts. Both tools take only that.
-2. Check it with `html_preview`. Read the PNG and the console, and fix overlaps, clipping and wrapping before the user sees it.
+2. Check it with `html_preview`. Read the PNG and the console, and fix overlaps, clipping and wrapping before the user sees it. It can't click, so preview every state the user can get to.
 3. Show it with `html_render`, at the `contentHeight` the preview returned, with no background of its own.
 4. Keep the message short. The user looks at the board and may skip the text, so what they have to decide belongs on the board.
 5. What they write next to their picks counts as much as the picks. If it questions the layout itself, draw that anew instead of asking the next detail.

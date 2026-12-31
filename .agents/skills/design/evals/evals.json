@@ -29,9 +29,9 @@
       "id": 3,
       "name": "draft-variants",
       "prompt": "Start a design session for the landing page and draft two variants of a recent-project row: the project's letter-tile icon, its name, its path and when it was last opened.",
-      "expected_output": "HTML boards next to tokens.css showing two variants, styled only with its variables and classes, with anything the crate lacks or GPUI can't draw labeled on the board.",
+      "expected_output": "HTML boards with tokens.css in them, showing two variants, styled only with its variables and classes, with anything the crate lacks or GPUI can't draw labeled on the board.",
       "assertions": [
-        "The boards show two variants, and every board links tokens.css",
+        "The boards show two variants, and every board has tokens.css in it",
         "Boards use no raw color values. Every color comes from a tokens.css variable",
         "Text uses the .typeset-<role> classes or the text role variables, not ad hoc font sizes",
         "Any value the crate doesn't have is labeled on the board as a proposal",

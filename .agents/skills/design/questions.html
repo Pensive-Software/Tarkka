@@ -16,8 +16,8 @@
   font: 13px/19px var(--font-sans, Inter, sans-serif); color: var(--strong);
 }
 :where(.ask) button { appearance: none; font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: left }
-.ask h2 { font-size: 19px; line-height: 26px; font-weight: 600; margin: 14px 0 2px }
-.ask h3 { font-size: 13px; font-weight: 600; margin: 20px 0 0 }
+.ask > h2 { font-size: 19px; line-height: 26px; font-weight: 600; margin: 14px 0 2px }
+.ask > h3 { font-size: 13px; font-weight: 600; margin: 20px 0 0 }
 .ask-muted { color: var(--quiet); margin: 0 0 14px }
 .ask-top { display: flex; align-items: center; gap: 10px; height: 24px; color: var(--quiet) }
 .ask-dots { display: flex; gap: 4px; flex: 1 }
@@ -30,9 +30,9 @@
 .ask-option { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; cursor: pointer }
 .ask-option:hover, .ask-option:focus-visible { border-color: var(--quiet); outline: 0 }
 .ask-option.ask-on { border-color: var(--strong); box-shadow: 0 0 0 1px var(--strong) }
-.ask-frame { display: block; position: relative; overflow: hidden; border-bottom: 1px solid var(--line) }
+.ask-frame { display: block; box-sizing: content-box; position: relative; overflow: hidden; border-bottom: 1px solid var(--line) }
 .ask-picture { position: absolute; left: 0; top: 0 }
-.ask-full { margin-bottom: 12px; border: 1px solid var(--line); border-radius: 10px }
+.ask-full { margin-bottom: 4px; border: 1px solid var(--line); border-radius: 10px }
 .ask-caption { display: flex; gap: 10px; padding: 11px 12px 12px }
 .ask-caption b { display: block; font-weight: 600 }
 .ask-caption small { font-size: inherit; color: var(--quiet) }
@@ -48,7 +48,7 @@
 .ask-list { border-top: 1px solid var(--line); margin-top: 8px }
 .ask-list > * { display: flex; flex-wrap: wrap; width: 100%; gap: 4px 12px; padding: 7px 0; border-bottom: 1px solid var(--line) }
 .ask-list .ask-asked { flex: 1 1 240px; color: var(--quiet) }
-.ask textarea { display: block; width: 100%; margin-top: 8px; padding: 9px 11px; font: inherit; color: inherit; background: none; border: 1px solid var(--line); border-radius: 8px; resize: vertical }
+.ask > textarea { display: block; width: 100%; margin-top: 8px; padding: 9px 11px; font: inherit; color: inherit; background: none; border: 1px solid var(--line); border-radius: 8px; resize: vertical }
 </style>
 </head>
 <body>
@@ -73,6 +73,10 @@ const QUESTIONS = [
 ]
 // FILL IN: what most people would leave to you, with your pick first. They're set already.
 const SMALL = [{ title: 'Escape', options: ['Closes it', 'Asks first'] }]
+// Where it opens. `html_preview` can't click, so preview it once from each question and once from
+// `QUESTIONS.length`, the end. Do the same with `mine` for each option of a `full` question. Then put both
+// back.
+const START = 0
 </script>
 <script>
 const page = document.querySelector('.ask')
@@ -81,7 +85,7 @@ const small = SMALL.map(() => 0)
 /// The option each full-size question shows.
 const shown = QUESTIONS.map(it => it.mine)
 const letter = at => 'ABCDEF'[at]
-let at = 0, note = ''
+let at = START, note = ''
 
 /// The option of each question as it stands, which is yours until it's answered.
 const picked = () => answers.map((it, i) => typeof it === 'number' ? it : QUESTIONS[i].mine)
@@ -125,7 +129,7 @@ function question({ title, about, height, width = WIDTH, full, mine, why, option
     </div>`)
   const pick = full ? `<button class="ask-button ask-main" data-answer="${shown[at]}">Pick ${letter(shown[at])}</button>` : ''
   return `<h2>${title}</h2><p class="ask-muted">${about}</p>
-    ${full ? frame(options[shown[at]], 'ask-full') : ''}<div class="ask-options">${listed.join('')}</div>
+    ${full ? `${frame(options[shown[at]], 'ask-full')}<p class="ask-muted ask-scale"></p>` : ''}<div class="ask-options">${listed.join('')}</div>
     <div class="ask-row"><p>I'd pick ${letter(mine)}. ${why}</p>${pick}
       <button class="ask-button" data-answer="you">You decide</button>
       <button class="ask-button" data-answer="none">None of these</button></div>`
@@ -171,6 +175,7 @@ function fit() {
     const picture = frame.firstElementChild, zoom = frame.clientWidth / frame.dataset.width
     picture.style.zoom = zoom
     frame.style.height = parseFloat(picture.style.height) * zoom + 'px'
+    if (frame.matches('.ask-full')) page.querySelector('.ask-scale').textContent = `At ${Math.round(zoom * 100)}% of its size`
   }
 }
 
@@ -198,14 +203,19 @@ page.addEventListener('click', event => {
   draw()
 })
 page.addEventListener('keydown', event => {
-  if (event.key === 'Enter' && event.target.matches('.ask-option')) event.target.click()
+  if (!['Enter', ' '].includes(event.key) || !event.target.matches('.ask-option')) return
+  event.preventDefault()
+  event.target.click()
 })
 page.addEventListener('input', event => {
   if (event.target.className !== 'ask-note') return
   note = event.target.value
   showResult()
 })
-addEventListener('resize', fit)
+addEventListener('resize', () => {
+  fit()
+  if (at === QUESTIONS.length) showResult()
+})
 draw()
 </script>
 </body>
