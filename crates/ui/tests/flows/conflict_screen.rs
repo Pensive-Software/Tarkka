@@ -322,6 +322,27 @@ fn taking_an_answer_back_leaves_its_file_conflicted_again(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn clicking_an_answer_twice_never_takes_it_back(cx: &mut TestAppContext) {
+    let (app, mut window) = resolving(".tmux.conf", cx);
+    for side in ["ours", "theirs"] {
+        for answer in ["accept", "dismiss"] {
+            let at = window.bounds(&format!("{answer}:answer-0-{side}")).center();
+            for _ in 0..2 {
+                window.click_at_pixels(at.x.into(), at.y.into());
+            }
+            window.click(&format!("undo:answer-0-{side}"));
+        }
+    }
+
+    // Accepting a side here dismisses the other, whose X is where it was.
+    window.click("row:.wezterm.lua");
+    let dismiss = window.bounds("dismiss:answer-0-theirs").center();
+    window.click("accept:answer-0-ours");
+    window.click_at_pixels(dismiss.x.into(), dismiss.y.into());
+    assert!(!is_conflicted(&app, ".wezterm.lua"));
+}
+
+#[gpui::test]
 fn undo_takes_back_the_last_answer_from_whichever_file_shows(cx: &mut TestAppContext) {
     let (app, mut window) = resolving(".gitconfig", cx);
     window.click("accept:answer-0-ours");
