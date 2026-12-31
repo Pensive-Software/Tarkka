@@ -58,30 +58,31 @@ def turn(on):
     # In a longer period the agents use their time up in one go, and a game misses a frame meanwhile.
     cap, period = (f"{len(half_of_cpus())}00%", "10ms") if on else ("", "")
     systemctl("set-property", "--runtime", SLICE, f"CPUQuota={cap}", f"CPUQuotaPeriodSec={period}")
-    move(half_of_cpus() if on else every_cpu())
+    place_agents(on)
 
 
 def keep():
-    """Moves the agents that started since it was turned on."""
-    if not state():
-        return
+    """Places the agents that started since, and any that a round missed because it changed meanwhile."""
     try:
-        move(half_of_cpus())
-        # Turned off meanwhile, so some of them may have just been moved back.
-        if state() is False:
-            move(every_cpu())
-    except (OSError, subprocess.SubprocessError):
+        on = state()
+        if on is not None:
+            place_agents(on)
+    except (OSError, KeyError, subprocess.SubprocessError):
         pass  # The next round tries again.
 
 
-def move(cpus):
+def place_agents(on):
+    """Leaves one that keeps to CPUs of its own choice there, unless they're in the half to keep free."""
     group = Path("/sys/fs/cgroup") / about_slice()["ControlGroup"].lstrip("/")
-    # A process that starts meanwhile takes after the one that started it, which may not have moved yet.
-    for _ in range(2):
-        for processes in group.rglob("cgroup.procs"):
-            for process in skip_gone(processes.read_text, "").split():
-                for thread in skip_gone(lambda: os.listdir(f"/proc/{process}/task"), []):
-                    skip_gone(lambda: os.sched_setaffinity(int(thread), cpus))
+    half = set(half_of_cpus())
+    for processes in group.rglob("cgroup.procs"):
+        for process in skip_gone(processes.read_text, "").split():
+            for thread in map(int, skip_gone(lambda: os.listdir(f"/proc/{process}/task"), [])):
+                cpus = skip_gone(lambda: os.sched_getaffinity(thread), set())
+                if on and not cpus <= half:
+                    skip_gone(lambda: os.sched_setaffinity(thread, half))
+                elif not on and cpus == half:
+                    skip_gone(lambda: os.sched_setaffinity(thread, every_cpu()))
 
 
 def skip_gone(act, otherwise=None):

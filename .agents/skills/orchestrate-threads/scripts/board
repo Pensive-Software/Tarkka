@@ -404,7 +404,7 @@ def show(_):
 
 def turn_half_cpu(args):
     if half_cpu.state() is None:
-        sys.exit("T3 Code's agents can't be held to half of the processor here. It takes Linux with systemd.")
+        sys.exit("This takes Linux with systemd, and an agent of T3 Code that has run since you logged in.")
     half_cpu.turn(args.to == "on")
 
 
@@ -431,7 +431,9 @@ class Server(ThreadingHTTPServer):
 
     def service_actions(self):
         if time.monotonic() - self.last_request > IDLE_SECONDS:
-            sys.exit()
+            if not half_cpu.state():
+                sys.exit()
+            self.last_request = time.monotonic()
 
     def keep_checking(self):
         """Notices a PR that merged or broke since the orchestrator last looked."""
@@ -467,7 +469,10 @@ class Page(BaseHTTPRequestHandler):
         if self.path == "/open" and not open_thread(given):
             return self.send_error(502)
         if self.path == "/half-cpu":
-            half_cpu.turn(given)
+            try:
+                half_cpu.turn(given)
+            except (OSError, KeyError, subprocess.SubprocessError):
+                return self.send_error(502)
         if self.path == "/seen":
             with editing() as board:
                 board["read"] = [it for it in board["read"] if [it["name"], it["summary"]] != given]

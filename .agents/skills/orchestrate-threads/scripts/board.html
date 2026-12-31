@@ -34,7 +34,7 @@
   a { color: inherit; text-decoration: none; }
   a:hover { color: var(--text_strong); text-decoration: underline; }
   a:focus-visible { outline: 2px solid var(--accent_fg); outline-offset: 2px; border-radius: 2px; }
-  header { flex: none; height: 44px; padding-inline: max(18px, 50% - 402px); display: flex; align-items: center; justify-content: space-between; background: var(--surface_panel); border-bottom: 1px solid var(--border_subtle); }
+  header { flex: none; height: 44px; gap: 20px; padding-inline: max(18px, 50% - 402px); display: flex; align-items: center; justify-content: space-between; background: var(--surface_panel); border-bottom: 1px solid var(--border_subtle); }
   /* Centers the letters, not the line they're on, which has more room over them. */
   header * { text-box: trim-both cap alphabetic; }
   header b { color: var(--text_strong); font-weight: 600; }
@@ -212,9 +212,15 @@
   let board;
   let drawn;
   let loaded;
+  let asked = 0;
+  let answered = 0;
   async function refresh() {
+    const turn = ++asked;
     try {
       const { unsorted, hooked, reached, rechecked, page, half_cpu, ...lists } = await (await fetch("board.json")).json();
+      // One that took longer than a later one is out of date.
+      if (turn < answered) return;
+      answered = turn;
       if (page !== (loaded ??= page)) return location.reload();
       half.hidden = half_cpu === null;
       half.ariaChecked = half_cpu;
@@ -251,8 +257,11 @@
     if (!opened?.ok) location.href = thread;
   });
   half.addEventListener("click", async () => {
-    await send("half-cpu", half.ariaChecked !== "true");
-    refresh();
+    const turned = await send("half-cpu", half.ariaChecked !== "true").catch(() => null);
+    await refresh();
+    if (turned?.ok) return;
+    sync.className = "behind";
+    sync.textContent = "Couldn't change the CPU limit";
   });
   addEventListener("resize", () => board && fit(board));
   document.fonts.ready.then(refresh);
