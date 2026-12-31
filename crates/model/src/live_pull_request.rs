@@ -15,14 +15,14 @@ use gpui::{App, Context, Task};
 pub(crate) use self::standing::{MergedWith, StateChanged};
 use self::{
     deleting::Deletion,
-    looking::Looking,
     pending::{Step, There},
+    rereading::Rereading,
     resolving::Resolving,
 };
 pub use self::{
-    looking::OnPage,
     pending::{NotSaved, PendingComment, PendingId},
     replying::{DraftReply, EarlierTextArrived},
+    rereading::OpenPage,
     sending::{DraftReview, ReviewSent},
     standing::{Asked, Changing},
 };
@@ -33,9 +33,9 @@ use crate::{
 };
 
 mod deleting;
-mod looking;
 mod pending;
 mod replying;
+mod rereading;
 mod resolving;
 mod sending;
 mod standing;
@@ -89,8 +89,8 @@ pub struct LivePullRequest {
     replies: Vec<DraftReply>,
     deletions: Vec<Deletion>,
     changing: Option<Changing>,
-    looking: Looking,
-    pages: OnPage,
+    rereading: Rereading,
+    pages: OpenPage,
     /// When [`Self::catch_up`] last read the pull request.
     caught_up_at: Option<SystemTime>,
 }
@@ -120,8 +120,8 @@ impl LivePullRequest {
             replies: Vec::new(),
             deletions: Vec::new(),
             changing: None,
-            looking: Looking::default(),
-            pages: OnPage::default(),
+            rereading: Rereading::default(),
+            pages: OpenPage::default(),
             caught_up_at: None,
         }
     }
@@ -197,7 +197,7 @@ impl LivePullRequest {
                     match read {
                         Ok(full) => this.take(full, cx),
                         Err(error) => {
-                            this.keep_looking_despite(&error, cx);
+                            this.keep_rereading_despite(&error, cx);
                             return Err(error);
                         }
                     }
@@ -239,7 +239,7 @@ impl LivePullRequest {
             async move |this, cx| {
                 let reading = this.update(cx, |this, cx| {
                     let failure = Failure::quiet(UNREAD);
-                    this.call_read_or(failure.unless_known(this.looking.failed_like()), cx)
+                    this.call_read_or(failure.unless_known(this.rereading.failed_like()), cx)
                 });
                 let Ok(reading) = reading else {
                     return;
@@ -247,7 +247,7 @@ impl LivePullRequest {
                 let read = reading.await;
                 this.update(cx, |this, cx| match read {
                     Ok(full) => this.take(full, cx),
-                    Err(error) => this.keep_looking_despite(&error, cx),
+                    Err(error) => this.keep_rereading_despite(&error, cx),
                 })
                 .ok();
             },
@@ -563,7 +563,7 @@ impl LivePullRequest {
         if self.known.full().is_none_or(|known| **known != full) {
             self.known = KnownPullRequest::Read(full.into());
         }
-        self.keep_looking(cx);
+        self.keep_rereading(cx);
         cx.notify();
     }
 

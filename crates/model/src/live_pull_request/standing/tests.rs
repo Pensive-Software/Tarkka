@@ -8,7 +8,7 @@ use crate::{
     fixtures::{FakeForge, FakeGit, reading::everyday_on_forge},
 };
 
-fn read(cx: &mut TestAppContext) -> (Arc<FakeForge>, Entity<LivePullRequest>) {
+fn read_pull_request(cx: &mut TestAppContext) -> (Arc<FakeForge>, Entity<LivePullRequest>) {
     let git = FakeGit::default();
     let (_, forge, pull) = cx.update(|cx| everyday_on_forge(&git, |_| {}, cx));
     pull.update(cx, |pull, cx| pull.read(cx)).detach();
@@ -23,16 +23,16 @@ fn close(pull: &Entity<LivePullRequest>, cx: &mut TestAppContext) -> PullRequest
 }
 
 #[gpui::test]
-fn one_the_forge_closed_without_an_answer_is_closed(cx: &mut TestAppContext) {
-    let (forge, pull) = read(cx);
+fn closing_succeeds_when_only_the_answer_is_lost(cx: &mut TestAppContext) {
+    let (forge, pull) = read_pull_request(cx);
     forge.fail_writes(Some(WriteProblem::Unanswered));
     assert_eq!(close(&pull, cx), PullRequestState::Closed);
     assert!(pull.read_with(cx, |pull, _| pull.changing().is_none()));
 }
 
 #[gpui::test]
-fn one_the_forge_never_got_stays_open_and_says_why(cx: &mut TestAppContext) {
-    let (forge, pull) = read(cx);
+fn closing_fails_when_the_request_is_lost_and_can_be_tried_again(cx: &mut TestAppContext) {
+    let (forge, pull) = read_pull_request(cx);
     forge.fail_writes(Some(WriteProblem::Unanswered));
     forge.lose_writes();
     assert_eq!(close(&pull, cx), PullRequestState::Open);
@@ -48,23 +48,23 @@ fn one_the_forge_never_got_stays_open_and_says_why(cx: &mut TestAppContext) {
     assert!(!failed(cx));
 }
 
-/// Counts how often the rest of the app hears of a change.
-fn heard(pull: &Entity<LivePullRequest>, cx: &mut TestAppContext) -> Rc<Cell<usize>> {
-    let heard = Rc::new(Cell::new(0));
-    let count = heard.clone();
+/// Counts how often the rest of the app is told of a change.
+fn count_announced(pull: &Entity<LivePullRequest>, cx: &mut TestAppContext) -> Rc<Cell<usize>> {
+    let announced = Rc::new(Cell::new(0));
+    let count = announced.clone();
     cx.update(|cx| {
         cx.subscribe(pull, move |_, _: &StateChanged, _| {
             count.set(count.get() + 1)
         })
         .detach()
     });
-    heard
+    announced
 }
 
 #[gpui::test]
 fn a_refused_change_shows_what_someone_else_did(cx: &mut TestAppContext) {
-    let (forge, pull) = read(cx);
-    let heard = heard(&pull, cx);
+    let (forge, pull) = read_pull_request(cx);
+    let announced = count_announced(&pull, cx);
     let id = pull.read_with(cx, |pull, _| pull.known().pull().id.clone());
     forge.change_state(&id, StateChange::Close).unwrap();
     pull.update(cx, |pull, cx| {
@@ -75,17 +75,17 @@ fn a_refused_change_shows_what_someone_else_did(cx: &mut TestAppContext) {
         assert_eq!(pull.known().pull().state, PullRequestState::Closed);
         assert!(pull.changing().is_none());
     });
-    assert_eq!(heard.get(), 1);
+    assert_eq!(announced.get(), 1);
 }
 
 #[gpui::test]
-fn a_change_that_s_only_found_later_is_heard_of_too(cx: &mut TestAppContext) {
-    let (forge, pull) = read(cx);
-    let heard = heard(&pull, cx);
+fn a_change_found_by_a_later_read_is_announced(cx: &mut TestAppContext) {
+    let (forge, pull) = read_pull_request(cx);
+    let announced = count_announced(&pull, cx);
     forge.fail_writes(Some(WriteProblem::Unanswered));
     forge.fail_reads(Some(ForgeProblem::Offline));
     assert_eq!(close(&pull, cx), PullRequestState::Open);
-    assert_eq!(heard.get(), 0);
+    assert_eq!(announced.get(), 0);
 
     forge.fail_reads(None);
     pull.update(cx, |pull, cx| pull.read(cx)).detach();
@@ -94,12 +94,14 @@ fn a_change_that_s_only_found_later_is_heard_of_too(cx: &mut TestAppContext) {
         assert_eq!(pull.known().pull().state, PullRequestState::Closed);
         assert!(pull.changing().is_none());
     });
-    assert_eq!(heard.get(), 1);
+    assert_eq!(announced.get(), 1);
 }
 
-/// The same as [`read`], where it goes through a merge queue that it once conflicted in.
-fn read_with_queue(cx: &mut TestAppContext) -> (Arc<FakeForge>, Entity<LivePullRequest>) {
-    let (forge, pull) = read(cx);
+/// The same as [`read_pull_request`], where it goes through a merge queue that it once conflicted in.
+fn read_pull_request_with_queue(
+    cx: &mut TestAppContext,
+) -> (Arc<FakeForge>, Entity<LivePullRequest>) {
+    let (forge, pull) = read_pull_request(cx);
     pull.read_with(cx, |pull, _| {
         let number = pull.known().pull().number;
         forge.add_queue(pull.repository(), number);
@@ -117,7 +119,7 @@ fn read_again(pull: &Entity<LivePullRequest>, cx: &mut TestAppContext) {
     cx.run_until_parked();
 }
 
-fn ask_to_enqueue(pull: &Entity<LivePullRequest>, commit: String, cx: &mut TestAppContext) {
+fn enqueue_commit(pull: &Entity<LivePullRequest>, commit: String, cx: &mut TestAppContext) {
     pull.update(cx, |pull, cx| {
         let plan = pull.known().full().unwrap().merge_plan(commit);
         pull.enqueue(plan, cx)
@@ -125,9 +127,9 @@ fn ask_to_enqueue(pull: &Entity<LivePullRequest>, commit: String, cx: &mut TestA
     cx.run_until_parked();
 }
 
-fn enqueue(pull: &Entity<LivePullRequest>, cx: &mut TestAppContext) {
+fn enqueue_and_check(pull: &Entity<LivePullRequest>, cx: &mut TestAppContext) {
     let commit = pull.read_with(cx, |pull, _| pull.head().to_owned());
-    ask_to_enqueue(pull, commit, cx);
+    enqueue_commit(pull, commit, cx);
     pull.read_with(cx, |pull, _| {
         assert!(pull.known().full().unwrap().queued().is_some());
         assert!(pull.changing().is_none());
@@ -156,13 +158,13 @@ fn toasts(cx: &mut TestAppContext) -> Vec<(Severity, SharedString, Option<Detail
 }
 
 #[gpui::test]
-fn one_the_person_queued_says_once_that_it_was_dropped(cx: &mut TestAppContext) {
-    let (forge, pull) = read_with_queue(cx);
-    enqueue(&pull, cx);
+fn a_drop_for_failed_checks_shows_one_error_toast(cx: &mut TestAppContext) {
+    let (forge, pull) = read_pull_request_with_queue(cx);
+    enqueue_and_check(&pull, cx);
     let leave = StateChange::LeaveQueue;
     pull.update(cx, |pull, cx| pull.change_state(leave, cx));
     cx.run_until_parked();
-    enqueue(&pull, cx);
+    enqueue_and_check(&pull, cx);
     assert_eq!(toasts(cx), []);
 
     let number = pull.read_with(cx, |pull, _| pull.known().pull().number);
@@ -185,9 +187,9 @@ fn make_draft_elsewhere(forge: &FakeForge, pull: &Entity<LivePullRequest>, cx: &
 }
 
 #[gpui::test]
-fn a_queued_draft_says_that_it_was_dropped_too(cx: &mut TestAppContext) {
-    let (forge, pull) = read_with_queue(cx);
-    enqueue(&pull, cx);
+fn a_drop_of_a_queued_draft_shows_a_toast(cx: &mut TestAppContext) {
+    let (forge, pull) = read_pull_request_with_queue(cx);
+    enqueue_and_check(&pull, cx);
     make_draft_elsewhere(&forge, &pull, cx);
     read_again(&pull, cx);
     let number = pull.read_with(cx, |pull, _| pull.known().pull().number);
@@ -197,10 +199,10 @@ fn a_queued_draft_says_that_it_was_dropped_too(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn one_made_a_draft_before_the_forge_showed_it_in_the_queue_is_in_it(cx: &mut TestAppContext) {
-    let (forge, pull) = read_with_queue(cx);
+fn a_draft_made_elsewhere_keeps_a_place_that_shows_late(cx: &mut TestAppContext) {
+    let (forge, pull) = read_pull_request_with_queue(cx);
     forge.show_queue_late(2);
-    enqueue(&pull, cx);
+    enqueue_and_check(&pull, cx);
     make_draft_elsewhere(&forge, &pull, cx);
     wait(3, cx);
     assert!(pull.read_with(cx, |pull, _| pull.known().pull().draft));
@@ -208,10 +210,10 @@ fn one_made_a_draft_before_the_forge_showed_it_in_the_queue_is_in_it(cx: &mut Te
 }
 
 #[gpui::test]
-fn marking_it_as_ready_leaves_a_place_that_shows_late(cx: &mut TestAppContext) {
-    let (forge, pull) = read_with_queue(cx);
+fn marking_as_ready_keeps_a_place_that_shows_late(cx: &mut TestAppContext) {
+    let (forge, pull) = read_pull_request_with_queue(cx);
     forge.show_queue_late(3);
-    enqueue(&pull, cx);
+    enqueue_and_check(&pull, cx);
     make_draft_elsewhere(&forge, &pull, cx);
     wait(3, cx);
     let ready = StateChange::MarkReady;
@@ -222,12 +224,12 @@ fn marking_it_as_ready_leaves_a_place_that_shows_late(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn making_it_a_draft_doesn_t_end_the_wait_for_its_place(cx: &mut TestAppContext) {
-    let (forge, pull) = read_with_queue(cx);
+fn converting_to_draft_keeps_waiting_for_a_late_place(cx: &mut TestAppContext) {
+    let (forge, pull) = read_pull_request_with_queue(cx);
     forge.show_queue_late(2);
     forge.fail_writes(Some(WriteProblem::Unanswered));
     let commit = pull.read_with(cx, |pull, _| pull.head().to_owned());
-    ask_to_enqueue(&pull, commit, cx);
+    enqueue_commit(&pull, commit, cx);
     forge.fail_writes(None);
     let draft = StateChange::ConvertToDraft;
     pull.update(cx, |pull, cx| pull.change_state(draft, cx));
@@ -238,8 +240,8 @@ fn making_it_a_draft_doesn_t_end_the_wait_for_its_place(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
-fn making_it_the_draft_that_someone_else_just_made_it_doesn_t_fail(cx: &mut TestAppContext) {
-    let (forge, pull) = read(cx);
+fn converting_to_draft_succeeds_when_someone_else_just_did(cx: &mut TestAppContext) {
+    let (forge, pull) = read_pull_request(cx);
     make_draft_elsewhere(&forge, &pull, cx);
     let draft = StateChange::ConvertToDraft;
     pull.update(cx, |pull, cx| pull.change_state(draft, cx));
@@ -251,8 +253,10 @@ fn making_it_the_draft_that_someone_else_just_made_it_doesn_t_fail(cx: &mut Test
 }
 
 #[gpui::test]
-fn a_draft_that_someone_queued_meanwhile_isn_t_one(cx: &mut TestAppContext) {
-    let (forge, pull) = read_with_queue(cx);
+fn converting_to_draft_fails_when_the_request_is_lost_and_someone_queued_it(
+    cx: &mut TestAppContext,
+) {
+    let (forge, pull) = read_pull_request_with_queue(cx);
     pull.read_with(cx, |pull, _| {
         let plan = pull.known().full().unwrap().merge_plan(pull.head().into());
         forge.enqueue(pull.repository(), &plan).unwrap();
@@ -268,9 +272,9 @@ fn a_draft_that_someone_queued_meanwhile_isn_t_one(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn one_made_a_draft_meanwhile_isn_t_merged_or_queued(cx: &mut TestAppContext) {
+fn merging_and_enqueueing_fail_when_someone_else_made_it_a_draft(cx: &mut TestAppContext) {
     for asked in [Asked::Merge(MergeMethod::Squash), Asked::Enqueue] {
-        let (forge, pull) = read_with_queue(cx);
+        let (forge, pull) = read_pull_request_with_queue(cx);
         make_draft_elsewhere(&forge, &pull, cx);
         let refuse = |_: &dyn ForgeBackend| Err(anyhow::anyhow!("it's a draft"));
         pull.update(cx, |pull, cx| pull.ask(asked, refuse, cx));
@@ -280,9 +284,9 @@ fn one_made_a_draft_meanwhile_isn_t_merged_or_queued(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_draft_marked_as_ready_in_the_queue_keeps_its_place(cx: &mut TestAppContext) {
-    let (forge, pull) = read_with_queue(cx);
-    enqueue(&pull, cx);
+fn marking_a_queued_draft_as_ready_keeps_its_place(cx: &mut TestAppContext) {
+    let (forge, pull) = read_pull_request_with_queue(cx);
+    enqueue_and_check(&pull, cx);
     let id = pull.read_with(cx, |pull, _| pull.known().pull().id.clone());
     let draft = StateChange::ConvertToDraft;
     forge.change_state(&id, draft).unwrap();
@@ -298,7 +302,7 @@ fn a_draft_marked_as_ready_in_the_queue_keeps_its_place(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
-fn one_someone_else_queued_is_dropped_without_a_word(cx: &mut TestAppContext) {
+fn a_drop_shows_no_toast_when_someone_else_queued_it(cx: &mut TestAppContext) {
     let git = FakeGit::default();
     let queued = |full: &mut PullRequest| {
         full.enqueue();
@@ -317,26 +321,34 @@ fn one_someone_else_queued_is_dropped_without_a_word(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_forge_that_doesn_t_show_it_in_the_queue_yet_tells_nothing_of_the_last_time(
-    cx: &mut TestAppContext,
-) {
-    let (_, pull) = read_with_queue(cx);
+fn enqueueing_again_shows_no_toast_for_the_previous_drop(cx: &mut TestAppContext) {
+    let (_, pull) = read_pull_request_with_queue(cx);
     pull.update(cx, |pull, cx| pull.did(Asked::Enqueue, None, cx));
     cx.run_until_parked();
     assert_eq!(toasts(cx), []);
 }
 
 #[gpui::test]
-fn one_the_queue_took_without_an_answer_is_in_it(cx: &mut TestAppContext) {
-    let (forge, pull) = read_with_queue(cx);
+fn enqueueing_succeeds_when_only_the_answer_is_lost(cx: &mut TestAppContext) {
+    let (forge, pull) = read_pull_request_with_queue(cx);
     forge.fail_writes(Some(WriteProblem::Unanswered));
-    enqueue(&pull, cx);
+    enqueue_and_check(&pull, cx);
 }
 
 #[gpui::test]
-fn one_that_couldn_t_be_read_after_it_was_added_still_tells_of_a_drop(cx: &mut TestAppContext) {
+fn enqueueing_shows_the_place_when_the_read_after_it_fails(cx: &mut TestAppContext) {
+    let (forge, pull) = read_pull_request_with_queue(cx);
+    forge.fail_reads(Some(ForgeProblem::Offline));
+    let added = |_: &dyn ForgeBackend| Ok(None);
+    pull.update(cx, |pull, cx| pull.ask(Asked::Enqueue, added, cx));
+    cx.run_until_parked();
+    assert!(is_queued(&pull, cx));
+}
+
+#[gpui::test]
+fn a_drop_shows_a_toast_when_the_read_after_enqueueing_failed(cx: &mut TestAppContext) {
     for answers in [true, false] {
-        let (forge, pull) = read_with_queue(cx);
+        let (forge, pull) = read_pull_request_with_queue(cx);
         let before = toasts(cx).len();
         let number = pull.read_with(cx, |pull, _| {
             let full = pull.known().full().unwrap();
@@ -359,12 +371,12 @@ fn one_that_couldn_t_be_read_after_it_was_added_still_tells_of_a_drop(cx: &mut T
 }
 
 #[gpui::test]
-fn one_the_forge_shows_late_in_the_queue_is_in_it_until_it_s_dropped(cx: &mut TestAppContext) {
+fn a_place_that_shows_late_counts_from_the_start_until_the_drop(cx: &mut TestAppContext) {
     for late in [1, 4] {
-        let (forge, pull) = read_with_queue(cx);
+        let (forge, pull) = read_pull_request_with_queue(cx);
         let before = toasts(cx).len();
         forge.show_queue_late(late);
-        enqueue(&pull, cx);
+        enqueue_and_check(&pull, cx);
         for seconds in [3, 3, 3, 51] {
             wait(seconds, cx);
             assert!(is_queued(&pull, cx));
@@ -377,10 +389,10 @@ fn one_the_forge_shows_late_in_the_queue_is_in_it_until_it_s_dropped(cx: &mut Te
 }
 
 #[gpui::test]
-fn one_the_forge_never_shows_in_the_queue_isn_t_in_it_for_good(cx: &mut TestAppContext) {
-    let (forge, pull) = read_with_queue(cx);
+fn a_place_that_never_shows_is_given_up_after_a_minute(cx: &mut TestAppContext) {
+    let (forge, pull) = read_pull_request_with_queue(cx);
     forge.show_queue_late(usize::MAX);
-    enqueue(&pull, cx);
+    enqueue_and_check(&pull, cx);
     for seconds in [3, 3, 3, 51] {
         assert!(is_queued(&pull, cx));
         wait(seconds, cx);
@@ -390,12 +402,10 @@ fn one_the_forge_never_shows_in_the_queue_isn_t_in_it_for_good(cx: &mut TestAppC
 }
 
 #[gpui::test]
-fn one_that_was_dropped_before_the_forge_showed_it_in_the_queue_is_told_of(
-    cx: &mut TestAppContext,
-) {
-    let (forge, pull) = read_with_queue(cx);
+fn a_drop_before_the_place_showed_shows_a_toast(cx: &mut TestAppContext) {
+    let (forge, pull) = read_pull_request_with_queue(cx);
     forge.show_queue_late(1);
-    enqueue(&pull, cx);
+    enqueue_and_check(&pull, cx);
     let number = pull.read_with(cx, |pull, _| pull.known().pull().number);
     forge.drop_from_queue(number, DropReason::ChecksFailed);
     wait(3, cx);
@@ -404,10 +414,10 @@ fn one_that_was_dropped_before_the_forge_showed_it_in_the_queue_is_told_of(
 }
 
 #[gpui::test]
-fn one_taken_out_before_the_forge_showed_it_in_the_queue_is_out(cx: &mut TestAppContext) {
-    let (forge, pull) = read_with_queue(cx);
+fn leaving_the_queue_works_before_the_place_shows(cx: &mut TestAppContext) {
+    let (forge, pull) = read_pull_request_with_queue(cx);
     forge.show_queue_late(1);
-    enqueue(&pull, cx);
+    enqueue_and_check(&pull, cx);
     let leave = StateChange::LeaveQueue;
     pull.update(cx, |pull, cx| pull.change_state(leave, cx));
     cx.run_until_parked();
@@ -415,9 +425,9 @@ fn one_taken_out_before_the_forge_showed_it_in_the_queue_is_out(cx: &mut TestApp
 }
 
 #[gpui::test]
-fn one_that_someone_else_closed_tells_that_it_was_dropped(cx: &mut TestAppContext) {
-    let (forge, pull) = read_with_queue(cx);
-    enqueue(&pull, cx);
+fn a_drop_because_someone_else_closed_it_shows_a_warning_toast(cx: &mut TestAppContext) {
+    let (forge, pull) = read_pull_request_with_queue(cx);
+    enqueue_and_check(&pull, cx);
     let id = pull.read_with(cx, |pull, _| pull.known().pull().id.clone());
     forge.change_state(&id, StateChange::Close).unwrap();
     read_again(&pull, cx);
@@ -427,10 +437,10 @@ fn one_that_someone_else_closed_tells_that_it_was_dropped(cx: &mut TestAppContex
 }
 
 #[gpui::test]
-fn one_the_person_closed_tells_of_no_drop(cx: &mut TestAppContext) {
+fn a_drop_because_the_person_closed_it_shows_no_toast(cx: &mut TestAppContext) {
     for lost in [None, Some(WriteProblem::Unanswered)] {
-        let (forge, pull) = read_with_queue(cx);
-        enqueue(&pull, cx);
+        let (forge, pull) = read_pull_request_with_queue(cx);
+        enqueue_and_check(&pull, cx);
         forge.fail_writes(lost);
         assert_eq!(close(&pull, cx), PullRequestState::Closed);
         assert!(!is_queued(&pull, cx));
@@ -439,12 +449,12 @@ fn one_the_person_closed_tells_of_no_drop(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn one_that_merged_tells_of_no_drop(cx: &mut TestAppContext) {
-    let (_, pull) = read_with_queue(cx);
+fn a_drop_because_it_merged_shows_no_toast(cx: &mut TestAppContext) {
+    let (_, pull) = read_pull_request_with_queue(cx);
     let mut merged = pull.read_with(cx, |pull, _| {
         PullRequest::clone(pull.known().full().unwrap())
     });
-    enqueue(&pull, cx);
+    enqueue_and_check(&pull, cx);
     merged.pull.state = PullRequestState::Merged;
     merged.queue.as_mut().unwrap().dropped = Some(Dropped {
         at: clock::now(),
@@ -455,10 +465,10 @@ fn one_that_merged_tells_of_no_drop(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn asking_for_what_someone_else_just_did_doesn_t_fail(cx: &mut TestAppContext) {
-    let (forge, pull) = read_with_queue(cx);
+fn a_change_that_someone_else_made_unnecessary_counts_as_done(cx: &mut TestAppContext) {
+    let (forge, pull) = read_pull_request_with_queue(cx);
     let summary = pull.read_with(cx, |pull, _| pull.known().pull().clone());
-    enqueue(&pull, cx);
+    enqueue_and_check(&pull, cx);
     forge.drop_from_queue(summary.number, DropReason::TakenOut("noor".into()));
     let leave = StateChange::LeaveQueue;
     pull.update(cx, |pull, cx| pull.change_state(leave, cx));
@@ -466,15 +476,15 @@ fn asking_for_what_someone_else_just_did_doesn_t_fail(cx: &mut TestAppContext) {
     assert!(pull.read_with(cx, |pull, _| pull.changing().is_none()));
 
     forge.change_state(&summary.id, StateChange::Close).unwrap();
-    ask_to_enqueue(&pull, summary.head_commit.clone(), cx);
+    enqueue_commit(&pull, summary.head_commit.clone(), cx);
     assert!(pull.read_with(cx, |pull, _| pull.changing().is_none()));
     assert!(!is_queued(&pull, cx));
 }
 
 #[gpui::test]
-fn why_newer_commits_kept_it_out_of_the_queue_can_be_forgotten(cx: &mut TestAppContext) {
-    let (_, pull) = read_with_queue(cx);
-    ask_to_enqueue(&pull, "an older one".into(), cx);
+fn forgetting_newer_commits_clears_the_failed_enqueue(cx: &mut TestAppContext) {
+    let (_, pull) = read_pull_request_with_queue(cx);
+    enqueue_commit(&pull, "an older one".into(), cx);
     let failed = |cx: &mut TestAppContext| pull.read_with(cx, |pull, _| pull.changing().is_some());
     assert!(failed(cx));
     pull.update(cx, |pull, cx| pull.forget_newer_commits(cx));
@@ -482,7 +492,11 @@ fn why_newer_commits_kept_it_out_of_the_queue_can_be_forgotten(cx: &mut TestAppC
 }
 
 /// Asks to take it out of the queue, which the forge never gets.
-fn lose_leaving(forge: &FakeForge, pull: &Entity<LivePullRequest>, cx: &mut TestAppContext) {
+fn leave_queue_but_lose_the_request(
+    forge: &FakeForge,
+    pull: &Entity<LivePullRequest>,
+    cx: &mut TestAppContext,
+) {
     forge.fail_writes(Some(WriteProblem::Unanswered));
     forge.lose_writes();
     let leave = StateChange::LeaveQueue;
@@ -491,11 +505,11 @@ fn lose_leaving(forge: &FakeForge, pull: &Entity<LivePullRequest>, cx: &mut Test
 }
 
 #[gpui::test]
-fn leaving_that_failed_isn_t_done_while_the_forge_shows_no_place_yet(cx: &mut TestAppContext) {
-    let (forge, pull) = read_with_queue(cx);
+fn leaving_the_queue_stays_failed_until_the_drop_shows(cx: &mut TestAppContext) {
+    let (forge, pull) = read_pull_request_with_queue(cx);
     forge.show_queue_late(3);
-    enqueue(&pull, cx);
-    lose_leaving(&forge, &pull, cx);
+    enqueue_and_check(&pull, cx);
+    leave_queue_but_lose_the_request(&forge, &pull, cx);
     let failed = |cx: &mut TestAppContext| pull.read_with(cx, |pull, _| pull.changing().is_some());
     assert!(is_queued(&pull, cx) && failed(cx));
     wait(3, cx);
@@ -508,15 +522,19 @@ fn leaving_that_failed_isn_t_done_while_the_forge_shows_no_place_yet(cx: &mut Te
     assert_eq!(toasts(cx).len(), 1);
 }
 
-/// The answer to adding it got lost, and its place shows after `late` reads. Drops it `after` that many
-/// seconds.
-fn drops_told_of_without_an_answer(late: usize, after: &[u64], cx: &mut TestAppContext) -> usize {
-    let (forge, pull) = read_with_queue(cx);
+/// How many toasts a drop shows when the answer to adding it got lost. Its place shows after `late`
+/// reads, and the drop comes `after` those waits, in seconds.
+fn drop_toasts_after_an_unanswered_enqueue(
+    late: usize,
+    after: &[u64],
+    cx: &mut TestAppContext,
+) -> usize {
+    let (forge, pull) = read_pull_request_with_queue(cx);
     let before = toasts(cx).len();
     forge.fail_writes(Some(WriteProblem::Unanswered));
     forge.show_queue_late(late);
     let commit = pull.read_with(cx, |pull, _| pull.head().to_owned());
-    ask_to_enqueue(&pull, commit, cx);
+    enqueue_commit(&pull, commit, cx);
     assert!(!is_queued(&pull, cx), "it may never have been added");
     assert!(pull.read_with(cx, |pull, _| pull.changing().is_some()));
     for &seconds in after {
@@ -533,19 +551,22 @@ fn drops_told_of_without_an_answer(late: usize, after: &[u64], cx: &mut TestAppC
 }
 
 #[gpui::test]
-fn one_the_queue_took_without_an_answer_is_found_once_its_place_shows(cx: &mut TestAppContext) {
-    assert_eq!(drops_told_of_without_an_answer(1, &[3], cx), 1);
-    assert_eq!(drops_told_of_without_an_answer(4, &[3, 3, 3, 51], cx), 1);
-    assert_eq!(drops_told_of_without_an_answer(1, &[], cx), 1);
+fn an_unanswered_enqueue_is_found_later_and_its_drop_shows_a_toast(cx: &mut TestAppContext) {
+    assert_eq!(drop_toasts_after_an_unanswered_enqueue(1, &[3], cx), 1);
+    assert_eq!(
+        drop_toasts_after_an_unanswered_enqueue(4, &[3, 3, 3, 51], cx),
+        1
+    );
+    assert_eq!(drop_toasts_after_an_unanswered_enqueue(1, &[], cx), 1);
 }
 
 #[gpui::test]
-fn one_the_queue_never_got_isn_t_looked_for_for_good(cx: &mut TestAppContext) {
-    let (forge, pull) = read_with_queue(cx);
+fn rereading_stops_a_minute_after_a_lost_enqueue(cx: &mut TestAppContext) {
+    let (forge, pull) = read_pull_request_with_queue(cx);
     forge.fail_writes(Some(WriteProblem::Unanswered));
     forge.lose_writes();
     let commit = pull.read_with(cx, |pull, _| pull.head().to_owned());
-    ask_to_enqueue(&pull, commit, cx);
+    enqueue_commit(&pull, commit, cx);
     for seconds in [3, 3, 3, 51] {
         wait(seconds, cx);
     }
@@ -556,10 +577,10 @@ fn one_the_queue_never_got_isn_t_looked_for_for_good(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn reading_it_for_something_else_doesn_t_end_the_wait_for_its_place(cx: &mut TestAppContext) {
-    let (forge, pull) = read_with_queue(cx);
+fn an_extra_read_keeps_waiting_for_a_late_place(cx: &mut TestAppContext) {
+    let (forge, pull) = read_pull_request_with_queue(cx);
     forge.show_queue_late(5);
-    enqueue(&pull, cx);
+    enqueue_and_check(&pull, cx);
     for seconds in [3, 3, 3, 1] {
         wait(seconds, cx);
     }
@@ -571,14 +592,14 @@ fn reading_it_for_something_else_doesn_t_end_the_wait_for_its_place(cx: &mut Tes
 }
 
 #[gpui::test]
-fn leaving_that_failed_later_isn_t_done_either(cx: &mut TestAppContext) {
-    let (forge, pull) = read_with_queue(cx);
+fn leaving_the_queue_stays_failed_ten_seconds_after_enqueueing(cx: &mut TestAppContext) {
+    let (forge, pull) = read_pull_request_with_queue(cx);
     forge.show_queue_late(5);
-    enqueue(&pull, cx);
+    enqueue_and_check(&pull, cx);
     for seconds in [3, 3, 3, 1] {
         wait(seconds, cx);
     }
-    lose_leaving(&forge, &pull, cx);
+    leave_queue_but_lose_the_request(&forge, &pull, cx);
     assert!(is_queued(&pull, cx));
     assert!(pull.read_with(cx, |pull, _| pull.changing().is_some()));
 }

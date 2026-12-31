@@ -5,7 +5,7 @@ use std::{collections::HashSet, path::PathBuf, rc::Rc, time::SystemTime};
 use anyhow::Result;
 use gpui::{App, Context, Entity, Task};
 use model::{
-    CommentsOn, Comparison, LivePullRequest, OnPage, Projects, PullRequest, PullRequestCommits,
+    CommentsOn, Comparison, LivePullRequest, OpenPage, Projects, PullRequest, PullRequestCommits,
     PullRequestSummary, Unread,
 };
 
@@ -18,7 +18,7 @@ use crate::sign_in::{SignIn, StepEnded};
 /// What only the page of a pull request has.
 pub(super) struct PullRequestPage {
     pub forge: Entity<LivePullRequest>,
-    _on_page: OnPage,
+    _open_page: OpenPage,
     /// A worktree of the repository it's open in.
     worktree: PathBuf,
     /// The commits that the files on the page are from.
@@ -103,7 +103,7 @@ impl ReadingView {
         .detach();
         let commits = PullRequestCommits::new(&repository, &pull);
         view.pull_request = Some(PullRequestPage {
-            _on_page: forge.update(cx, |forge, _| forge.on_page()),
+            _open_page: forge.update(cx, |forge, _| forge.page_opened()),
             forge,
             wanted_commits: commits.clone(),
             incoming_commits: commits.clone(),

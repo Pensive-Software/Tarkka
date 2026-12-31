@@ -139,7 +139,7 @@ impl LivePullRequest {
             let is_unanswered = error.downcast_ref() == Some(&WriteProblem::Unanswered);
             if asked == Asked::Enqueue && is_unanswered {
                 let now = cx.background_executor().now();
-                this.looking.expect_place(false, now);
+                this.rereading.expect_place(false, now);
             }
             this.call_read(cx)
         })?;
@@ -150,7 +150,7 @@ impl LivePullRequest {
                 this.is_done(asked)
             }
             Err(error) => {
-                this.keep_looking_despite(&error, cx);
+                this.keep_rereading_despite(&error, cx);
                 false
             }
         })?;
@@ -186,11 +186,11 @@ impl LivePullRequest {
         match asked {
             Asked::Enqueue => {
                 let now = cx.background_executor().now();
-                self.looking.expect_place(true, now)
+                self.rereading.expect_place(true, now)
             }
             // It stays in the queue.
             Asked::Change(StateChange::MarkReady | StateChange::ConvertToDraft) => {}
-            _ => self.looking.expect_no_place(),
+            _ => self.rereading.expect_no_place(),
         }
         self.read(cx).detach();
     }
@@ -215,7 +215,7 @@ impl LivePullRequest {
     /// to the merge queue left it, wherever they are by now.
     pub(super) fn tell_of_drop(&self, full: &PullRequest, cx: &mut Context<Self>) {
         let queued = self.known.full().and_then(|known| known.queued());
-        let is_mine = queued.is_some_and(|place| place.mine) || self.looking.expects_place();
+        let is_mine = queued.is_some_and(|place| place.mine) || self.rereading.expects_place();
         let closes_it = |it: &Changing| it.asked == Asked::Change(StateChange::Close);
         let is_expected = match full.pull.state {
             PullRequestState::Open => false,
@@ -249,7 +249,7 @@ impl LivePullRequest {
         let without = full.queue.as_ref().is_some_and(|it| it.place.is_none())
             && full.pull.state == PullRequestState::Open
             && self.dropped_since(full).is_none();
-        if self.looking.is_only_late(without, now) {
+        if self.rereading.is_only_late(without, now) {
             full.enqueue();
         }
     }
