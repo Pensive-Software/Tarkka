@@ -7,7 +7,7 @@ use theme::{ActiveTheme, Dp, HAIRLINE, dp};
 use crate::{Avatar, Button, ButtonStyle, Callback, IconName, callback, hover_card::hover_box};
 
 const WIDTH: Dp = dp(400.);
-/// Between it and the window's edges, in one too slim for its width.
+/// Between it and the window's edges, in one too small for it.
 const MARGIN: Dp = dp(8.);
 /// A longer description scrolls, so the button stays in reach.
 const DESCRIPTION_HEIGHT: Dp = dp(240.);
@@ -64,8 +64,11 @@ impl CommitCard {
 impl RenderOnce for CommitCard {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = &cx.theme().colors;
+        let margins = (MARGIN * 2.).to_pixels(window.rem_size());
+        let room = window.viewport_size().map(|size| size - margins);
         let who = div()
             .flex()
+            .flex_none()
             .items_center()
             .gap_2()
             .child(Avatar::new(self.by.clone()).login(self.login))
@@ -81,6 +84,7 @@ impl RenderOnce for CommitCard {
         let description = self.description.map(|description| {
             div()
                 .id("description")
+                .min_h_0()
                 .max_h(DESCRIPTION_HEIGHT)
                 .overflow_y_scroll()
                 .text_color(colors.text_muted)
@@ -95,12 +99,18 @@ impl RenderOnce for CommitCard {
         }
         hover_box("commit-card", cx)
             .w(WIDTH)
-            .max_w(window.viewport_size().width - (MARGIN * 2.).to_pixels(window.rem_size()))
+            .max_w(room.width)
+            .max_h(room.height)
             .child(who)
-            .child(div().text_color(colors.text_strong).child(self.title))
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(colors.text_strong)
+                    .child(self.title),
+            )
             .children(description)
-            .child(div().h(HAIRLINE).bg(colors.border_subtle))
-            .child(div().flex().child(open))
+            .child(div().flex_none().h(HAIRLINE).bg(colors.border_subtle))
+            .child(div().flex().flex_none().child(open))
     }
 }
 

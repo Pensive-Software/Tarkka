@@ -36,7 +36,9 @@ impl Editor {
     /// The pointer went onto `row`'s part of the column, or off it.
     pub(super) fn hover_blame(&mut self, row: usize, hovered: bool, cx: &mut Context<Self>) {
         if hovered {
-            self.rest_on_blame(row, HOVER_DELAY, cx);
+            if !self.selecting {
+                self.rest_on_blame(row, HOVER_DELAY, cx);
+            }
             return;
         }
         // The row it went to can say so before this one does.
@@ -57,7 +59,7 @@ impl Editor {
     pub(super) fn rest_on_blame(&mut self, row: usize, delay: Duration, cx: &mut Context<Self>) {
         let below = self.blame.card.as_ref().map(|card| card.row);
         let stays = below.is_some_and(|below| self.blame.same_run(below, row));
-        if let Some(card) = self.blame.card.as_mut().filter(|_| stays) {
+        if let Some(card) = self.blame.card.as_mut().filter(|card| stays && card.shown) {
             card.over = Some(row);
             card.leaving = None;
             return;

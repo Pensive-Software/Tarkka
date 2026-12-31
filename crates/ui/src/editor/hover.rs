@@ -30,6 +30,8 @@ pub(super) struct HoverState {
     /// From the language server.
     pub info: Option<Written>,
     _task: Task<()>,
+    /// Whether the pointer is on the card.
+    on_card: bool,
     /// Closes the card unless the pointer reaches it first.
     leaving: Option<Task<()>>,
 }
@@ -108,6 +110,7 @@ impl Editor {
             shown: false,
             info: None,
             _task: task,
+            on_card: false,
             leaving: None,
         });
     }
@@ -131,6 +134,10 @@ impl Editor {
             self.clear_hover(cx);
             return;
         };
+        // The card can say that the pointer is on it before the text says that it left.
+        if hover.on_card {
+            return;
+        }
         hover.leaving = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(LEAVE_DELAY).await;
             this.update(cx, |this, cx| this.clear_hover(cx)).ok();
@@ -141,6 +148,7 @@ impl Editor {
     pub(super) fn hover_card_hovered(&mut self, hovered: bool, cx: &mut Context<Self>) {
         if hovered {
             if let Some(hover) = &mut self.hover {
+                hover.on_card = true;
                 hover.leaving = None;
             }
         } else {

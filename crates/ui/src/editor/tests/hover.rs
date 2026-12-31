@@ -49,6 +49,18 @@ async fn resting_on_a_symbol_shows_what_the_server_says_until_the_pointer_leaves
         assert!(editor.hover_card(line, cx).is_some());
     });
 
+    let card = cx.debug_bounds("hover-card").unwrap();
+    cx.simulate_mouse_move(card.center(), None, Modifiers::none());
+    cx.executor().advance_clock(hover::HOVER_DELAY);
+    cx.run_until_parked();
+    assert!(
+        editor.read_with(cx, |editor, _| editor.hover.is_some()),
+        "it closed under the pointer"
+    );
+    cx.simulate_mouse_move(over, None, Modifiers::none());
+    cx.executor().advance_clock(hover::HOVER_DELAY);
+    cx.run_until_parked();
+
     // Past the end of the line is off the text: the card waits briefly, then closes.
     cx.simulate_mouse_move(beside, None, Modifiers::none());
     cx.run_until_parked();

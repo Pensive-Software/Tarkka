@@ -40,6 +40,7 @@ fn hang(
     let hovered = this.clone();
     let card = div()
         .id("hover-card")
+        .debug_selector(|| "hover-card".into())
         // The editor under it doesn't take the pointer's clicks or scrolling. The card itself
         // can't do this, or this wouldn't hear that the pointer is on it.
         .occlude()
