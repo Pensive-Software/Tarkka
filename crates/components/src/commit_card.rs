@@ -1,10 +1,13 @@
 //! The card that says which commit something is from: who wrote it and when, its message, and a
 //! button that opens it.
 
-use gpui::{App, SharedString, Window, div, prelude::*};
+use gpui::{App, ElementId, ScrollHandle, SharedString, Window, div, prelude::*};
 use theme::{ActiveTheme, Dp, HAIRLINE, dp};
 
-use crate::{Avatar, Button, ButtonStyle, Callback, IconName, callback, hover_card::hover_box};
+use crate::{
+    Avatar, Button, ButtonStyle, Callback, IconName, callback, fade_text::scroll_fades,
+    hover_card::hover_box,
+};
 
 const WIDTH: Dp = dp(400.);
 /// Between it and the window's edges, in one too small for it.
@@ -63,6 +66,10 @@ impl CommitCard {
 
 impl RenderOnce for CommitCard {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        // Another commit's description starts at its top.
+        let scroll = ElementId::Name(self.sha.clone());
+        let scroll = window.use_keyed_state(scroll, cx, |_, _| ScrollHandle::new());
+        let scroll = scroll.read(cx);
         let colors = &cx.theme().colors;
         let margins = (MARGIN * 2.).to_pixels(window.rem_size());
         let room = window.viewport_size().map(|size| size - margins);
@@ -82,13 +89,21 @@ impl RenderOnce for CommitCard {
             )
             .child(div().text_color(colors.text_faint).child(self.when));
         let description = self.description.map(|description| {
-            div()
+            let description = div()
                 .id("description")
                 .min_h_0()
                 .max_h(DESCRIPTION_HEIGHT)
                 .overflow_y_scroll()
+                .track_scroll(scroll)
                 .text_color(colors.text_muted)
+                .child(description);
+            div()
+                .relative()
+                .flex()
+                .flex_col()
+                .min_h_0()
                 .child(description)
+                .child(scroll_fades(scroll, colors.surface_raised, dp(0.)))
         });
         let mut open = Button::new("open-commit", self.sha)
             .style(ButtonStyle::Outline)
