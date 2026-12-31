@@ -1,7 +1,7 @@
 //! The `git` commands this backend runs, each next to the parser for what it prints.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet, VecDeque},
     ffi::OsString,
     path::PathBuf,
     time::{Duration, SystemTime},
@@ -275,63 +275,115 @@ const RECORD: u8 = 0x1e;
 /// Separates a commit's fields.
 const FIELD: u8 = 0x1f;
 
-/// Lists up to `count` of the commits `picked` names, a range with any options that narrow it. The
-/// commits a merge brought in are listed as well as the merge, newest first but never a commit
-/// before its children. Each commit's files compare it with its first parent, so a merge's are
-/// everything it brought in.
-pub(crate) fn log_args(count: usize, picked: impl IntoIterator<Item = String>) -> Vec<String> {
-    let options = [
-        "-z",
-        "--date-order",
-        "--diff-merges=first-parent",
-        "--root",
-        "-M",
-        "--raw",
-        "--numstat",
-        "--format=%x1e%H%x1f%P%x1f%s%x1f%b",
-    ];
+/// Lists up to `count` of the commits in the range that `picked` names. The
+/// commits a merge brought in are listed as well as the merge. [`log`] puts them in order, since
+/// `--date-order` reads the whole history first when the repository has no commit graph.
+pub(crate) fn log_args(count: usize, picked: &[String]) -> Vec<String> {
+    let options = ["--format=%x1e%H%x1f%P%x1f%s%x1f%b"];
     let mut args: Vec<String> = LOG.iter().chain(&options).map(|&arg| arg.into()).collect();
     args.push(format!("--max-count={count}"));
-    args.extend(picked);
+    args.extend_from_slice(picked);
     args.push("--".into());
     args
 }
 
 pub(crate) struct LoggedCommit {
     pub sha: String,
-    pub merge: bool,
+    pub parents: Vec<String>,
     pub title: String,
     pub description: Option<String>,
-    pub files: Vec<FileChange>,
 }
 
+impl LoggedCommit {
+    pub fn is_merge(&self) -> bool {
+        self.parents.len() > 1
+    }
+}
+
+/// The commits [`log_args`] lists, newest first but never a commit before its children.
 pub(crate) fn log(output: &[u8]) -> Vec<LoggedCommit> {
-    output
-        .split(|&byte| byte == RECORD)
-        .filter_map(|record| {
-            let header_end = record
-                .iter()
-                .position(|&byte| byte == 0)
-                .unwrap_or(record.len());
-            let mut header = record[..header_end].split(|&byte| byte == FIELD);
-            let mut text = || {
-                String::from_utf8_lossy(header.next()?.trim_ascii())
-                    .into_owned()
-                    .into()
-            };
-            let sha: Option<String> = text();
-            let parents: String = text()?;
-            let title = text()?;
-            let description: Option<String> = text().filter(|body: &String| !body.is_empty());
-            Some(LoggedCommit {
-                sha: sha?,
-                merge: parents.split_ascii_whitespace().count() > 1,
-                title,
-                description,
-                files: compared_files(record.get(header_end + 1..).unwrap_or_default()),
-            })
+    let commits = output.split(|&byte| byte == RECORD).filter_map(|record| {
+        let mut fields = record.split(|&byte| byte == FIELD);
+        let mut text = || {
+            let text = String::from_utf8_lossy(fields.next()?.trim_ascii());
+            Some(text.into_owned())
+        };
+        let sha = text()?;
+        let parents = text()?.split_ascii_whitespace().map(Into::into).collect();
+        Some(LoggedCommit {
+            sha,
+            parents,
+            title: text()?,
+            description: text().filter(|body| !body.is_empty()),
         })
-        .collect()
+    });
+    after_children(commits.collect())
+}
+
+/// Git lists commits by date alone, which puts one before its child when both were made in the same
+/// second or a clock was wrong.
+fn after_children(mut commits: VecDeque<LoggedCommit>) -> Vec<LoggedCommit> {
+    let mut children: HashMap<String, usize> = HashMap::new();
+    for parent in commits.iter().flat_map(|commit| &commit.parents) {
+        *children.entry(parent.clone()).or_default() += 1;
+    }
+    let mut ordered = Vec::with_capacity(commits.len());
+    let next = |commits: &mut VecDeque<LoggedCommit>, children: &HashMap<String, usize>| {
+        let ready = |commit: &LoggedCommit| children.get(&commit.sha).is_none_or(|&left| left == 0);
+        let at = commits.iter().position(ready)?;
+        commits.remove(at)
+    };
+    while let Some(commit) = next(&mut commits, &children) {
+        for parent in &commit.parents {
+            children.entry(parent.clone()).and_modify(|left| *left -= 1);
+        }
+        ordered.push(commit);
+    }
+    ordered
+}
+
+/// Lists what the commit at `sha` changes from its first parent, so a merge's files are everything
+/// it brought in, after its title.
+pub(crate) fn commit_args(sha: &str) -> Vec<&str> {
+    let options = [
+        "--no-walk",
+        "-z",
+        "--diff-merges=first-parent",
+        "--root",
+        "-M",
+        "--raw",
+        "--numstat",
+        "--format=%s",
+        "--end-of-options",
+    ];
+    [LOG, &options, &[sha, "--"]].concat()
+}
+
+pub(crate) fn commit(output: &[u8]) -> (String, Vec<FileChange>) {
+    let title_end = output.iter().position(|&byte| byte == 0);
+    let (title, files) = output.split_at(title_end.unwrap_or(output.len()));
+    let title = String::from_utf8_lossy(title).trim().to_owned();
+    (title, compared_files(files.get(1..).unwrap_or_default()))
+}
+
+/// Lists the paths of the files that any of `commits` changes. Without any, Git would read HEAD.
+pub(crate) fn changed_paths_args<'a>(commits: &[&'a str]) -> Vec<&'a str> {
+    let options = [
+        "--no-walk=unsorted",
+        "-z",
+        "--root",
+        "-M",
+        "--name-only",
+        "--format=",
+        "--end-of-options",
+    ];
+    [LOG, &options, commits, &["--"]].concat()
+}
+
+pub(crate) fn changed_paths(output: &[u8]) -> HashSet<PathBuf> {
+    let paths = output.split(|&byte| byte == 0);
+    let paths = paths.filter(|path| !path.is_empty());
+    paths.map(path_from).collect()
 }
 
 struct Raw<'a> {

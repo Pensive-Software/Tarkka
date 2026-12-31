@@ -1,10 +1,7 @@
 //! The page before its files are read, and in place of them when none could be.
 
-use anyhow::{Error, Result};
 use components::{LoadingLine, PanelMessage, Problem};
-use gpui::{
-    AnyElement, App, Context, Div, Entity, IntoElement, Styled, Task, Window, div, prelude::*,
-};
+use gpui::{AnyElement, App, Context, Div, Entity, IntoElement, Styled, Window, div, prelude::*};
 use model::{CommitChanges, FileChange, Load, Opened, Projects, Unread};
 use theme::{ActiveTheme, Typeset};
 
@@ -86,7 +83,7 @@ impl ReadingView {
     /// opens. The files on the page stay until then.
     pub fn read_commit<O: Future<Output = Load<Opened>> + 'static>(
         &mut self,
-        commit: Task<Result<CommitChanges>>,
+        commit: impl Future<Output = Load<CommitChanges>> + 'static,
         open: impl FnOnce(&[FileChange], &mut App) -> Vec<O> + 'static,
         cx: &mut Context<Self>,
     ) {
@@ -95,24 +92,25 @@ impl ReadingView {
             let commit = commit.await;
             this.update(cx, |this, cx| {
                 let CommitChanges { title, files } = match commit {
-                    Ok(commit) => commit,
-                    Err(error) => return this.failed(error, cx),
+                    Load::Ready(commit) => commit,
+                    Load::Failed(why) => return this.failed(Unread::Failed(why), cx),
+                    Load::Loading => return,
                 };
                 if let Subject::Commit { title: known, .. } = &mut this.subject {
                     *known = title.to_string();
                 }
                 let openings = open(&files, cx);
-                this.read(files.into_iter().zip(openings).collect(), cx);
+                this.read(files.iter().cloned().zip(openings).collect(), cx);
             })
             .ok();
         }));
     }
 
-    pub(super) fn failed(&mut self, error: Error, cx: &mut Context<Self>) {
+    pub(super) fn failed(&mut self, why: Unread, cx: &mut Context<Self>) {
         self.tried_again(true, cx);
         // Files that are on the page stay.
         if !matches!(self.loading, Loading::Done { .. }) {
-            self.loading = Loading::Failed(error.into());
+            self.loading = Loading::Failed(why);
         }
         cx.notify();
     }
@@ -176,6 +174,7 @@ impl ReadingView {
                 .justify_center()
                 .typeset(cx.density().body)
                 .text_color(cx.theme().colors.text_muted)
+                .debug_selector(|| "no-files-changed".into())
                 .child("No files changed"),
             Loading::Done { .. } => return None,
         })

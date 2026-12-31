@@ -41,7 +41,7 @@ use crate::{
     Branch, Changes, Earlier, FileChange, GitBackend, Head, Identity, InProgress, LeftBy, Load,
     Merging, PACKAGE_FILE, PackageFile, Picked, ProjectId, Projects, Rebasing, RemoteBranch,
     Replayed, Repository, Staging, Stash, Tracking, Trust, TrustedRepositories, Worktree,
-    WorktreeFiles,
+    WorktreeFiles, list_order,
 };
 
 const MINUTE: u64 = 60;
@@ -170,6 +170,14 @@ pub const MANY_SCRIPTS: &str = r#"{
 fn all_changes(git: &FakeGit, root: &Path) -> Changes {
     git.changes(root, Trust::Trusted, Earlier::up_to(usize::MAX), None)
         .expect("a sample repository")
+}
+
+/// What the commit at `sha` in the tarkka sample changes, in the order it's listed.
+pub fn commit_files(sha: &str) -> Vec<FileChange> {
+    let commit = FakeGit::default().commit_changes(TARKKA_ROOT.as_ref(), Trust::Trusted, sha);
+    let mut files = commit.expect("a sample commit").files.to_vec();
+    files.sort_by_cached_key(|file| list_order(&file.path));
+    files
 }
 
 /// The tarkka sample's files: its changed files that are on disk, and enough around them for a

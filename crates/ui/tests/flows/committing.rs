@@ -41,7 +41,7 @@ fn ctrl_enter_commits_whats_staged_and_clears_the_message(cx: &mut TestAppContex
 
     let commit = newest(&app, TARKKA_ROOT);
     assert_eq!(commit.title, "Commit from the view");
-    assert_eq!(commit.files.len(), staged);
+    assert_eq!(app.files_in(TARKKA_ROOT, &commit.sha).len(), staged);
     assert!(window.shows("commit-message:"));
     assert!(window.shows("button:Committed"));
 }
@@ -126,6 +126,7 @@ fn stopping_an_amend_leaves_the_commit_and_empties_the_box(cx: &mut TestAppConte
 fn an_undone_commit_is_made_again_as_it_was_by_committing(cx: &mut TestAppContext) {
     let (app, mut window) = changes_panel(TARKKA, cx);
     let old = newest(&app, TARKKA_ROOT);
+    let files_before = app.files_in(TARKKA_ROOT, &old.sha);
     on_newest(&mut window, &old, "Undo commit");
     assert_ne!(newest(&app, TARKKA_ROOT).sha, old.sha);
     assert!(window.shows(&format!("commit-message:{}", old.message())));
@@ -134,13 +135,10 @@ fn an_undone_commit_is_made_again_as_it_was_by_committing(cx: &mut TestAppContex
     let again = newest(&app, TARKKA_ROOT);
     assert_eq!(again.title, old.title);
     assert_eq!(again.description, old.description);
-    for file in old.files.iter() {
-        let path = &file.path;
-        assert!(
-            again.files.iter().any(|it| &it.path == path),
-            "{}",
-            path.display()
-        );
+    let files = app.files_in(TARKKA_ROOT, &again.sha);
+    for path in files_before.iter().map(|file| &file.path) {
+        let made_again = files.iter().any(|file| file.path == *path);
+        assert!(made_again, "{}", path.display());
     }
 }
 

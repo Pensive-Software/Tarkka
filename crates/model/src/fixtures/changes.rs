@@ -10,7 +10,6 @@ mod other_projects;
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
-    sync::Arc,
 };
 
 use gpui::SharedString;
@@ -110,15 +109,8 @@ impl WorktreeSamples {
         let changes = |samples: Vec<Sample>| -> Vec<FileChange> {
             samples.into_iter().map(|sample| sample.change).collect()
         };
-        let commits = |samples: Vec<SampleCommit>| {
-            samples
-                .into_iter()
-                .map(|SampleCommit { commit, files }| Commit {
-                    files: changes(files).into(),
-                    ..commit
-                })
-                .collect()
-        };
+        let commits =
+            |samples: Vec<SampleCommit>| samples.into_iter().map(|it| it.commit).collect();
         Changes {
             base: self.base,
             unknown_base: None,
@@ -185,15 +177,13 @@ impl WorktreeSamples {
                 .map(|sample| (sample.change, sample.versions))
                 .unzip();
             Recorded {
-                commit: Commit {
-                    files: files.into(),
-                    ..commit
-                },
+                commit,
+                files,
                 versions,
             }
         };
         state.commits = self.commits.into_iter().map(recorded).collect();
-        state.earlier = self.earlier.into_iter().map(|it| it.commit).collect();
+        state.earlier = self.earlier.into_iter().map(recorded).collect();
         (state.base, state.upstream) = (self.base, self.upstream);
         state
     }
@@ -232,7 +222,6 @@ impl SampleCommit {
                 description: None,
                 pushed,
                 merge: false,
-                files: Arc::default(),
             },
             files,
         }

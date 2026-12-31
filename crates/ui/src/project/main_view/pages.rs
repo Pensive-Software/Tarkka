@@ -20,7 +20,7 @@ impl MainView {
     /// Shows the file on its source's page, or in the editor when it has conflicts to settle.
     pub(in crate::project) fn show_change(&mut self, key: FileKey, cx: &mut Context<Self>) {
         let changes = self.worktree.changes(cx);
-        if (changes.find(&key)).is_some_and(|file| file.is_conflicted()) {
+        if (changes.uncommitted_file(&key)).is_some_and(|file| file.is_conflicted()) {
             return self.select(key, cx);
         }
         let Some(page) = self.open_page(&key.source, cx) else {
@@ -30,15 +30,21 @@ impl MainView {
         cx.emit(MainViewEvent::Picked(key));
     }
 
-    /// Shows the page as it was left if it has a tab. A source that changes nothing has no page to
-    /// open. A commit goes by its full SHA, and the changes needn't list it.
+    /// Shows the page as it was left if it has a tab, or reads it again if it couldn't be read.
+    /// Nothing uncommitted has no page to open. A commit is read from Git by its full SHA, whether
+    /// or not the changes list it.
     pub(in crate::project) fn open_page(
         &mut self,
         source: &Source,
         cx: &mut Context<Self>,
     ) -> Option<Entity<ReadingView>> {
         let page = match self.page(source, cx) {
-            Some(page) => page,
+            Some(page) => {
+                if page.read(cx).unread().is_some() {
+                    self.read_page(source, &page, cx);
+                }
+                page
+            }
             None => self.new_page(source, cx)?,
         };
         self.open_tab(page.clone(), cx);
@@ -64,16 +70,11 @@ impl MainView {
         let subject = match source {
             Source::Uncommitted if changes.uncommitted.is_empty() => return None,
             Source::Uncommitted => Subject::Uncommitted,
-            Source::Commit(sha) => {
-                let listed = changes.commit(sha);
-                if listed.is_some_and(|commit| commit.files.is_empty()) {
-                    return None;
-                }
-                Subject::Commit {
-                    sha: sha.to_string(),
-                    title: listed.map_or_else(String::new, |commit| commit.title.to_string()),
-                }
-            }
+            Source::Commit(sha) => Subject::Commit {
+                sha: sha.to_string(),
+                title: (changes.commit(sha))
+                    .map_or_else(String::new, |commit| commit.title.to_string()),
+            },
             // The changes never list these files, so they have no page to open here.
             Source::Between { .. } => return None,
         };
@@ -96,8 +97,6 @@ impl MainView {
         Some(page)
     }
 
-    /// Reads a commit from Git even when the changes list it, so its files still open once they
-    /// don't.
     fn read_page(&mut self, source: &Source, page: &Entity<ReadingView>, cx: &mut Context<Self>) {
         let (projects, worktree) = (self.worktree.projects.clone(), self.worktree.path.clone());
         let commit = source.commit().cloned().map(|sha| {

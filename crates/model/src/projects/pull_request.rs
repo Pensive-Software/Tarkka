@@ -6,7 +6,7 @@ use anyhow::Result;
 use gpui::{Context, Task};
 
 use super::Projects;
-use crate::{Comparison, Failure, PullRequestCommits};
+use crate::{Comparison, Failure, PullRequestCommits, list_order};
 
 impl Projects {
     /// Lists what the pull request at `commits` changes, as the worktree's lists order files, and
@@ -27,11 +27,13 @@ impl Projects {
         let worktree = worktree.to_path_buf();
         cx.spawn(async move |this, cx| {
             let mut comparison = compared.await?;
+            comparison
+                .files
+                .sort_by_cached_key(|file| list_order(&file.path));
             this.update(cx, |this, cx| {
-                let source = comparison.source.clone();
-                this.update_worktree(&worktree, cx, |state, _| {
-                    state.keep_compared(source, &mut comparison.files)
-                });
+                let (source, files) = (comparison.source.clone(), comparison.files.clone());
+                let state = this.worktree(&worktree, cx);
+                state.update(cx, |state, _| state.compared.insert(source, files));
                 comparison
             })
         })

@@ -10,9 +10,9 @@ use std::{
 
 use gpui::{AppContext as _, Entity, Global, TestAppContext, VisualTestContext};
 use model::{
-    Changes, Desktop, Earlier, FileKey, FileManager, GitBackend as _, ProjectId, Projects,
-    PullRequestLists, Repository, Runs, Source, Terminals, Trust, TrustedRepositories, Updates,
-    Version,
+    Changes, Desktop, Earlier, FileChange, FileKey, FileManager, GitBackend as _, ProjectId,
+    Projects, PullRequestLists, Repository, Runs, Source, Terminals, Trust, TrustedRepositories,
+    Updates, Version,
     fixtures::{self, FakeForge, FakeGit, FakeLanguageServers, FakePty, FakeUpdates},
 };
 use ui::Tarkka;
@@ -327,10 +327,17 @@ impl App {
             .expect("a sample worktree")
     }
 
+    /// The files the commit at `sha` changes in the worktree at `worktree`.
+    pub fn files_in(&self, worktree: &str, sha: &str) -> Arc<[FileChange]> {
+        let commit = (self.git()).commit_changes(Path::new(worktree), Trust::Trusted, sha);
+        commit.expect("a sample commit").files
+    }
+
     /// The text of `file` in the newest commit in the worktree at `worktree`.
     pub fn in_newest_commit(&self, worktree: &str, file: &str) -> String {
         let commit = self.changes(worktree).commits[0].clone();
-        let file = commit.files.iter().find(|it| it.path == Path::new(file));
+        let files = self.files_in(worktree, &commit.sha);
+        let file = files.iter().find(|it| it.path == Path::new(file));
         let file = [file.expect("the commit has the file").into()];
         let source = Source::Commit(commit.sha);
         let read = (self.git()).versions(Path::new(worktree), Trust::Trusted, &source, &file);

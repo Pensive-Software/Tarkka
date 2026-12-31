@@ -21,7 +21,7 @@ mod stash;
 mod versions;
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
     time::SystemTime,
@@ -170,6 +170,15 @@ impl GitBackend for GitCli {
 
     fn commit_changes(&self, worktree: &Path, trust: Trust, sha: &str) -> Result<CommitChanges> {
         changes::commit_changes(&self.at(worktree, trust)?, sha)
+    }
+
+    fn changed_paths(
+        &self,
+        worktree: &Path,
+        trust: Trust,
+        commits: &[&str],
+    ) -> Result<HashSet<PathBuf>> {
+        changes::changed_paths(&self.at(worktree, trust)?, commits)
     }
 
     fn pull_request_changes(

@@ -5,25 +5,27 @@ use std::path::Path;
 use crate::{Changes, Commit, Earlier, FileChange, FileStatus, GitBackend, Source, Trust};
 use Trust::Trusted;
 
-use super::support::{as_ruled, changes, checked_versions, find};
+use super::support::{as_ruled, changes, checked_versions, files_in, find};
 
 pub(super) fn commit_versions_match_the_changes(backend: &dyn GitBackend, worktree: &Path) {
     let commits = changes(backend, worktree).commits;
-    let files = || commits.iter().flat_map(|commit| commit.files.iter());
+    let files = commits.iter().map(|commit| {
+        let files = files_in(backend, worktree, &commit.sha);
+        let source = Source::Commit(commit.sha.clone());
+        checked_versions(backend, worktree, source, &files);
+        files.to_vec()
+    });
+    let files = files.collect::<Vec<_>>().concat();
     find(
-        files(),
+        files.iter(),
         &[FileStatus::Renamed],
         "a commit that renames a file",
     );
     find(
-        files(),
+        files.iter(),
         &[FileStatus::Deleted],
         "a commit that deletes a file",
     );
-    for commit in &commits {
-        let source = Source::Commit(commit.sha.clone());
-        checked_versions(backend, worktree, source, &commit.files);
-    }
 }
 
 /// Asking for fewer of the base's commits gives the newest of them, none of them the branch's own.
@@ -96,29 +98,24 @@ pub(super) fn a_commit_is_read_by_itself_listed_or_not(backend: &dyn GitBackend,
         };
         files.iter().map(file).collect()
     };
-    let check = |commit: &Commit| {
+    let read = |commit: &Commit| {
         let read = backend.commit_changes(worktree, Trusted, &commit.sha);
         let read = read.unwrap();
         assert_eq!(read.title, commit.title);
-        let (read_files, listed) = (summaries(&read.files), summaries(&commit.files));
-        assert_eq!(read_files, listed, "{}", commit.title);
+        let source = Source::Commit(commit.sha.clone());
+        let versions = checked_versions(backend, worktree, source, &read.files);
+        let parents = versions.into_iter().map(|it| it.old_source.origin);
+        (summaries(&read.files), parents.collect::<Vec<_>>())
     };
     let earlier = Earlier::up_to(usize::MAX);
     let listed = backend.changes(worktree, Trusted, earlier, None).unwrap();
-    for commit in listed.commits.iter().chain(&listed.earlier) {
-        check(commit);
-    }
+    let commits = listed.commits.iter().chain(&listed.earlier);
+    let before: Vec<_> = commits.map(read).collect();
     for missing in ["0123456789".repeat(4).as_str(), "--all"] {
         let read = backend.commit_changes(worktree, Trusted, missing);
         assert!(read.is_err(), "it read a commit for {missing}");
     }
 
-    let parents = |commit: &Commit| -> Vec<_> {
-        let source = Source::Commit(commit.sha.clone());
-        let read = checked_versions(backend, worktree, source, &commit.files);
-        read.into_iter().map(|it| it.old_source.origin).collect()
-    };
-    let before = listed.commits.first().map(parents);
     let amended = backend.amend(worktree, Trusted, "Amended by the contract");
     if !as_ruled(amended, listed.can_rewrite(), "amending") {
         return;
@@ -126,7 +123,6 @@ pub(super) fn a_commit_is_read_by_itself_listed_or_not(backend: &dyn GitBackend,
     let replaced = &listed.commits[0];
     let now = changes(backend, worktree);
     assert!(now.commit(&replaced.sha).is_none(), "it's still listed");
-    check(replaced);
 
     let path = Path::new("committed-after-the-amend.txt");
     backend.create_file(worktree, path).unwrap();
@@ -134,5 +130,19 @@ pub(super) fn a_commit_is_read_by_itself_listed_or_not(backend: &dyn GitBackend,
         .set_staged(worktree, Trusted, &[path.into()], true)
         .unwrap();
     backend.commit(worktree, Trusted, "One more").unwrap();
-    assert_eq!(Some(parents(replaced)), before);
+    assert_eq!(read(replaced), before[0]);
+}
+
+pub(super) fn changed_paths_are_those_of_every_commit_asked_for(
+    backend: &dyn GitBackend,
+    worktree: &Path,
+) {
+    let mut commits = changes(backend, worktree).commits;
+    commits.retain(|commit| !commit.merge);
+    let shas: Vec<_> = commits.iter().map(|commit| &*commit.sha).collect();
+    let read = |shas: &[&str]| backend.changed_paths(worktree, Trusted, shas).unwrap();
+    let files = shas.iter().map(|sha| files_in(backend, worktree, sha));
+    let files = files.flat_map(|files| files.to_vec());
+    assert_eq!(read(&shas), files.map(|file| file.path).collect());
+    assert!(read(&[]).is_empty(), "it read a commit it wasn't asked for");
 }

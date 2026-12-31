@@ -6,7 +6,7 @@ use crate::{Changes, FileChange, FileStatus, GitBackend, Source, Staging, Trust}
 use Trust::Trusted;
 
 use super::support::{
-    as_ruled, assert_staged, changes, checked_versions, paths, uncommitted_files,
+    as_ruled, assert_staged, changes, checked_versions, files_in, paths, uncommitted_files,
 };
 
 pub(super) fn committing_takes_what_is_staged(backend: &dyn GitBackend, worktree: &Path) {
@@ -54,10 +54,11 @@ pub(super) fn committing_takes_what_is_staged(backend: &dyn GitBackend, worktree
     assert_eq!(commit.title, "Commit from the contract");
     assert_eq!(commit.description.as_deref(), Some("Its description."));
     assert!(!commit.pushed, "the upstream can't have a new commit");
-    let files: Vec<_> = commit.files.iter().map(|file| &file.path).collect();
-    assert_eq!(files, [&first.path]);
+    let files = files_in(backend, worktree, &commit.sha);
+    let paths: Vec<_> = files.iter().map(|file| &file.path).collect();
+    assert_eq!(paths, [&first.path]);
     let source = Source::Commit(commit.sha.clone());
-    checked_versions(backend, worktree, source, &commit.files);
+    checked_versions(backend, worktree, source, &files);
     let path = first.path.display();
     assert!(
         after.file(&first.path).is_none(),
@@ -96,11 +97,12 @@ pub(super) fn a_committed_new_file_leaves_the_uncommitted_files(
 
     let after = changes(backend, worktree);
     let commit = &after.commits[0];
-    let files: Vec<_> = commit.files.iter().map(|file| &file.path).collect();
-    assert_eq!(files, [path]);
-    assert_eq!(commit.files[0].status(), FileStatus::Added);
+    let files = files_in(backend, worktree, &commit.sha);
+    let paths: Vec<_> = files.iter().map(|file| &file.path).collect();
+    assert_eq!(paths, [path]);
+    assert_eq!(files[0].status(), FileStatus::Added);
     let source = Source::Commit(commit.sha.clone());
-    checked_versions(backend, worktree, source, &commit.files);
+    checked_versions(backend, worktree, source, &files);
     assert!(
         after.file(path).is_none(),
         "the committed file is still uncommitted"
@@ -149,6 +151,11 @@ pub(super) fn the_newest_commit_is_amended_and_undone(backend: &dyn GitBackend, 
     backend.set_staged(worktree, Trusted, &more, true).unwrap();
     let staged = read();
     let newest = staged.commits[0].clone();
+    let committed = |commit: &crate::Commit| -> Vec<_> {
+        let files = files_in(backend, worktree, &commit.sha);
+        files.iter().map(|file| file.path.clone()).collect()
+    };
+    let had = committed(&newest);
     assert!(
         backend.amend(worktree, Trusted, "\n").is_err(),
         "amended with an empty message"
@@ -164,11 +171,9 @@ pub(super) fn the_newest_commit_is_amended_and_undone(backend: &dyn GitBackend, 
     assert_eq!(commit.title, "Amended by the contract");
     assert_eq!(commit.description.as_deref(), Some("Its new description."));
     assert!(!commit.pushed, "the upstream can't have the new commit");
-    let committed = |commit: &crate::Commit| -> Vec<_> {
-        commit.files.iter().map(|file| file.path.clone()).collect()
-    };
-    for path in committed(&newest).iter().chain(&more) {
-        assert!(committed(commit).contains(path), "{}", path.display());
+    let now = committed(commit);
+    for path in had.iter().chain(&more) {
+        assert!(now.contains(path), "{}", path.display());
     }
     assert!(
         more.iter().all(|path| amended.file(path).is_none()),
@@ -184,7 +189,7 @@ pub(super) fn the_newest_commit_is_amended_and_undone(backend: &dyn GitBackend, 
     backend.undo_commit(worktree, Trusted).unwrap();
     let off = read();
     assert_eq!(shas(&off), shas(&staged)[1..]);
-    for path in committed(&newest) {
+    for path in had {
         let changed_since = staged.file(&path).map(FileChange::staging) == Some(Staging::Unstaged);
         let expected = if changed_since {
             Staging::Partly

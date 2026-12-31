@@ -24,8 +24,8 @@ use std::{collections::HashMap, path::PathBuf};
 
 use components::{PanelMessage, after_layout};
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Subscription, Window,
-    div, prelude::*,
+    App, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Subscription, Task,
+    Window, div, prelude::*,
 };
 use model::{FileKey, Load, Source, Stopped};
 use settings::Settings;
@@ -59,7 +59,7 @@ pub(crate) enum ChangesEvent {
     Picked(FileKey),
     /// Resolving was asked for, at this file or at the first one left.
     ResolvePicked(Option<PathBuf>),
-    /// The commit with this sha was opened, so its files show under it.
+    /// The commit with this sha was picked, and its files show under it once they're read.
     CommitOpened(SharedString),
     /// Discard was picked for these uncommitted files.
     DiscardPicked(Vec<PathBuf>),
@@ -92,6 +92,8 @@ pub(crate) struct ChangesPanel {
     /// Shows every earlier commit read, rather than the first few.
     earlier_expanded: bool,
     open_commit: Option<SharedString>,
+    /// Waits for the files of the commit to open next, for its rows to come all at once.
+    opening: Option<Task<()>>,
     timeline: Timeline,
     menu: Popover<ChangesMenu>,
     hovered: HoveredRow,
@@ -158,6 +160,7 @@ impl ChangesPanel {
             uncommitted_open: true,
             earlier_expanded: false,
             open_commit: None,
+            opening: None,
             timeline: Timeline::new(),
             menu: Popover::default(),
             hovered: HoveredRow::default(),
@@ -189,9 +192,9 @@ impl ChangesPanel {
         cx: &mut Context<Self>,
     ) {
         let to = selected.read(cx).key();
-        let changes = self.worktree.changes(cx);
+        let state = self.worktree.state.read(cx);
         for (source, toggled) in &mut self.toggled {
-            let files = changes.files(source);
+            let files = state.changed_files(source);
             let paths = files.iter().map(|file| file.path.as_path());
             let entries = outline::entries(FileLayout::Tree, paths);
             let [from, to] = [from.as_ref(), to].map(|key| index_in(source, files, key));

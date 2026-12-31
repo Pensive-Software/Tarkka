@@ -30,7 +30,7 @@ pub(crate) struct FakeWorktree {
     /// The branch's own commits since its base, newest first.
     pub commits: Vec<Recorded>,
     /// The base's commits from where the branch started, newest first.
-    pub earlier: Vec<Commit>,
+    pub earlier: Vec<Recorded>,
     pub base: Option<Base>,
     pub upstream: Option<Upstream>,
     pub in_progress: Option<InProgress>,
@@ -66,6 +66,7 @@ pub(crate) struct ConflictStages {
 #[derive(Clone, Debug)]
 pub(crate) struct Recorded {
     pub commit: Commit,
+    pub files: Vec<FileChange>,
     pub versions: Vec<(Version, Version)>,
 }
 
@@ -98,7 +99,7 @@ pub(crate) struct SetAside {
 impl FakeWorktree {
     /// The changes, with the commits and the base's that `earlier` asks for.
     pub fn changes(&self, earlier: Earlier) -> Changes {
-        let listed = |commit: &&Commit| earlier.merges || !commit.merge;
+        let listed = |it: &&Recorded| earlier.merges || !it.commit.merge;
         Changes {
             base: self.base.clone(),
             unknown_base: None,
@@ -107,7 +108,7 @@ impl FakeWorktree {
             commits: self.commits.iter().map(|it| it.commit.clone()).collect(),
             earlier: (self.earlier.iter().filter(listed))
                 .take(earlier.count)
-                .cloned()
+                .map(|it| it.commit.clone())
                 .collect(),
             in_progress: self.in_progress_now(),
             stashes: Vec::new(),
@@ -232,16 +233,11 @@ impl FakeWorktree {
         }
     }
 
-    /// The branch's own commits, then the one the last amend replaced.
-    fn recorded(&self) -> impl Iterator<Item = &Recorded> {
-        let replaced = self.replaced.iter().map(|it| &it.recorded);
-        self.commits.iter().chain(replaced)
-    }
-
     /// The commit at `sha`, listed or not.
-    pub fn known_commit(&self, sha: &str) -> Option<&Commit> {
-        let own = self.recorded().map(|recorded| &recorded.commit);
-        own.chain(&self.earlier).find(|commit| commit.sha == sha)
+    pub fn known_commit(&self, sha: &str) -> Option<&Recorded> {
+        let replaced = self.replaced.iter().map(|it| &it.recorded);
+        let mut known = self.commits.iter().chain(replaced).chain(&self.earlier);
+        known.find(|it| it.commit.sha == sha)
     }
 
     /// Both versions of `file` in `source`, unless that's a commit that doesn't have it.
@@ -252,8 +248,8 @@ impl FakeWorktree {
             Source::Uncommitted => (read(&self.head, from), read(&self.disk, path)),
             Source::Between { .. } => return None,
             Source::Commit(sha) => {
-                let recorded = self.recorded().find(|it| it.commit.sha == *sha)?;
-                let files = || recorded.commit.files.iter().zip(&recorded.versions);
+                let recorded = self.known_commit(sha)?;
+                let files = || recorded.files.iter().zip(&recorded.versions);
                 let (_, (_, new)) = files().find(|(file, _)| file.path == *path)?;
                 let old = files().find(|(file, _)| old_path(file) == from);
                 let old = old.map_or(Version::Missing, |(_, (old, _))| old.clone());
@@ -282,7 +278,8 @@ impl FakeWorktree {
                 FileOrigin::Worktree,
             )),
             Source::Commit(made) => {
-                let listed = self.commits.iter().position(|it| it.commit.sha == *made);
+                let mut commits = self.commits.iter().chain(&self.earlier);
+                let listed = commits.position(|it| it.commit.sha == *made);
                 let parent = match listed {
                     Some(at) => self.sha_at(at + 1),
                     None => {
@@ -300,9 +297,10 @@ impl FakeWorktree {
         }
     }
 
-    /// The sha of the branch's own commit at `index`, counted from the newest.
+    /// The sha of the commit at `index`, counted from the branch's newest on into the base's.
     fn sha_at(&self, index: usize) -> Option<SharedString> {
-        Some(self.commits.get(index)?.commit.sha.clone())
+        let mut listed = self.commits.iter().chain(&self.earlier);
+        Some(listed.nth(index)?.commit.sha.clone())
     }
 
     /// Makes an empty file at `path`, unless a file or folder is there or a file is where a
@@ -471,7 +469,7 @@ impl FakeWorktree {
             .first()
             .filter(|_| self.changes(Earlier::up_to(0)).can_rewrite())?;
         let mut tree = self.head.clone();
-        for (file, (old, _)) in newest.commit.files.iter().zip(&newest.versions) {
+        for (file, (old, _)) in newest.files.iter().zip(&newest.versions) {
             tree.remove(&file.path);
             let old = (*old != Version::Missing).then(|| old.clone());
             set(&mut tree, old_path(file), old);
@@ -509,9 +507,12 @@ impl FakeWorktree {
                 .then(|| SharedString::from(description.to_owned())),
             pushed: false,
             merge: matches!(self.in_progress, Some(InProgress::Merge(_))),
-            files: files.into(),
         };
-        Ok(Recorded { commit, versions })
+        Ok(Recorded {
+            commit,
+            files,
+            versions,
+        })
     }
 
     /// Ends a merge left to finish or conflicts left to settle, as a commit or a stash does. A

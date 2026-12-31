@@ -6,7 +6,7 @@ mod reading_tab;
 
 use std::path::Path;
 
-use gpui::{AnyView, App, Context, Entity, Window};
+use gpui::{AnyView, App, Context, Entity, Task, Window};
 use mock::Mock;
 use model::{
     FileKey, Notice, Notices, ProjectId, Projects, RunKind, Source,
@@ -35,8 +35,12 @@ impl ProjectView {
         finder: Entity<Finder>,
         cx: &mut Context<Self>,
     ) -> Entity<Page> {
-        self.make_pull_requests(finder.clone(), cx);
-        finder.update(cx, |finder, cx| finder.set_branch_files(branch_files(), cx));
+        self.make_pull_requests(finder, cx);
+        let shown = self.pull_requests.as_mut();
+        if let Some(committed) = shown.and_then(|shown| shown.committed.as_mut()) {
+            (committed.files, committed._reading) = (Some(branch_files()), Task::ready(()));
+        }
+        self.follow_branch(cx);
         (self.rail).update(cx, |rail, cx| rail.show(Panel::PullRequests, cx));
         let shown = self.pull_requests.as_ref();
         shown.expect("it was just made").page.clone()
@@ -460,9 +464,9 @@ fn open_tabs(view: &mut ProjectView, count: usize, selected: usize, cx: &mut Con
         }
         if count == usize::MAX {
             for commit in changes.commits.iter() {
-                for file in commit.files.iter() {
+                for file in fixtures::commit_files(&commit.sha) {
                     let source = Source::Commit(commit.sha.clone());
-                    let path = file.path.clone();
+                    let path = file.path;
                     main_view.select(FileKey { source, path }, cx);
                 }
             }

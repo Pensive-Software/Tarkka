@@ -1,4 +1,4 @@
-use std::{cell::RefCell, path::PathBuf, rc::Rc, time::Duration};
+use std::{cell::RefCell, future, path::PathBuf, rc::Rc, sync::Arc, time::Duration};
 
 use gpui::{App, Entity, Pixels, TestAppContext, VisualTestContext, size};
 use model::{
@@ -434,11 +434,11 @@ fn a_commit_takes_its_title_once_it_s_read(cx: &mut TestAppContext) {
         title: String::new(),
     };
     let (view, _, cx) = page(subject, cx);
-    let commit = Task::ready(Ok(CommitChanges {
+    let commit = future::ready(Load::Ready(CommitChanges {
         title: "Hold boats".into(),
-        files: Vec::new(),
+        files: Arc::default(),
     }));
-    let open = |_: &[FileChange], _: &mut App| Vec::<Task<Load<Opened>>>::new();
+    let open = |_: &[FileChange], _: &mut App| Vec::<future::Ready<Load<Opened>>>::new();
     view.update(cx, |view, cx| view.read_commit(commit, open, cx));
     cx.run_until_parked();
     view.read_with(cx, |view, _| {

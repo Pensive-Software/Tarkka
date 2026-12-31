@@ -3,7 +3,7 @@ use std::{path::Path, time::Duration};
 use gpui::TestAppContext;
 use model::{
     GitBackend as _, Staging, Trust,
-    fixtures::{FAKE_SERVER, FailingRead, FakeGit, TARKKA, TARKKA_ROOT},
+    fixtures::{self, FAKE_SERVER, FailingRead, FakeGit, HARBOR, TARKKA, TARKKA_ROOT},
 };
 
 use crate::driver::{App, Key, Window};
@@ -254,6 +254,37 @@ fn try_again_reads_files_that_all_failed(cx: &mut TestAppContext) {
     app.outside_tarkka(|git| git.fail(None));
     window.click("icon-button:Try again");
     assert!(window.shows("reading-file:palette.rs"));
+}
+
+#[gpui::test]
+fn opening_a_commit_again_reads_it_again_when_it_couldnt_be(cx: &mut TestAppContext) {
+    let mut app = App::on_git(FakeGit::failing(FailingRead::Commit), cx);
+    let mut window = app.open_changes(TARKKA);
+    let newest = app.changes(TARKKA_ROOT).commits[0].clone();
+    let first = fixtures::commit_files(&newest.sha)[0].path.clone();
+    let first = first.file_name().unwrap().to_string_lossy().into_owned();
+    let (row, file) = (
+        format!("commit:{}", newest.title),
+        format!("reading-file:{first}"),
+    );
+    window.click(&row);
+    assert!(window.shows("icon-button:Try again") && !window.shows(&file));
+    app.outside_tarkka(|git| git.fail(None));
+    // Closed and opened again.
+    window.click(&row);
+    window.click(&row);
+    assert!(window.shows(&file));
+}
+
+/// None of the commits in an agent's worktree changes a file.
+#[gpui::test]
+fn a_commit_that_changes_nothing_opens_a_page_that_says_so(cx: &mut TestAppContext) {
+    let mut window = App::on_git(FakeGit::with_leftovers(), cx).open_changes(HARBOR);
+    window.press(Key::OpenPalette);
+    window.type_text("worktree:settings-search");
+    window.press(Key::Confirm);
+    window.click("commit:Step 4");
+    assert!(window.shows("no-files-changed"));
 }
 
 /// What's still open once a commit's page opened with tabs off, after `before` on the uncommitted

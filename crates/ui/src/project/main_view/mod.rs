@@ -159,7 +159,7 @@ impl MainView {
         let changes = self.worktree.changes(cx);
         for which in self.halves.each() {
             for tab in self.halves[which].tabs.files_mut() {
-                tab.changed |= changes.find(&tab.key).is_some();
+                tab.changed |= changes.uncommitted_file(&tab.key).is_some();
             }
             self.show_selected(which, cx);
         }
@@ -266,7 +266,7 @@ impl MainView {
         match self.halves[which].tabs.position(&id) {
             Some(index) => self.halves[which].tabs.select(index),
             None => {
-                let changed = self.worktree.changes(cx).find(&key).is_some();
+                let changed = self.worktree.changes(cx).uncommitted_file(&key).is_some();
                 let preview = mode == TabsMode::Preview;
                 let tab = Tab::File(FileTab::new(key.clone(), changed, preview));
                 let tabs = &mut self.halves[which].tabs;
@@ -518,7 +518,7 @@ impl MainView {
                 Tab::File(tab) => {
                     tab.key.source == Source::Uncommitted
                         && tab.changed
-                        && changes.find(&tab.key).is_none()
+                        && changes.uncommitted_file(&tab.key).is_none()
                         && !tab.unsaved(cx)
                 }
                 Tab::Item(_) => false,

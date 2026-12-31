@@ -8,7 +8,7 @@ mod removal;
 mod worktree;
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{
         Mutex,
@@ -135,6 +135,8 @@ pub enum FailingRead {
     Versions,
     /// Every commit that's read by itself.
     Commit,
+    /// The paths that several commits change.
+    ChangedPaths,
     /// Either, since there's no Git to ask.
     NoGit,
 }
@@ -790,9 +792,28 @@ impl GitBackend for FakeGit {
             let commit = state.known_commit(sha);
             let commit = commit.with_context(|| format!("bad object {sha}"))?;
             Ok(CommitChanges {
-                title: commit.title.clone(),
-                files: commit.files.to_vec(),
+                title: commit.commit.title.clone(),
+                files: commit.files.as_slice().into(),
             })
+        })
+    }
+
+    fn changed_paths(
+        &self,
+        worktree: &Path,
+        trust: Trust,
+        commits: &[&str],
+    ) -> Result<HashSet<PathBuf>> {
+        self.note_trust("changed_paths", worktree, trust)?;
+        self.refuse(FailingRead::ChangedPaths, worktree, "log --name-only")?;
+        self.in_worktree(worktree, |state| {
+            let mut paths = HashSet::new();
+            for sha in commits {
+                let commit = state.known_commit(sha);
+                let commit = commit.with_context(|| format!("bad object {sha}"))?;
+                paths.extend(commit.files.iter().map(|file| file.path.clone()));
+            }
+            Ok(paths)
         })
     }
 

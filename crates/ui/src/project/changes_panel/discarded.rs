@@ -70,12 +70,12 @@ impl ChangesPanel {
                 if let Some(Restored::Conflicted { .. }) = restored {
                     return cx.emit(ChangesEvent::ResolvePicked(None));
                 }
-                let key = first.map(|path| FileKey {
-                    source: Source::Uncommitted,
-                    path,
-                });
-                if let Some(key) = key.filter(|key| this.worktree.changes(cx).find(key).is_some()) {
-                    cx.emit(ChangesEvent::Picked(key));
+                let changes = this.worktree.changes(cx);
+                if let Some(path) = first.filter(|path| changes.file(path).is_some()) {
+                    cx.emit(ChangesEvent::Picked(FileKey {
+                        source: Source::Uncommitted,
+                        path,
+                    }));
                 }
             })
             .ok();

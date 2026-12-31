@@ -1,7 +1,7 @@
 //! Harbor with the worktrees agents leave behind, one in each state the worktree list tells
 //! apart.
 
-use std::{path::Path, sync::Arc, time::Duration};
+use std::{path::Path, time::Duration};
 
 use super::{FakeGit, FakeWorktree, Recorded, sample_mut, worktree::Tree};
 use crate::{
@@ -112,8 +112,8 @@ impl Leftover {
                 description: None,
                 pushed: false,
                 merge: false,
-                files: Arc::default(),
             },
+            files: Vec::new(),
             versions: Vec::new(),
         };
         state.commits = (0..self.commits).rev().map(commit).collect();

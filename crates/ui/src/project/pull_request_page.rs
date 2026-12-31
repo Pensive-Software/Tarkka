@@ -8,8 +8,8 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use gpui::{AppContext as _, Context, Entity, Subscription, Task, Window};
-use model::{Changes, ForgeProblem, PullRequestList, PullRequestLists, Unread};
+use gpui::{AppContext as _, Context, Entity, SharedString, Subscription, Task, Window};
+use model::{ForgeProblem, PullRequestList, PullRequestLists, Unread};
 
 use super::{
     Panel, ProjectView, open_pull_request::OpenPullRequest, shown_worktree::ShownWorktree,
@@ -31,7 +31,17 @@ pub(super) struct PullRequestPage {
     pub open: Option<OpenPullRequest>,
     /// Until the forge's limit ends.
     waiting: Option<Waiting>,
+    /// `None` when they couldn't be read, so the next change to the branch tries again.
+    pub committed: Option<Committed>,
     _following: [Subscription; 4],
+}
+
+/// What the branch's own commits change.
+pub(super) struct Committed {
+    commits: Vec<SharedString>,
+    /// `None` until they're read.
+    pub files: Option<HashSet<PathBuf>>,
+    pub _reading: Task<()>,
 }
 
 struct Waiting {
@@ -117,6 +127,7 @@ impl ProjectView {
             sign_in,
             open: None,
             waiting: None,
+            committed: None,
             _following: following,
         });
         self.follow_branch(cx);
@@ -208,13 +219,55 @@ impl ProjectView {
         }
     }
 
-    fn follow_branch(&mut self, cx: &mut Context<Self>) {
+    /// Finds pull requests by the files changed since the base, committed or not. A merge's are
+    /// other people's. What it found stays until the files of new commits are read.
+    pub(super) fn follow_branch(&mut self, cx: &mut Context<Self>) {
         let state = self.worktree.state.read(cx);
-        let (Some(shown), Some(changes)) = (&self.pull_requests, state.changes()) else {
+        let (Some(shown), Some(changes)) = (&mut self.pull_requests, state.changes()) else {
             return;
         };
-        let files = branch_files(changes);
-        (shown.finder).update(cx, |finder, cx| finder.set_branch_files(files, cx));
+        let commits = changes.commits.iter().filter(|commit| !commit.merge);
+        let commits: Vec<_> = commits.map(|commit| commit.sha.clone()).collect();
+        let known = shown.committed.as_ref();
+        if let Some(committed) = known.filter(|committed| committed.commits == commits) {
+            if let Some(files) = &committed.files {
+                let uncommitted = changes.uncommitted.iter().map(|file| &file.path);
+                let files = files.iter().chain(uncommitted).cloned().collect();
+                (shown.finder).update(cx, |finder, cx| finder.set_branch_files(files, cx));
+            }
+            return;
+        }
+        let read = self.worktree.projects.update(cx, |projects, cx| {
+            projects.changed_paths(&self.worktree.path, commits.clone(), cx)
+        });
+        let _reading = cx.spawn(async move |view, cx| {
+            let files = read.await.ok();
+            view.update(cx, |view, cx| view.committed_read(files, cx))
+                .ok();
+        });
+        shown.committed = Some(Committed {
+            commits,
+            files: None,
+            _reading,
+        });
+    }
+
+    fn committed_read(&mut self, files: Option<HashSet<PathBuf>>, cx: &mut Context<Self>) {
+        let Some(shown) = &mut self.pull_requests else {
+            return;
+        };
+        if files.is_none() {
+            // What it found by the files of other commits may be for another branch.
+            shown.committed = None;
+            let changes = self.worktree.changes(cx);
+            let files = changes.uncommitted.iter().map(|file| file.path.clone());
+            let files = files.collect();
+            return (shown.finder).update(cx, |finder, cx| finder.set_branch_files(files, cx));
+        }
+        if let Some(committed) = &mut shown.committed {
+            committed.files = files;
+        }
+        self.follow_branch(cx);
     }
 }
 
@@ -226,12 +279,4 @@ fn listed(
     let remotes = project.repository.identity.remotes.clone();
     let lists = PullRequestLists::global(cx);
     lists.update(cx, |lists, cx| lists.of(&remotes, cx))
-}
-
-/// The files changed since the base, committed or not. A merge's are other people's.
-fn branch_files(changes: &Changes) -> HashSet<PathBuf> {
-    let commits = changes.commits.iter().filter(|commit| !commit.merge);
-    let files = commits.flat_map(|commit| commit.files.iter());
-    let files = files.chain(&changes.uncommitted);
-    files.map(|file| file.path.clone()).collect()
 }

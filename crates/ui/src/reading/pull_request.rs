@@ -173,7 +173,7 @@ impl ReadingView {
                             true
                         }
                         Err(error) => {
-                            this.failed(error, cx);
+                            this.failed(error.into(), cx);
                             false
                         }
                     }
@@ -185,7 +185,7 @@ impl ReadingView {
             let compared = comparing.task.await;
             this.update(cx, |this, cx| match compared {
                 Ok(comparison) => this.read_compared(comparing.commits, comparison, cx),
-                Err(error) => this.failed(error, cx),
+                Err(error) => this.failed(error.into(), cx),
             })
             .ok();
         });

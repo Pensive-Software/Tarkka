@@ -4,7 +4,6 @@
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
-    sync::Arc,
     time::SystemTime,
 };
 
@@ -188,6 +187,9 @@ pub struct FileKey {
     pub path: PathBuf,
 }
 
+/// A commit as it's listed. What it changes is read once it's opened, with
+/// [`Projects::read_commit`](crate::Projects::read_commit), since reading that for each one listed
+/// takes far longer than listing them.
 #[derive(Clone, Debug)]
 pub struct Commit {
     /// In full, since a short one can become ambiguous.
@@ -198,10 +200,6 @@ pub struct Commit {
     pub pushed: bool,
     /// Whether it's a merge, with more than one commit before it.
     pub merge: bool,
-    /// Each file's change sits on its `index` side, so it shows as staged: all of it is in. A
-    /// commit never changes, so its files are shared: copying the changes to stage a file
-    /// doesn't copy every commit's files too.
-    pub files: Arc<[FileChange]>,
 }
 
 impl Commit {
@@ -670,9 +668,6 @@ impl Changes {
     pub(crate) fn sort_files(&mut self) {
         let by_path = |file: &FileChange| list_order(&file.path);
         self.uncommitted.sort_by_cached_key(by_path);
-        for commit in self.commits.iter_mut().chain(&mut self.earlier) {
-            Arc::make_mut(&mut commit.files).sort_by_cached_key(by_path);
-        }
         if let Some(in_progress) = &mut self.in_progress {
             (in_progress.conflicted_mut()).sort_by_cached_key(|path| list_order(path));
         }
@@ -758,19 +753,10 @@ impl Changes {
             .find(|commit| commit.sha == sha)
     }
 
-    pub fn find(&self, key: &FileKey) -> Option<&FileChange> {
-        let mut files = self.files(&key.source).iter();
-        files.find(|file| file.path == key.path)
-    }
-
-    /// The uncommitted files, or a commit's. A commit that isn't listed has none, and nor does
-    /// what's between two.
-    pub fn files(&self, source: &Source) -> &[FileChange] {
-        match source {
-            Source::Uncommitted => &self.uncommitted,
-            Source::Commit(sha) => self.commit(sha).map_or(&[], |commit| &commit.files),
-            Source::Between { .. } => &[],
-        }
+    /// The file `key` names, when it's an uncommitted one.
+    pub fn uncommitted_file(&self, key: &FileKey) -> Option<&FileChange> {
+        let uncommitted = key.source == Source::Uncommitted;
+        uncommitted.then(|| self.file(&key.path)).flatten()
     }
 }
 

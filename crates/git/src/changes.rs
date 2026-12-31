@@ -1,8 +1,12 @@
 //! A worktree's uncommitted files, its branch's commits and the repository's stashes.
 
-use std::{collections::HashSet, fs, path::Path};
+use std::{
+    collections::HashSet,
+    fs,
+    path::{Path, PathBuf},
+};
 
-use anyhow::{Context as _, Result};
+use anyhow::Result;
 use model::{
     Base, Changes, Commit, CommitChanges, Earlier, FileChange, FileStatus, Upstream, Version,
 };
@@ -12,6 +16,10 @@ use crate::{command::Runner, merge, parse, stash};
 /// The most commits listed from the branch, or from the base where the branch started, so a
 /// long-lived branch still reads quickly.
 const MAX_COMMITS: usize = 100;
+/// How many more commits are read than are listed, since Git counts them before [`parse::log`] puts
+/// them in order. A list that's cut off can still end with the wrong ones when a clock was wrong or
+/// more commits than this share a second.
+const SPARE_COMMITS: usize = 50;
 /// An untracked file larger than this counts no lines, rather than being read to count them.
 const MAX_COUNTED_BYTES: u64 = 4 * 1024 * 1024;
 
@@ -54,8 +62,10 @@ pub(crate) fn changes(
     let excluded = base.iter().flat_map(|(_, references)| references);
     let commits = log(
         cli,
-        MAX_COMMITS,
-        std::iter::once(head.clone()).chain(excluded.map(|reference| format!("^{reference}"))),
+        Earlier::up_to(MAX_COMMITS),
+        &std::iter::once(head.clone())
+            .chain(excluded.map(|reference| format!("^{reference}")))
+            .collect::<Vec<_>>(),
         |sha| {
             unpushed
                 .as_ref()
@@ -69,9 +79,8 @@ pub(crate) fn changes(
             // Unrelated histories have no commit in common, and so nothing earlier.
             match text(cli.git(&merge_base).ok()) {
                 Some(start) => {
-                    let merges = (!earlier.merges).then(|| "--no-merges".to_owned());
-                    let picked = merges.into_iter().chain([start]);
-                    log(cli, earlier.count.min(MAX_COMMITS), picked, |_| true)?
+                    let count = earlier.count.min(MAX_COMMITS);
+                    log(cli, Earlier { count, ..earlier }, &[start], |_| true)?
                 }
                 None => Vec::new(),
             }
@@ -106,36 +115,52 @@ pub(crate) fn changes(
     })
 }
 
-/// The commits [`parse::log_args`] lists, with `pushed` telling which the upstream has.
+/// The newest `wanted` of the commits `picked` names, with `pushed` telling which the upstream has.
 fn log(
     cli: &Runner<'_>,
-    count: usize,
-    picked: impl IntoIterator<Item = String>,
+    wanted: Earlier,
+    picked: &[String],
     pushed: impl Fn(&str) -> bool,
 ) -> Result<Vec<Commit>> {
-    Ok(parse::log(&cli.git(&parse::log_args(count, picked))?)
+    let mut asked = wanted.count + SPARE_COMMITS;
+    // Git can't leave out the merges, or a commit could be listed above one built on it through a
+    // merge.
+    let listed = loop {
+        let mut listed = parse::log(&cli.git(&parse::log_args(asked, picked))?);
+        let whole = listed.len() < asked;
+        listed.retain(|commit| wanted.merges || !commit.is_merge());
+        if whole || listed.len() >= wanted.count {
+            break listed;
+        }
+        asked *= 2;
+    };
+    Ok(listed
         .into_iter()
+        .take(wanted.count)
         .map(|logged| Commit {
             pushed: pushed(&logged.sha),
-            merge: logged.merge,
+            merge: logged.is_merge(),
             sha: logged.sha.into(),
             title: logged.title.into(),
             description: logged.description.map(Into::into),
-            files: logged.files.into(),
         })
         .collect())
 }
 
 pub(crate) fn commit_changes(cli: &Runner<'_>, sha: &str) -> Result<CommitChanges> {
-    // Otherwise sorting by date walks the whole history first in a clone with no commit graph.
-    let picked = ["--no-walk", "--end-of-options", sha].map(String::from);
-    let logged = cli.git(&parse::log_args(1, picked))?;
-    let commit = parse::log(&logged).pop();
-    let commit = commit.with_context(|| format!("Git lists no commit {sha}"))?;
+    let (title, files) = parse::commit(&cli.git(&parse::commit_args(sha))?);
     Ok(CommitChanges {
-        title: commit.title.into(),
-        files: commit.files,
+        title: title.into(),
+        files: files.into(),
     })
+}
+
+pub(crate) fn changed_paths(cli: &Runner<'_>, commits: &[&str]) -> Result<HashSet<PathBuf>> {
+    if commits.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let listed = cli.git(&parse::changed_paths_args(commits))?;
+    Ok(parse::changed_paths(&listed))
 }
 
 fn uncommitted(cli: &Runner<'_>, has_head: bool) -> Result<Vec<FileChange>> {

@@ -56,6 +56,7 @@ pub(super) fn earlier_to_read(expanded: bool) -> usize {
 impl ChangesPanel {
     pub fn set_uncommitted_open(&mut self, open: bool, cx: &mut Context<Self>) {
         self.uncommitted_open = open;
+        self.opening = None;
         cx.notify();
     }
 
@@ -69,20 +70,30 @@ impl ChangesPanel {
         cx.notify();
     }
 
-    /// Opening one folds the uncommitted files.
+    /// Opening one folds the uncommitted files and any other commit, once its files are read. When
+    /// they can't be, it opens without them, and its page says why.
     pub fn toggle_commit(&mut self, sha: SharedString, cx: &mut Context<Self>) {
         if self.is_open(&sha) {
-            self.close_commit(cx);
-        } else {
-            self.uncommitted_open = false;
-            cx.emit(ChangesEvent::CommitOpened(sha.clone()));
-            self.open_commit = Some(sha);
+            return self.close_commit(cx);
         }
-        cx.notify();
+        cx.emit(ChangesEvent::CommitOpened(sha.clone()));
+        let worktree = &self.worktree.path;
+        let read = (self.worktree.projects).update(cx, |projects, cx| {
+            projects.read_commit(worktree, sha.clone(), cx)
+        });
+        self.opening = Some(cx.spawn(async move |this, cx| {
+            read.await;
+            this.update(cx, |this, cx| {
+                this.set_uncommitted_open(false, cx);
+                this.open_commit = Some(sha);
+            })
+            .ok();
+        }));
     }
 
     pub(crate) fn close_commit(&mut self, cx: &mut Context<Self>) {
         self.open_commit = None;
+        self.opening = None;
         cx.notify();
     }
 
@@ -137,7 +148,10 @@ impl ChangesPanel {
             toggled: self.toggled.clone(),
             uncommitted_open: self.uncommitted_open,
             earlier_expanded: self.earlier_expanded,
-            open_commit: self.open_commit.clone(),
+            open_commit: self.open_commit.clone().map(|sha| OpenCommit {
+                files: state.commit_files(&sha).cloned(),
+                sha,
+            }),
         };
         if self.timeline.inputs.as_ref() == Some(&inputs) {
             return;
@@ -155,8 +169,7 @@ impl ChangesPanel {
         let Some(key) = self.selected_file.read(cx).key() else {
             return;
         };
-        let changes = self.worktree.changes(cx);
-        let files = changes.files(&key.source);
+        let files = self.worktree.state.read(cx).changed_files(&key.source);
         let Some(file) = index_in(&key.source, files, Some(key)) else {
             return;
         };
@@ -259,11 +272,12 @@ impl ChangesPanel {
                 None => div().into_any_element(),
             },
             Item::CommitFile { sha, era, row } => {
-                let files = changes.commit(&sha).map_or(&[][..], |commit| &commit.files);
+                let files = self.worktree.state.read(cx).commit_files(&sha).cloned();
+                let files = files.unwrap_or_default();
                 let source = Source::Commit(sha);
                 file_line(
                     TimelineLine::Solid,
-                    self.render_file_row(&source, files, &row, cx),
+                    self.render_file_row(&source, &files, &row, cx),
                 )
                 .when(era == Era::Fading, |row| row.opacity(0.4))
                 .into_any_element()
@@ -601,16 +615,18 @@ fn timeline_items(changes: &Changes, inputs: &TimelineInputs) -> Vec<Item> {
 }
 
 fn commit_items(commit: &Commit, era: Era, inputs: &TimelineInputs, items: &mut Vec<Item>) {
-    let open = inputs.open_commit.as_ref() == Some(&commit.sha);
+    let open = inputs.open_commit.as_ref();
+    let open = open.filter(|open| open.sha == commit.sha);
     items.push(Item::Commit {
         sha: commit.sha.clone(),
         era,
-        open,
+        open: open.is_some(),
     });
-    if open {
+    if let Some(open) = open {
+        let files = open.files.as_deref().unwrap_or_default();
         items.extend(
             inputs
-                .file_rows(Source::Commit(commit.sha.clone()), &commit.files)
+                .file_rows(Source::Commit(commit.sha.clone()), files)
                 .into_iter()
                 .map(|row| Item::CommitFile {
                     sha: commit.sha.clone(),
@@ -716,7 +732,20 @@ struct TimelineInputs {
     toggled: HashMap<Source, Toggled>,
     uncommitted_open: bool,
     earlier_expanded: bool,
-    open_commit: Option<SharedString>,
+    open_commit: Option<OpenCommit>,
+}
+
+struct OpenCommit {
+    sha: SharedString,
+    /// `None` when they couldn't be read.
+    files: Option<Arc<[FileChange]>>,
+}
+
+impl PartialEq for OpenCommit {
+    fn eq(&self, other: &Self) -> bool {
+        // A commit's files never change once they're read.
+        self.sha == other.sha && self.files.is_some() == other.files.is_some()
+    }
 }
 
 impl PartialEq for TimelineInputs {

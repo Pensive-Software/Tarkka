@@ -1,6 +1,10 @@
-use model::fixtures;
+use std::{cell::RefCell, rc::Rc};
+
+use gpui::{Entity, TestAppContext, VisualTestContext};
+use model::fixtures::{self, FailingRead, FakeGit, TARKKA_ROOT};
 
 use super::*;
+use crate::test_support::{allow_whole_window, project_window_on};
 
 #[test]
 fn hidden_merges_leave_the_timeline_and_origin_stays_where_pushed_work_starts() {
@@ -38,4 +42,102 @@ fn hidden_merges_leave_the_timeline_and_origin_stays_where_pushed_work_starts() 
     let mut without = shown;
     without.retain(|sha| !is_merge(sha));
     assert_eq!(rows(false), without);
+}
+
+/// How many rows of files show.
+#[derive(Debug, PartialEq)]
+struct FileRows {
+    uncommitted: usize,
+    /// Under the open commit, if there's one.
+    committed: Option<usize>,
+}
+
+impl FileRows {
+    fn shown(panel: &Entity<ChangesPanel>, cx: &mut VisualTestContext) -> Self {
+        panel.update_in(cx, |panel, window, cx| {
+            let changes = panel.worktree.changes(cx);
+            panel.update_timeline(&changes, window, cx);
+            let items = &panel.timeline.items;
+            let count = |is: fn(&Item) -> bool| items.iter().filter(|item| is(item)).count();
+            let open = count(|item| matches!(item, Item::Commit { open: true, .. })) > 0;
+            Self {
+                uncommitted: count(|item| matches!(item, Item::UncommittedFile(_))),
+                committed: open.then(|| count(|item| matches!(item, Item::CommitFile { .. }))),
+            }
+        })
+    }
+
+    /// With the uncommitted files folded.
+    fn only_under_a_commit(files: usize) -> Self {
+        Self {
+            uncommitted: 0,
+            committed: Some(files),
+        }
+    }
+}
+
+/// The Changes panel on the tarkka sample, and its commits, newest first.
+async fn panel_on(
+    git: FakeGit,
+    cx: &mut TestAppContext,
+) -> (Entity<ChangesPanel>, Vec<Commit>, &mut VisualTestContext) {
+    allow_whole_window();
+    let (view, _, _, cx) = project_window_on(git, TARKKA_ROOT, cx).await;
+    let panel = view.read_with(cx, |view, _| view.changes_panel.clone());
+    let commits = panel.read_with(cx, |panel, cx| panel.worktree.changes(cx).commits.clone());
+    (panel, commits, cx)
+}
+
+fn toggle(panel: &Entity<ChangesPanel>, commit: &Commit, cx: &mut VisualTestContext) {
+    panel.update(cx, |panel, cx| panel.toggle_commit(commit.sha.clone(), cx));
+}
+
+#[gpui::test]
+async fn a_commit_opens_with_its_files_all_at_once(cx: &mut TestAppContext) {
+    let (panel, commits, cx) = panel_on(FakeGit::default(), cx).await;
+    let before = FileRows::shown(&panel, cx);
+    assert!(before.uncommitted > 0);
+    toggle(&panel, &commits[0], cx);
+    assert_eq!(
+        FileRows::shown(&panel, cx),
+        before,
+        "it moved before the files were read"
+    );
+    cx.run_until_parked();
+    let files = fixtures::commit_files(&commits[0].sha).len();
+    assert_eq!(
+        FileRows::shown(&panel, cx),
+        FileRows::only_under_a_commit(files)
+    );
+}
+
+#[gpui::test]
+async fn a_commit_doesnt_open_once_another_is_picked(cx: &mut TestAppContext) {
+    let (panel, commits, cx) = panel_on(FakeGit::default(), cx).await;
+    let opened = Rc::new(RefCell::new(Vec::new()));
+    cx.update(|_, cx| {
+        let opened = opened.clone();
+        cx.observe(&panel, move |panel, cx| {
+            opened
+                .borrow_mut()
+                .extend(panel.read(cx).open_commit.clone())
+        })
+        .detach();
+    });
+    toggle(&panel, &commits[0], cx);
+    toggle(&panel, &commits[1], cx);
+    cx.run_until_parked();
+    let opened = opened.borrow();
+    assert!(!opened.is_empty() && opened.iter().all(|sha| *sha == commits[1].sha));
+}
+
+#[gpui::test]
+async fn a_commit_that_couldnt_be_read_opens_without_files(cx: &mut TestAppContext) {
+    let (panel, commits, cx) = panel_on(FakeGit::failing(FailingRead::Commit), cx).await;
+    toggle(&panel, &commits[0], cx);
+    cx.run_until_parked();
+    assert_eq!(
+        FileRows::shown(&panel, cx),
+        FileRows::only_under_a_commit(0)
+    );
 }

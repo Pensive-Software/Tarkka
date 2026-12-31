@@ -1,40 +1,110 @@
-//! What a commit changes, read from Git by itself and kept, so its files open whether or not the
-//! changes list it.
+//! What a commit changes, read from Git the first time it's asked for and kept from then on, since a
+//! commit never changes.
 
-use std::path::Path;
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use anyhow::Result;
+use futures::{FutureExt as _, future::Shared};
 use gpui::{Context, SharedString, Task};
 
-use super::Projects;
-use crate::{CommitChanges, Failure, Source};
+use super::{Projects, WorktreeState};
+use crate::{CommitChanges, Failure, FileChange, Load, list_order};
+
+/// What [`Projects::read_commit`] gives each caller: what the commit changes, once it's read.
+pub type CommitRead = Shared<Task<Load<CommitChanges>>>;
+
+pub(super) enum Entry {
+    /// So a second request waits for the same read.
+    Reading(CommitRead),
+    Read(CommitChanges),
+}
+
+impl WorktreeState {
+    /// The files the commit at `sha` changes, once [`Projects::read_commit`] has read them.
+    pub fn commit_files(&self, sha: &str) -> Option<&Arc<[FileChange]>> {
+        match self.commits.get(sha)? {
+            Entry::Read(commit) => Some(&commit.files),
+            Entry::Reading(_) => None,
+        }
+    }
+}
 
 impl Projects {
-    /// Reads what the commit at `sha`, in full, changes, as the worktree's lists order files.
-    /// [`Self::open_files`] then opens them. A failure is held for the badge without a toast, so
-    /// show it.
+    /// Reads what the commit at `sha`, in full, changes, as the worktree's lists order files, unless
+    /// it's been read already. [`Self::open_files`] then opens them. A failure is held for the badge
+    /// without a toast, so show it. The next request tries again.
     pub fn read_commit(
         &mut self,
         worktree: &Path,
         sha: SharedString,
         cx: &mut Context<Self>,
-    ) -> Task<Result<CommitChanges>> {
-        let source = Source::Commit(sha.clone());
+    ) -> CommitRead {
+        match self.worktree(worktree, cx).read(cx).commits.get(&sha) {
+            Some(Entry::Read(commit)) => return Task::ready(Load::Ready(commit.clone())).shared(),
+            Some(Entry::Reading(reading)) => return reading.clone(),
+            None => {}
+        }
         let read = self.call_git(
             worktree,
             Failure::quiet("Couldn't read the commit"),
-            move |git, worktree, trust| git.commit_changes(worktree, trust, &sha),
+            {
+                let sha = sha.clone();
+                move |git, worktree, trust| {
+                    let mut commit = git.commit_changes(worktree, trust, &sha)?;
+                    Arc::make_mut(&mut commit.files)
+                        .sort_by_cached_key(|file| list_order(&file.path));
+                    Ok(commit)
+                }
+            },
             cx,
         );
-        let worktree = worktree.to_path_buf();
-        cx.spawn(async move |this, cx| {
-            let mut commit = read.await?;
-            this.update(cx, |this, cx| {
-                this.update_worktree(&worktree, cx, |state, _| {
-                    state.keep_compared(source, &mut commit.files)
-                });
-                commit
-            })
-        })
+        let reading = cx.spawn({
+            let (worktree, sha) = (worktree.to_path_buf(), sha.clone());
+            async move |this, cx| {
+                let read = read.await;
+                this.update(cx, |this, cx| {
+                    this.update_worktree(&worktree, cx, |state, cx| {
+                        match &read {
+                            Ok(commit) => state.commits.insert(sha, Entry::Read(commit.clone())),
+                            Err(_) => state.commits.remove(&sha),
+                        };
+                        cx.notify();
+                    })
+                })
+                .ok();
+                read.map_or_else(|error| Load::failed(&error), Load::Ready)
+            }
+        });
+        let reading = reading.shared();
+        self.update_worktree(worktree, cx, |state, _| {
+            state.commits.insert(sha, Entry::Reading(reading.clone()))
+        });
+        reading
+    }
+
+    /// The files that any of `commits` changes, none of which is a merge. A failure is held for the
+    /// badge without a toast.
+    pub fn changed_paths(
+        &self,
+        worktree: &Path,
+        commits: Vec<SharedString>,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<HashSet<PathBuf>>> {
+        self.call_git(
+            worktree,
+            Failure::quiet("Couldn't read what the branch changes"),
+            move |git, worktree, trust| {
+                let commits: Vec<_> = commits.iter().map(AsRef::as_ref).collect();
+                git.changed_paths(worktree, trust, &commits)
+            },
+            cx,
+        )
     }
 }
+
+#[cfg(test)]
+mod tests;

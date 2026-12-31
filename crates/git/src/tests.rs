@@ -1,12 +1,13 @@
 use std::{
     path::PathBuf,
     process::Command,
+    sync::Arc,
     time::{Duration, UNIX_EPOCH},
 };
 
 use model::{
-    Commit, FileKey, FileOrigin, FileStatus, InProgress, LeftBy, Source, Staging, Tracking,
-    Version,
+    Commit, FileChange, FileKey, FileOrigin, FileStatus, InProgress, LeftBy, Source, Staging,
+    Tracking, Version,
     fixtures::{
         contract::git as contract,
         states::{State, Step},
@@ -66,10 +67,18 @@ impl Repo {
     fn commit(&self, seconds: u64) {
         fs::write(self.path().join("file"), seconds.to_string()).unwrap();
         self.run(&["add", "file"]);
+        self.run_at(
+            seconds,
+            &["commit", "-q", "-m", &format!("{seconds} +0000")],
+        );
+    }
+
+    /// Runs Git with the clock at `seconds` for the commit it makes.
+    fn run_at(&self, seconds: u64, args: &[&str]) {
         let date = format!("{seconds} +0000");
         check(
             self.command()
-                .args(["commit", "-q", "-m", &date])
+                .args(args)
                 .env("GIT_AUTHOR_DATE", &date)
                 .env("GIT_COMMITTER_DATE", &date),
         );
@@ -100,6 +109,11 @@ impl Repo {
         GitCli::from_env()
             .changes(&self.path(), Trust::Trusted, Earlier::up_to(0), None)
             .unwrap()
+    }
+
+    fn files_in(&self, commit: &str) -> Arc<[FileChange]> {
+        let read = GitCli::from_env().commit_changes(&self.path(), Trust::Trusted, commit);
+        read.unwrap().files
     }
 
     fn changes_from(&self, base: &str) -> Changes {
@@ -759,16 +773,12 @@ fn a_branch_lists_its_own_commits_newest_first() {
         .map(|commit| commit.title.to_string())
         .collect();
     assert_eq!(titles, ["rename", "first on feat"]);
-    let renamed = &changes.commits[0].files[0];
+    let files = |nth: usize| repo.files_in(&changes.commits[nth].sha);
+    let renamed = &files(0)[0];
     assert_eq!(renamed.index, Some(FileStatus::Renamed));
     assert_eq!(renamed.renamed_from.as_deref(), Some(Path::new("a.rs")));
-    assert_eq!(
-        (
-            changes.commits[1].files[0].added,
-            changes.commits[1].files[0].removed
-        ),
-        (1, 0)
-    );
+    let first = &files(1)[0];
+    assert_eq!((first.added, first.removed), (1, 0));
 
     let key = FileKey {
         source: Source::Commit(changes.commits[1].sha.clone()),
@@ -894,11 +904,8 @@ fn earlier_commits_include_what_each_merge_brought_in() {
         .map(|commit| commit.title.to_string())
         .collect();
     assert_eq!(titles, ["merge side", "side two", "side one", "first"]);
-    let merged: Vec<_> = changes.earlier[0]
-        .files
-        .iter()
-        .map(|file| file.path.clone())
-        .collect();
+    let merged = repo.files_in(&changes.earlier[0].sha);
+    let merged: Vec<_> = merged.iter().map(|file| file.path.clone()).collect();
     assert_eq!(merged, [PathBuf::from("a.rs"), PathBuf::from("b.rs")]);
 }
 
@@ -937,6 +944,87 @@ fn earlier_commits_leave_out_merges_when_asked_but_the_branch_keeps_its_own() {
     );
     assert!(changes.commits[0].merge);
     assert_eq!(titles(&without(1).earlier), ["side two"]);
+}
+
+/// The titles of up to `wanted` of the commits from before `feat`, which is made off main.
+fn earlier_titles(repo: &Repo, wanted: Earlier) -> Vec<String> {
+    let changes = GitCli::from_env().changes(&repo.path(), Trust::Trusted, wanted, None);
+    let earlier = changes.unwrap().earlier;
+    earlier.iter().map(|it| it.title.to_string()).collect()
+}
+
+/// The clock went back after `on main`, so Git lists it before `on topic`, which is built on it
+/// through `merge side`.
+#[test]
+fn no_commit_is_listed_above_one_built_on_it_even_through_a_hidden_merge() {
+    let repo = Repo::new();
+    let commit = |seconds, title| {
+        repo.run_at(seconds, &["commit", "-q", "--allow-empty", "-m", title]);
+    };
+    let merge = |seconds, title, branch| {
+        repo.run_at(seconds, &["merge", "-q", "--no-ff", "-m", title, branch]);
+    };
+    commit(1_000_000_100, "first");
+    repo.run(&["checkout", "-q", "-b", "side"]);
+    commit(1_000_000_200, "side");
+    repo.run(&["checkout", "-q", "main"]);
+    commit(1_000_000_900, "on main");
+    repo.run(&["checkout", "-q", "-b", "topic"]);
+    merge(1_000_000_300, "merge side", "side");
+    commit(1_000_000_400, "on topic");
+    repo.run(&["checkout", "-q", "main"]);
+    merge(1_000_000_500, "merge topic", "topic");
+    repo.run(&["checkout", "-q", "-b", "feat"]);
+    let all = [
+        "merge topic",
+        "on topic",
+        "merge side",
+        "on main",
+        "side",
+        "first",
+    ];
+    assert_eq!(earlier_titles(&repo, Earlier::up_to(usize::MAX)), all);
+    let without = |count| {
+        let merges = false;
+        earlier_titles(&repo, Earlier { count, merges })
+    };
+    assert_eq!(
+        without(usize::MAX),
+        ["on topic", "on main", "side", "first"]
+    );
+    assert_eq!(without(1), ["on topic"]);
+}
+
+#[test]
+fn commits_below_many_hidden_merges_are_listed() {
+    let repo = Repo::new();
+    repo.commit_all_empty("first");
+    repo.commit_all_empty("second");
+    let mut history = String::new();
+    for merge in 1..=120 {
+        let from = match merge {
+            1 => "refs/heads/main^0".to_owned(),
+            _ => format!(":{}", merge - 1),
+        };
+        history += &format!(
+            "commit refs/heads/main\nmark :{merge}\ncommitter Tarkka <tarkka@example.com> 4000000000 \
+             +0000\ndata 5\nmerge\nfrom {from}\nmerge refs/heads/main~1\n\n"
+        );
+    }
+    let stream = repo.dir.path().join("history");
+    fs::write(&stream, history).unwrap();
+    let stream = fs::File::open(stream).unwrap();
+    check(
+        (repo.command())
+            .args(["fast-import", "--quiet"])
+            .stdin(stream),
+    );
+    repo.run(&["checkout", "-q", "-b", "feat"]);
+    let wanted = Earlier {
+        count: 2,
+        merges: false,
+    };
+    assert_eq!(earlier_titles(&repo, wanted), ["second", "first"]);
 }
 
 #[test]

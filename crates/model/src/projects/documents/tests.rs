@@ -218,13 +218,14 @@ async fn a_file_opened_with_others_joins_its_language_server_once_analyzed(
 }
 
 #[gpui::test]
-async fn opening_a_committed_rename_uses_the_changes_original_path(cx: &mut TestAppContext) {
-    let root = PathBuf::from(fixtures::TARKKA_ROOT);
+async fn opening_a_committed_rename_uses_the_commits_original_path(cx: &mut TestAppContext) {
+    let root = Path::new(fixtures::TARKKA_ROOT);
     let projects = cx.new(|_| Projects::new(Arc::new(FakeGit::default())));
     projects
-        .update(cx, |projects, cx| projects.read_changes(root.clone(), cx))
-        .await
-        .unwrap();
+        .update(cx, |projects, cx| {
+            projects.read_commit(root, "6284693".into(), cx)
+        })
+        .await;
     let key = FileKey {
         source: Source::Commit("6284693".into()),
         path: "crates/model/src/projects.rs".into(),

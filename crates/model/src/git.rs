@@ -1,8 +1,10 @@
 //! The trait that Git backends implement, and the repository it reads.
 
 use std::{
+    collections::HashSet,
     fmt::Debug,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use anyhow::Result;
@@ -64,6 +66,14 @@ pub trait GitBackend: Send + Sync + Debug {
     /// Reads what the commit at `sha`, in full, changes from the first commit before it, whether or
     /// not the changes list it. Fails when the repository lacks it.
     fn commit_changes(&self, worktree: &Path, trust: Trust, sha: &str) -> Result<CommitChanges>;
+
+    /// The files that any of `commits` changes, by their paths after it. None of them is a merge.
+    fn changed_paths(
+        &self,
+        worktree: &Path,
+        trust: Trust,
+        commits: &[&str],
+    ) -> Result<HashSet<PathBuf>>;
 
     /// Lists what a pull request changes, from where its branch left the base to its head, and
     /// downloads its commits first when the repository lacks them. Only the download needs a
@@ -321,8 +331,8 @@ impl From<&FileChange> for ChangedFile {
 #[derive(Clone, Debug)]
 pub struct CommitChanges {
     pub title: SharedString,
-    /// As [`Commit::files`](crate::Commit::files) has them.
-    pub files: Vec<FileChange>,
+    /// Each file's change sits on its `index` side, so it shows as staged: all of it is in.
+    pub files: Arc<[FileChange]>,
 }
 
 /// The commits a pull request's changes are between, and where to download them.

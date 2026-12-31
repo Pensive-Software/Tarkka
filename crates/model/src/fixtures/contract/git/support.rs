@@ -1,6 +1,9 @@
 //! What the Git checks share: reading a worktree whole, and the asserts that several make.
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use gpui::SharedString;
 
@@ -60,6 +63,12 @@ impl Snapshot {
 pub(super) fn changes(backend: &dyn GitBackend, worktree: &Path) -> Changes {
     let changes = backend.changes(worktree, Trusted, Earlier::up_to(0), None);
     changes.unwrap()
+}
+
+/// The files the commit at `sha` changes.
+pub(super) fn files_in(backend: &dyn GitBackend, worktree: &Path, sha: &str) -> Arc<[FileChange]> {
+    let commit = backend.commit_changes(worktree, Trusted, sha);
+    commit.unwrap().files
 }
 
 /// Each uncommitted file in `changes`, with its status, what of it is staged, and its text on disk.
