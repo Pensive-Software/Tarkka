@@ -53,7 +53,7 @@ pub use claims::{Claim, Claims};
 pub use config::{ConfigBackend, ConfigEvent, ConfigFiles};
 pub use conflict::{Conflict, ConflictSide, conflicts, stray_markers, taking};
 pub use countdown::Countdown;
-pub use desktop::Desktop;
+pub use desktop::{Desktop, FileManager};
 pub use diff::{
     ChangedLines, FileOrigin, FileSource, FileVersions, LineDiff, Version, changed_words,
 };

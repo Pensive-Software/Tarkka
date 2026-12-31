@@ -169,11 +169,7 @@ pub(crate) fn mocks() -> Vec<Mock> {
             window(|view, cx| view.search_in(PALETTE, "qwerty", cx), w, cx)
         }),
         mock_window::mock("settings", "project_theme", |w, cx| {
-            cx.set_global(model::Desktop {
-                home: Some("~".into()),
-                file_manager: "Files".into(),
-                ..model::Desktop::default()
-            });
+            mock_window::set_file_manager(cx);
             let theme = ("team-dusk".to_string(), SAMPLE_PROJECT_THEME.to_string());
             let folder = Path::new(TARKKA_ROOT).join(model::PROJECT_THEMES);
             cx.default_global::<theme::UserThemes>().load_project(

@@ -83,3 +83,27 @@ fn a_clock_reads_the_time_where_the_computer_is() {
     let half_past_three = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(12_600);
     assert_eq!(desktop.clock(half_past_three), "22:30");
 }
+
+#[gpui::test]
+fn file_explorer_is_given_a_path_with_no_slash(cx: &mut gpui::TestAppContext) {
+    struct Shown(std::cell::RefCell<PathBuf>);
+    impl Global for Shown {}
+
+    let desktop = Desktop {
+        windows: true,
+        file_manager: Some(FileManager::new("File Explorer", |path, cx| {
+            cx.global::<Shown>().0.replace(path.into());
+        })),
+        ..Desktop::default()
+    };
+    cx.update(|cx| {
+        cx.set_global(Shown(Default::default()));
+        let file = Path::new("//wsl.localhost/Ubuntu/code/tarkka").join("src/main.rs");
+        desktop.open_in_file_manager(&file, cx);
+        let shown = cx.global::<Shown>().0.take();
+        assert_eq!(
+            shown,
+            Path::new(r"\\wsl.localhost\Ubuntu\code\tarkka\src\main.rs")
+        );
+    });
+}

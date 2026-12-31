@@ -8,7 +8,7 @@ use gpui::{
 };
 use theme::WindowTheme as _;
 
-use super::{Key, px};
+use super::{Key, app::InFileManager, px};
 
 /// How many frames an input gets to settle, for a view that asks for the next in every frame.
 const MOST_FRAMES: usize = 10;
@@ -315,6 +315,11 @@ impl Window {
 
     pub fn clipboard(&mut self) -> Option<String> {
         self.cx.read_from_clipboard().and_then(|item| item.text())
+    }
+
+    /// What the file manager was last asked to show.
+    pub fn in_file_manager(&mut self) -> Option<PathBuf> {
+        (self.cx).read(|cx| cx.global::<InFileManager>().0.borrow().clone())
     }
 
     pub fn resize(&mut self, width: f32, height: f32) {

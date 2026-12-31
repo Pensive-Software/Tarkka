@@ -115,3 +115,25 @@ fn copy_path_copies_the_path_of_the_row_right_clicked(cx: &mut TestAppContext) {
     );
     assert!(!window.shows("menu-item:Copy path"), "the menu stayed open");
 }
+
+#[gpui::test]
+fn a_file_or_folder_opens_in_the_file_manager(cx: &mut TestAppContext) {
+    let mut window = App::new(cx).open_changes(TARKKA);
+    files_panel_at_colors(&mut window);
+    for (row, path) in [
+        ("row:colors.rs", "crates/theme/src/colors.rs"),
+        ("row:crates", "crates"),
+    ] {
+        window.pick_in_menu(row, "Open in Finder");
+        let shown = Path::new(TARKKA_ROOT).join(path);
+        assert_eq!(window.in_file_manager(), Some(shown));
+    }
+}
+
+#[gpui::test]
+fn a_files_menu_offers_no_file_manager_where_there_is_none(cx: &mut TestAppContext) {
+    let mut window = App::new(cx).without_file_manager().open_changes(TARKKA);
+    window.right_click("row:palette.rs");
+    assert!(window.shows("menu-item:Copy path"));
+    assert_eq!(window.count("menu-item:Open in"), 0);
+}

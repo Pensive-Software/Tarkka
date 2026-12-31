@@ -1,10 +1,12 @@
 //! The Files panel's right-click menu: a new file in the folder clicked, or in the folder of the
-//! file clicked, and copying the path of what was clicked.
+//! file clicked, and copying the path of what was clicked or opening it in the file manager.
 
 use std::path::{Path, PathBuf};
 
 use components::{ContextMenu, IconName};
-use gpui::{AnyElement, ClipboardItem, Context, Pixels, Point, Window, div, prelude::*};
+use gpui::{
+    AnyElement, ClipboardItem, Context, Pixels, Point, SharedString, Window, div, prelude::*,
+};
 
 use super::FilesPanel;
 use crate::{
@@ -16,6 +18,7 @@ pub(crate) struct TreeMenu {
     /// Relative to the window.
     position: Point<Pixels>,
     pub clicked: Clicked,
+    open_in_file_manager: Option<SharedString>,
 }
 
 #[derive(Clone)]
@@ -48,14 +51,17 @@ impl Clicked {
 enum Item {
     NewFile,
     CopyPath,
+    OpenInFileManager,
 }
 
 impl TreeMenu {
-    fn items(&self) -> Vec<(IconName, &'static str, Item)> {
-        let mut items = vec![(IconName::File, "New file", Item::NewFile)];
+    fn items(&self) -> Vec<(IconName, SharedString, Item)> {
+        let mut items = vec![(IconName::File, "New file".into(), Item::NewFile)];
         if self.clicked.path().is_some() {
-            items.push((IconName::Copy, "Copy path", Item::CopyPath));
+            items.push((IconName::Copy, "Copy path".into(), Item::CopyPath));
         }
+        let open = |label| (IconName::FolderOpen, label, Item::OpenInFileManager);
+        items.extend(self.open_in_file_manager.clone().map(open));
         items
     }
 }
@@ -74,7 +80,13 @@ impl FilesPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_popover(TreeMenu { position, clicked }, window, cx);
+        let label = |path| self.worktree.open_in_file_manager_label(path, cx);
+        let menu = TreeMenu {
+            open_in_file_manager: clicked.path().and_then(label),
+            position,
+            clicked,
+        };
+        self.open_popover(menu, window, cx);
     }
 
     fn pick(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -91,6 +103,11 @@ impl FilesPanel {
                 if let Some(path) = clicked.path() {
                     let path = path.display().to_string();
                     cx.write_to_clipboard(ClipboardItem::new_string(path));
+                }
+            }
+            Item::OpenInFileManager => {
+                if let Some(path) = clicked.path() {
+                    self.worktree.open_in_file_manager(path, cx);
                 }
             }
         }

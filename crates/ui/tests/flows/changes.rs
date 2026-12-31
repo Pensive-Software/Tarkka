@@ -166,6 +166,19 @@ fn a_file_no_commit_has_is_offered_for_deletion(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn only_a_file_thats_on_disk_opens_in_the_file_manager(cx: &mut TestAppContext) {
+    let mut window = App::new(cx).open_changes(TARKKA);
+    window.right_click("row:fuzzy.rs");
+    assert!(window.shows("menu-item:Copy path"));
+    assert!(!window.shows("menu-item:Open in Finder"), "it's deleted");
+    window.press(Key::Dismiss);
+
+    window.pick_in_menu("row:palette.rs", "Open in Finder");
+    let palette = Path::new(TARKKA_ROOT).join(PALETTE);
+    assert_eq!(window.in_file_manager(), Some(palette));
+}
+
+#[gpui::test]
 fn the_newest_commit_alone_offers_amend_and_undo(cx: &mut TestAppContext) {
     let mut app = App::new(cx);
     let mut window = app.open_changes(TARKKA);

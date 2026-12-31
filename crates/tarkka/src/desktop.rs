@@ -2,16 +2,18 @@
 //! the file manager's name and the time zone.
 
 use jiff::tz::TimeZone;
-use model::Desktop;
+use model::{Desktop, FileManager};
 
 /// It runs a command on Linux, so the app calls it off the UI thread.
 pub fn read() -> Desktop {
-    let default = Desktop::default();
     Desktop {
         home: std::env::home_dir(),
         windows: cfg!(windows),
         app_data: std::env::var_os("APPDATA").map(Into::into),
-        file_manager: file_manager().map_or(default.file_manager, Into::into),
+        file_manager: (!cfg!(feature = "demo")).then(|| {
+            let name = file_manager().unwrap_or("your file manager".into());
+            FileManager::new(name, |path, cx| cx.reveal_path(path))
+        }),
         time_zone: TimeZone::system(),
     }
 }

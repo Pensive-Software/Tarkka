@@ -187,6 +187,7 @@ fn window_mocks() -> Vec<Mock> {
             framed(|view, _, cx| open_tabs(view, usize::MAX, 0, cx), window, cx)
         }),
         mock_window::mock("project", "tab_menu", |window, cx| {
+            mock_window::set_file_manager(cx);
             framed(
                 |view, window, cx| {
                     open_tabs(view, 4, 1, cx);
@@ -368,6 +369,7 @@ fn window_mocks() -> Vec<Mock> {
             )
         }),
         mock_window::mock("files_panel", "menu_on_folder", |window, cx| {
+            mock_window::set_file_manager(cx);
             framed(
                 |view, window, cx| {
                     view.show_panel(Panel::Files, cx);
@@ -387,6 +389,7 @@ fn window_mocks() -> Vec<Mock> {
             )
         }),
         mock_window::mock("files_panel", "menu_on_file", |window, cx| {
+            mock_window::set_file_manager(cx);
             framed(
                 |view, window, cx| {
                     view.show_panel(Panel::Files, cx);

@@ -5,7 +5,10 @@ use std::sync::Arc;
 
 use gpui::{AnyElement, AnyView, App, AppContext, Context, Entity, Window, div, prelude::*};
 use mock::Mock;
-use model::{LanguageServerBackend, ProjectId, Projects, Terminals, TrustedRepositories, fixtures};
+use model::{
+    Desktop, FileManager, LanguageServerBackend, ProjectId, Projects, Terminals,
+    TrustedRepositories, fixtures,
+};
 use theme::ActiveTheme;
 
 use crate::{project::Panel, root::Tarkka};
@@ -79,6 +82,15 @@ pub(crate) fn set_terminals_on(shells: fixtures::FakePty, cx: &mut App) {
     let shells = Arc::new(shells);
     let terminals = cx.new(|_| Terminals::new(Some(shells)));
     Terminals::set_global(terminals, cx);
+}
+
+/// Puts the mock on a computer with a file manager, whose home folder is `~`.
+pub(crate) fn set_file_manager(cx: &mut App) {
+    cx.set_global(Desktop {
+        home: Some("~".into()),
+        file_manager: Some(FileManager::new("File Explorer", |_, _| {})),
+        ..Desktop::default()
+    });
 }
 
 /// The settings offer the branches of `projects` to pick from.

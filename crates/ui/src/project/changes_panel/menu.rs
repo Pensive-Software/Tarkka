@@ -4,7 +4,9 @@
 use std::path::{Path, PathBuf};
 
 use components::{ContextMenu, IconButton, IconName};
-use gpui::{AnyElement, ClipboardItem, Context, Pixels, Point, Window, div, prelude::*};
+use gpui::{
+    AnyElement, ClipboardItem, Context, Pixels, Point, SharedString, Window, div, prelude::*,
+};
 
 use super::{ChangesEvent, ChangesPanel, DiscardVerb, hovered::PathTip};
 use crate::project::Control;
@@ -24,6 +26,7 @@ enum MenuOn {
         path: PathBuf,
         /// What discarding the file does, unless Git won't set it aside now, as in a merge.
         discard: Option<DiscardVerb>,
+        open_in_file_manager: Option<SharedString>,
     },
     /// The More button, for every uncommitted file.
     Uncommitted,
@@ -38,6 +41,7 @@ enum MenuOn {
 enum Item {
     Discard,
     CopyPath,
+    OpenInFileManager,
     Stash,
     DiscardAll,
     Amend,
@@ -45,24 +49,31 @@ enum Item {
 }
 
 impl ChangesMenu {
-    fn items(&self) -> Vec<(IconName, &'static str, Item)> {
+    fn items(&self) -> Vec<(IconName, SharedString, Item)> {
         match &self.on {
-            MenuOn::File { discard, .. } => {
-                let discard = discard.map(|verb| (verb.icon(), verb.name(), Item::Discard));
-                let copy = (IconName::Copy, "Copy path", Item::CopyPath);
-                discard.into_iter().chain([copy]).collect()
+            MenuOn::File {
+                discard,
+                open_in_file_manager,
+                ..
+            } => {
+                let discard = discard.map(|verb| (verb.icon(), verb.name().into(), Item::Discard));
+                let copy = (IconName::Copy, "Copy path".into(), Item::CopyPath);
+                let open = |label| (IconName::FolderOpen, label, Item::OpenInFileManager);
+                let open = open_in_file_manager.clone().map(open);
+                discard.into_iter().chain([copy]).chain(open).collect()
             }
             MenuOn::Uncommitted => {
                 let discard = DiscardVerb::Discard.icon();
                 vec![
-                    (IconName::Archive, "Stash changes", Item::Stash),
-                    (discard, "Discard all changes", Item::DiscardAll),
+                    (IconName::Archive, "Stash changes".into(), Item::Stash),
+                    (discard, "Discard all changes".into(), Item::DiscardAll),
                 ]
             }
             MenuOn::NewestCommit { undo } => {
                 let amend = IconName::GitCommitHorizontal;
-                let amend = (amend, "Amend commit…", Item::Amend);
-                let undo = undo.then_some((IconName::RotateCcw, "Undo commit", Item::UndoCommit));
+                let amend = (amend, "Amend commit…".into(), Item::Amend);
+                let undo =
+                    undo.then(|| (IconName::RotateCcw, "Undo commit".into(), Item::UndoCommit));
                 [amend].into_iter().chain(undo).collect()
             }
         }
@@ -97,7 +108,11 @@ impl ChangesPanel {
         };
         let discard = changes.offers_stash().then(|| DiscardVerb::of(file));
         self.hovered.set_path(PathTip::Dismissed);
-        let on = MenuOn::File { path, discard };
+        let on = MenuOn::File {
+            open_in_file_manager: self.worktree.open_in_file_manager_label(&path, cx),
+            path,
+            discard,
+        };
         self.open_popover(ChangesMenu { position, on }, window, cx);
     }
 
@@ -152,6 +167,7 @@ impl ChangesPanel {
                 let path = path.display().to_string();
                 cx.write_to_clipboard(ClipboardItem::new_string(path));
             }
+            (Item::OpenInFileManager, Some(path)) => self.worktree.open_in_file_manager(&path, cx),
             (Item::Stash, _) => self.stash(window, cx),
             (Item::DiscardAll, _) => cx.emit(ChangesEvent::DiscardAllPicked),
             (Item::Amend, _) => {
@@ -160,7 +176,7 @@ impl ChangesPanel {
             (Item::UndoCommit, _) => {
                 self.undo_last_commit(window, cx);
             }
-            (Item::Discard | Item::CopyPath, None) => {}
+            (Item::Discard | Item::CopyPath | Item::OpenInFileManager, None) => {}
         }
     }
 

@@ -8,6 +8,24 @@ use std::{
 use gpui::{App, Global, SharedString};
 use jiff::{Timestamp, tz::TimeZone};
 
+/// The app that opens folders, such as Finder.
+#[derive(Clone, Debug)]
+pub struct FileManager {
+    /// The name the system shows for it.
+    pub name: SharedString,
+    /// Shows what's at a path, selected in the folder it's in.
+    show: fn(&Path, &App),
+}
+
+impl FileManager {
+    pub fn new(name: impl Into<SharedString>, show: fn(&Path, &App)) -> Self {
+        Self {
+            name: name.into(),
+            show,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Desktop {
     pub home: Option<PathBuf>,
@@ -15,8 +33,8 @@ pub struct Desktop {
     pub windows: bool,
     /// The folder `%APPDATA%` names, which only Windows has.
     pub app_data: Option<PathBuf>,
-    /// The name the system shows for the app that opens folders, such as Finder.
-    pub file_manager: SharedString,
+    /// `None` in the browser and the demo, whose files aren't on this computer.
+    pub file_manager: Option<FileManager>,
     pub time_zone: TimeZone,
 }
 
@@ -26,7 +44,7 @@ impl Default for Desktop {
             home: None,
             windows: false,
             app_data: None,
-            file_manager: "your file manager".into(),
+            file_manager: None,
             time_zone: TimeZone::UTC,
         }
     }
@@ -48,6 +66,18 @@ impl Desktop {
             false => unix_path(path, self.home.as_deref()),
         }
         .into()
+    }
+
+    /// Shows the file or folder at `path` in the file manager, if there is one.
+    pub fn open_in_file_manager(&self, path: &Path, cx: &App) {
+        let Some(file_manager) = &self.file_manager else {
+            return;
+        };
+        match self.windows {
+            // File Explorer finds nothing at a path with a `/` in it.
+            true => (file_manager.show)(Path::new(&with_backslashes(path)), cx),
+            false => (file_manager.show)(path, cx),
+        }
     }
 
     /// What a clock here says at `time`, such as `14:40`.
@@ -93,13 +123,17 @@ fn unix_path(path: &Path, home: Option<&Path>) -> String {
     }
 }
 
-/// `path` with `\` between its folders, since Git writes `/` on Windows too, and the folder
-/// `app_data` written as `%APPDATA%`, which File Explorer opens. It has no name for the home
-/// folder. It reads the paths as text, so it works the same on every system.
+/// `path` with `\` between its folders, since Git writes `/` on Windows too.
+fn with_backslashes(path: &Path) -> String {
+    path.to_string_lossy().replace('/', r"\")
+}
+
+/// `path` as [`with_backslashes`] writes it, and the folder `app_data` written as `%APPDATA%`,
+/// which File Explorer opens. It has no name for the home folder. It reads the paths as text, so
+/// it works the same on every system.
 fn windows_path(path: &Path, app_data: Option<&Path>) -> String {
-    let written = |path: &Path| path.to_string_lossy().replace('/', r"\");
-    let path = written(path);
-    let app_data = app_data.map(written).unwrap_or_default();
+    let path = with_backslashes(path);
+    let app_data = app_data.map(with_backslashes).unwrap_or_default();
     let app_data = app_data.trim_end_matches('\\');
     let inside = path
         .split_at_checked(app_data.len())

@@ -87,6 +87,11 @@ impl FileChange {
         self.index.or(self.worktree).unwrap_or(FileStatus::Modified)
     }
 
+    /// Whether it's there on disk, rather than deleted.
+    pub fn is_on_disk(&self) -> bool {
+        self.worktree.or(self.index) != Some(FileStatus::Deleted)
+    }
+
     /// Whether no commit has it, so discarding its changes deletes it.
     pub fn is_new(&self) -> bool {
         matches!(self.status(), FileStatus::Added | FileStatus::Untracked)

@@ -148,6 +148,7 @@ pub(in crate::project) fn mocks() -> Vec<Mock> {
             )
         }),
         mock("file_menu", |window, cx| {
+            mock_window::set_file_manager(cx);
             let open = |panel: &mut ChangesPanel, window: &mut Window, cx: &mut Context<_>| {
                 let path = "crates/components/src/palette.rs";
                 panel.show_file_menu(path, at(window, 150., 106.), Some(0), window, cx)

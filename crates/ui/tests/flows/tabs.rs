@@ -288,3 +288,23 @@ fn under_auto_saving_closing_saves_without_asking(cx: &mut TestAppContext) {
     assert_eq!(tabs(&mut window), Vec::<&str>::new());
     assert!(typed_on_disk(&app));
 }
+
+#[gpui::test]
+fn a_tabs_file_opens_in_the_file_manager_until_its_deleted(cx: &mut TestAppContext) {
+    let mut app = App::new(cx);
+    let mut window = app.open_editor(TARKKA, "README.md");
+    window.pick_in_menu("tab:README.md", "Open in Finder");
+    let readme = Path::new(TARKKA_ROOT).join("README.md");
+    assert_eq!(window.in_file_manager(), Some(readme));
+
+    window.deactivate();
+    app.outside_tarkka(|git| {
+        let root = Path::new(TARKKA_ROOT);
+        git.delete_file(root, Trust::Trusted, Path::new("README.md"))
+            .unwrap();
+    });
+    window.activate();
+    window.right_click("tab:README.md");
+    assert!(window.shows("menu-item:Copy path"));
+    assert!(!window.shows("menu-item:Open in Finder"));
+}

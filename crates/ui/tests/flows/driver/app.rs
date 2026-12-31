@@ -1,22 +1,29 @@
 //! The app a flow starts: the sample projects, the fake Git behind them, and the windows it opens.
 
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
     time::{Duration, SystemTime},
 };
 
-use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
+use gpui::{AppContext as _, Entity, Global, TestAppContext, VisualTestContext};
 use model::{
-    Changes, Desktop, Earlier, FileKey, GitBackend as _, ProjectId, Projects, PullRequestLists,
-    Repository, Runs, Source, Terminals, Trust, TrustedRepositories, Updates, Version,
+    Changes, Desktop, Earlier, FileKey, FileManager, GitBackend as _, ProjectId, Projects,
+    PullRequestLists, Repository, Runs, Source, Terminals, Trust, TrustedRepositories, Updates,
+    Version,
     fixtures::{self, FakeForge, FakeGit, FakeLanguageServers, FakePty, FakeUpdates},
 };
 use ui::Tarkka;
 
 use super::Window;
+
+/// What the file manager was last asked to show.
+#[derive(Default)]
+pub(super) struct InFileManager(pub RefCell<Option<PathBuf>>);
+
+impl Global for InFileManager {}
 
 pub struct App {
     cx: TestAppContext,
@@ -120,6 +127,12 @@ impl App {
         });
         updates.update(&mut self.cx, |updates, cx| updates.check(cx));
         self.cx.run_until_parked();
+        self
+    }
+
+    /// Has no file manager, as in the browser.
+    pub fn without_file_manager(self) -> Self {
+        self.cx.update(|cx| cx.set_global(Desktop::default()));
         self
     }
 
@@ -413,8 +426,12 @@ fn init(cx: &mut TestAppContext) {
         theme::init(cx);
         theme::check_reads(cx);
         ui::init(cx);
+        cx.set_global(InFileManager::default());
         cx.set_global(Desktop {
             home: Some("~".into()),
+            file_manager: Some(FileManager::new("Finder", |path, cx| {
+                cx.global::<InFileManager>().0.replace(Some(path.into()));
+            })),
             ..Desktop::default()
         });
     });

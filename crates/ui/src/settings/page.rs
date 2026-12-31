@@ -120,13 +120,19 @@ impl SettingsView {
         menus: &SettingMenus,
         cx: &App,
     ) -> SettingRow {
-        let (note, file, warning) = match setting.note(scope, cx) {
+        let desktop = Desktop::global(cx);
+        let (note, link, warning) = match setting.note(scope, cx) {
             Some(Note::Info(note)) => (Some(note), None, None),
-            Some(Note::File { label, path }) => (Some(label), Some(path), None),
+            Some(Note::File { label, path }) => match &desktop.file_manager {
+                Some(file_manager) => (Some(label), Some((path, file_manager.name.clone())), None),
+                None => {
+                    let note = format!("{label} {}", desktop.shown(&path));
+                    (Some(note.into()), None, None)
+                }
+            },
             Some(Note::Warning(warning)) => (None, None, Some(warning)),
             None => (None, None, None),
         };
-        let desktop = Desktop::global(cx);
         let changed = setting.changed_from(scope, cx);
         let row = SettingRow::new(
             setting.key(),
@@ -140,11 +146,11 @@ impl SettingsView {
         .tag(self.project_name(scope).filter(|_| changed.is_some()))
         .changed_from(changed)
         .on_reset(move |_, cx| setting.reset(scope, cx));
-        match file {
-            Some(path) => row.link(
+        match link {
+            Some((path, file_manager)) => row.link(
                 desktop.shown(&path),
-                format!("Click to open in {}", desktop.file_manager),
-                move |_, cx| cx.reveal_path(&path),
+                format!("Click to open in {file_manager}"),
+                move |_, cx| desktop.open_in_file_manager(&path, cx),
             ),
             None => row,
         }

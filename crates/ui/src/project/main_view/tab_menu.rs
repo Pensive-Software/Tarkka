@@ -1,7 +1,9 @@
 //! A tab's right-click menu.
 
 use components::{ContextMenu, IconName, MenuAction};
-use gpui::{AnyElement, App, ClipboardItem, Context, Pixels, Point, Window, div, prelude::*};
+use gpui::{
+    AnyElement, App, ClipboardItem, Context, Pixels, Point, SharedString, Window, div, prelude::*,
+};
 
 use super::{
     MainView,
@@ -21,6 +23,7 @@ pub(crate) struct TabMenu {
     split: bool,
     /// Whether it's the only tab in its half, which has nothing left to split from.
     alone: bool,
+    open_in_file_manager: Option<SharedString>,
 }
 
 #[derive(Clone, Copy)]
@@ -33,6 +36,7 @@ enum Item {
     SplitDown,
     MoveToTheOtherHalf,
     CopyPath,
+    OpenInFileManager,
 }
 
 impl TabMenu {
@@ -74,6 +78,10 @@ impl TabMenu {
                 Item::CopyPath,
             ));
         }
+        if let Some(label) = &self.open_in_file_manager {
+            let open = MenuAction::new(IconName::FolderOpen, label);
+            items.push((open, Item::OpenInFileManager));
+        }
         items
     }
 }
@@ -93,11 +101,16 @@ impl MainView {
         cx: &mut Context<Self>,
     ) {
         if let Some(tab) = self.halves.used().tabs.get(index).map(Tab::id) {
+            let open_in_file_manager = match &tab {
+                TabId::File(key) => self.worktree.open_in_file_manager_label(&key.path, cx),
+                TabId::Item(_) => None,
+            };
             let menu = TabMenu {
                 position,
                 tab,
                 split: self.halves.split().is_some(),
                 alone: self.halves.used().tabs.len() == 1,
+                open_in_file_manager,
             };
             self.open_popover(menu, window, cx);
         }
@@ -141,6 +154,11 @@ impl MainView {
                 if let TabId::File(key) = on {
                     let path = key.path.display().to_string();
                     cx.write_to_clipboard(ClipboardItem::new_string(path));
+                }
+            }
+            Item::OpenInFileManager => {
+                if let TabId::File(key) = on {
+                    self.worktree.open_in_file_manager(&key.path, cx);
                 }
             }
         }

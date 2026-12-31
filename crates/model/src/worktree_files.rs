@@ -1,7 +1,7 @@
 //! Every file in a worktree, as Git sees it: the ones it tracks or would add, and the ones
 //! `.gitignore` leaves out.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WorktreeFiles {
@@ -13,3 +13,18 @@ pub struct WorktreeFiles {
     /// Folders that `.gitignore` leaves out whole, such as `target`. Their contents aren't listed.
     pub ignored_folders: Vec<PathBuf>,
 }
+
+impl WorktreeFiles {
+    /// Whether a file or folder is at `path`, as far as the lists tell: anything in an ignored
+    /// folder counts.
+    pub fn has(&self, path: &Path) -> bool {
+        let mut listed = (self.files.iter())
+            .chain(&self.ignored_files)
+            .chain(&self.ignored_folders);
+        listed.any(|listed| listed.starts_with(path))
+            || (self.ignored_folders.iter()).any(|folder| path.starts_with(folder))
+    }
+}
+
+#[cfg(test)]
+mod tests;

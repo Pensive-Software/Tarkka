@@ -1,12 +1,15 @@
 //! The worktree a project view shows, which the view and its panels share: where it is, whose it
 //! is, and what's read of it.
 
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use gpui::{App, Context, Entity, EventEmitter, SharedString, Window};
 use model::{
-    Changes, FileChange, FileKey, Finished, GitWork, Head, Operation, ProjectId, Projects, Source,
-    WorktreeFiles, WorktreeState,
+    Changes, Desktop, FileChange, FileKey, Finished, GitWork, Head, Operation, ProjectId, Projects,
+    Source, WorktreeFiles, WorktreeState,
 };
 use settings::Scope;
 
@@ -99,6 +102,22 @@ impl ShownWorktree {
         }
         let listed = (state.files()).is_some_and(|files| files.files.contains(&key.path));
         (key.source == Source::Uncommitted && listed).then(|| FileChange::at(key.path.clone()))
+    }
+
+    /// What a menu calls opening the file or folder at `path` in the file manager. `None` when it
+    /// isn't on disk, such as a commit's file that's gone since, or there's no file manager.
+    pub fn open_in_file_manager_label(&self, path: &Path, cx: &App) -> Option<SharedString> {
+        let file_manager = Desktop::global(cx).file_manager?;
+        let on_disk = match self.changes(cx).file(path) {
+            Some(change) => change.is_on_disk(),
+            None => self.files(cx).is_some_and(|files| files.has(path)),
+        };
+        on_disk.then(|| format!("Open in {}", file_manager.name).into())
+    }
+
+    /// `path` is relative to the worktree.
+    pub fn open_in_file_manager(&self, path: &Path, cx: &App) {
+        Desktop::global(cx).open_in_file_manager(&self.path.join(path), cx);
     }
 
     /// Returns whether the caller may change the repository. Otherwise the window asks for trust,
