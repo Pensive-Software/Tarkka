@@ -132,6 +132,17 @@ pub(in crate::project) fn mocks() -> Vec<Mock> {
         mock("earlier_expanded", |window, cx| {
             sample(|panel, _, cx| panel.set_expanded(true, cx), window, cx)
         }),
+        mock("long_main_folded", |window, cx| {
+            let projects = fixtures::long_main_projects(cx);
+            panel(projects, TARKKA, PANEL, |_, _, _| {}, window, cx)
+        }),
+        mock("long_main_expanded", |window, cx| {
+            let expand = |panel: &mut ChangesPanel, _: &mut Window, cx: &mut Context<_>| {
+                panel.set_expanded(true, cx)
+            };
+            let projects = fixtures::long_main_projects(cx);
+            panel(projects, TARKKA, PANEL, expand, window, cx)
+        }),
         mock("tree_layout", |window, cx| {
             FileLayout::Tree.show_in(Scope::Everywhere, cx);
             sample(|_, _, _| {}, window, cx)

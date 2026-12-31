@@ -1049,6 +1049,7 @@ fn commits_below_many_hidden_merges_are_listed() {
 fn the_history_goes_on_where_the_branchs_own_commits_are_cut_off() {
     let repo = Repo::new();
     repo.commit_all_empty("first");
+    repo.run(&["branch", "old"]);
     repo.add_commits(99, "");
     let read = |repo: &Repo| {
         let changes = repo.changes();
@@ -1062,6 +1063,14 @@ fn the_history_goes_on_where_the_branchs_own_commits_are_cut_off() {
     let unlisted: Vec<_> = history.unlisted(&repo.changes()).collect();
     assert_eq!(unlisted.len(), 60);
     assert_eq!(unlisted[59].title, "first");
+    let from_old = GitCli::from_env()
+        .changes(&repo.path(), Trust::Trusted, Earlier::up_to(5), Some("old"))
+        .unwrap();
+    assert!(from_old.cut_off);
+    assert!(
+        from_old.earlier.is_empty(),
+        "the base's come before the rest"
+    );
 }
 
 #[test]

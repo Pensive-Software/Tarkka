@@ -283,7 +283,7 @@ impl ChangesPanel {
                 .above(TimelineLine::Fade)
                 .node_y(dp(24.))
                 .into_any_element(),
-            Item::ExpandToggle => self.expand_toggle(cx),
+            Item::ExpandToggle => self.expand_toggle(changes.cut_off, cx),
         }
     }
 
@@ -570,15 +570,19 @@ fn timeline_items(changes: &Changes, inputs: &TimelineInputs) -> Vec<Item> {
     // The button stays in one place, since Collapse would be out of reach under every commit.
     let toggle = (!more.is_empty() || changes.cut_off).then_some(Item::ExpandToggle);
     let Some(history) = &inputs.history else {
-        // A fading commit already ends the line.
-        items.extend((!fades).then_some(Item::End));
-        items.extend(toggle);
+        // A fading commit or the button ends the line.
+        items.push(toggle.unwrap_or(Item::End));
         return items;
     };
     items.extend(toggle);
     let unlisted = history.unlisted(changes).filter(listed);
     for commit in more.iter().copied().chain(unlisted) {
-        commit_items(commit, Era::Earlier, inputs, &mut items);
+        // Without a base, the branch started with its very first commit.
+        let era = match changes.base {
+            Some(_) => Era::Earlier,
+            None => Era::Branch,
+        };
+        commit_items(commit, era, inputs, &mut items);
     }
     items.push(Item::End);
     items

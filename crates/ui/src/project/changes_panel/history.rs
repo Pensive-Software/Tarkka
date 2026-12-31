@@ -6,6 +6,7 @@ use std::sync::Arc;
 use components::{Button, ButtonStyle, TimelineLine, TimelineRow};
 use gpui::{AnyElement, Context, SharedString, Task, div, prelude::*};
 use model::History;
+use theme::dp;
 
 use super::ChangesPanel;
 use crate::view_callback;
@@ -62,11 +63,16 @@ impl ChangesPanel {
         });
     }
 
-    pub(super) fn expand_toggle(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// `ends_line` when no commit above it does, while it's folded.
+    pub(super) fn expand_toggle(&self, ends_line: bool, cx: &mut Context<Self>) -> AnyElement {
         let expanded = self.history().is_some();
         let label = if expanded { "Collapse" } else { "Expand" };
         TimelineRow::new()
-            .when(expanded, |row| row.line(TimelineLine::Solid))
+            .map(|row| match (expanded, ends_line) {
+                (true, _) => row.line(TimelineLine::Solid),
+                (false, true) => row.above(TimelineLine::Fade).node_y(dp(24.)),
+                (false, false) => row,
+            })
             .child(
                 div().ml_1().pt_1().pb_2().child(
                     Button::new("earlier", label)

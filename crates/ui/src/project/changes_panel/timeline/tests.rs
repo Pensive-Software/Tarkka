@@ -6,6 +6,23 @@ use model::fixtures::{self, FailingRead, FakeGit, TARKKA_ROOT};
 use super::*;
 use crate::test_support::{allow_whole_window, project_window_on};
 
+/// What `changes` show with nothing open but the commits in `history`.
+fn inputs(changes: &Arc<Changes>, history: Option<Arc<History>>) -> TimelineInputs {
+    TimelineInputs {
+        changes: changes.clone(),
+        branch: None,
+        discarded: Vec::new(),
+        amended: None,
+        merges: true,
+        layout: FileLayout::Flat,
+        reading: None,
+        toggled: HashMap::new(),
+        uncommitted_open: false,
+        history,
+        open_commit: None,
+    }
+}
+
 #[test]
 fn hidden_merges_leave_the_timeline_and_origin_stays_where_pushed_work_starts() {
     let mut changes = fixtures::changes();
@@ -18,17 +35,8 @@ fn hidden_merges_leave_the_timeline_and_origin_stays_where_pushed_work_starts() 
     let changes = Arc::new(changes);
     let rows = |merges| -> Vec<SharedString> {
         let inputs = TimelineInputs {
-            changes: changes.clone(),
-            branch: None,
-            discarded: Vec::new(),
-            amended: None,
             merges,
-            layout: FileLayout::Flat,
-            reading: None,
-            toggled: HashMap::new(),
-            uncommitted_open: false,
-            history: Some(history.clone()),
-            open_commit: None,
+            ..inputs(&changes, Some(history.clone()))
         };
         let items = timeline_items(&changes, &inputs);
         let rows = items.into_iter().filter_map(|item| match item {
@@ -44,6 +52,32 @@ fn hidden_merges_leave_the_timeline_and_origin_stays_where_pushed_work_starts() 
     let mut without = shown;
     without.retain(|sha| !is_merge(sha));
     assert_eq!(rows(false), without);
+}
+
+#[test]
+fn a_branch_cut_off_goes_on_under_the_button() {
+    let mut changes = fixtures::changes();
+    let every: Vec<_> = (changes.commits.iter())
+        .chain(&changes.earlier)
+        .cloned()
+        .collect();
+    let history = Arc::new(History::new(every.clone()));
+    changes.earlier.clear();
+    changes.cut_off = true;
+    let changes = Arc::new(changes);
+    let rows = |history| -> Vec<SharedString> {
+        let items = timeline_items(&changes, &inputs(&changes, history));
+        let rows = items.into_iter().filter_map(|item| match item {
+            Item::Commit { sha, .. } => Some(sha),
+            Item::ExpandToggle => Some("button".into()),
+            _ => None,
+        });
+        rows.collect()
+    };
+    let mut expected: Vec<_> = every.into_iter().map(|commit| commit.sha).collect();
+    expected.insert(changes.commits.len(), "button".into());
+    assert_eq!(rows(Some(history)), expected);
+    assert_eq!(rows(None), expected[..=changes.commits.len()]);
 }
 
 /// How many rows of files show.

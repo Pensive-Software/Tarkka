@@ -466,7 +466,7 @@ pub struct Changes {
     /// Whether the branch has more of its own than `commits` lists.
     pub cut_off: bool,
     /// The base's commits from where the branch started, newest first, as many as were asked
-    /// for.
+    /// for. None when the branch is cut off before it gets there.
     pub earlier: Vec<Commit>,
     /// What Git stopped partway through, if anything.
     pub in_progress: Option<InProgress>,

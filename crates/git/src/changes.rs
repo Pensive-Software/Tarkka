@@ -81,7 +81,7 @@ pub(crate) fn changes(
     let cut_off = commits.len() > MAX_COMMITS;
     commits.truncate(MAX_COMMITS);
     let earlier = match &base {
-        Some((_, references)) if earlier.count > 0 => {
+        Some((_, references)) if earlier.count > 0 && !cut_off => {
             let mut merge_base = vec!["merge-base", head.as_str()];
             merge_base.extend(references.iter().map(String::as_str));
             // Unrelated histories have no commit in common, and so nothing earlier.

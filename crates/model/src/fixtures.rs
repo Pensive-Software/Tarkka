@@ -251,6 +251,18 @@ fn changed_projects(change: fn(&mut Changes), cx: &mut App) -> Projects {
     projects
 }
 
+/// The sample projects, with tarkka on its main branch, which has more commits than are listed.
+pub fn long_main_projects(cx: &mut App) -> Projects {
+    changed_projects(
+        |changes| {
+            changes.base = None;
+            changes.earlier.clear();
+            changes.cut_off = true;
+        },
+        cx,
+    )
+}
+
 /// The sample projects, with tarkka's newest commit just amended under another title.
 pub fn amended_projects(cx: &mut App) -> Projects {
     let mut projects = changed_projects(
