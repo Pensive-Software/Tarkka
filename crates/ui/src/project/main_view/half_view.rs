@@ -3,9 +3,7 @@
 
 use std::{collections::HashMap, path::Path};
 
-use components::{
-    Breadcrumb, DiffStat, Icon, IconButton, IconName, PanelMessage, SegmentedControl, TabBar, Tone,
-};
+use components::{Breadcrumb, DiffStat, Icon, IconName, PanelMessage, SegmentedControl, TabBar};
 use gpui::{AnyElement, App, Context, SharedString, div, prelude::*};
 use model::{FileChange, FileKey, Load, Opened, Source, short_sha};
 use strum::VariantArray;
@@ -17,16 +15,10 @@ use super::{
     halves::Which,
     tabs::{FileTab, Tab, TabId},
 };
-use crate::project::{
-    ToggleBlame,
-    tab_options::{PATH_ROW, SHIFT_CLOSES, TABS, TabsMode},
-};
+use crate::project::tab_options::{PATH_ROW, SHIFT_CLOSES, TABS, TabsMode};
 use crate::{
-    editor::{Mode, shows_blame, toggle_blame},
-    file_icon::file_icon,
-    read_error,
-    shortcut::shortcut,
-    view_callback, view_callback_with,
+    blame::blame_button, editor::Mode, file_icon::file_icon, read_error, view_callback,
+    view_callback_with,
 };
 
 impl MainView {
@@ -268,7 +260,8 @@ impl MainView {
         let mode = half.editor.read(cx).mode();
         let mut controls = Vec::new();
         controls.extend(self.render_conflicts(half, key, file, cx));
-        controls.push(self.blame_button(half, cx));
+        let failed = half.editor.read(cx).blame_failed(cx);
+        controls.push(blame_button(self.worktree.scope(), failed, cx).into_any_element());
         controls.push(
             SegmentedControl::icons(
                 "editor-mode",
@@ -286,24 +279,6 @@ impl MainView {
         );
         controls.push(DiffStat::new(file.added, file.removed).into_any_element());
         controls
-    }
-
-    fn blame_button(&self, half: &Half, cx: &App) -> AnyElement {
-        let scope = self.worktree.scope();
-        let on = shows_blame(scope, cx);
-        let (tooltip, outcome) = match on && half.editor.read(cx).blame_failed(cx) {
-            true => ("Couldn't read blame", Tone::Error),
-            false => ("Blame", Tone::Neutral),
-        };
-        IconButton::new("blame", IconName::History)
-            .size(dp(26.))
-            .color(|colors| colors.text_faint)
-            .tooltip(tooltip)
-            .keys(shortcut(&ToggleBlame, cx))
-            .on(on)
-            .outcome(outcome)
-            .on_click(move |_, cx| toggle_blame(scope, cx))
-            .into_any_element()
     }
 
     fn crumbs(

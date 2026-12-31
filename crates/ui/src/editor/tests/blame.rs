@@ -2,7 +2,7 @@ use gpui::TestAppContext;
 use model::{Source, fixtures::SYNTAX_SAMPLE};
 
 use super::*;
-use crate::editor::blame::{BLAME, Beside};
+use crate::blame::{BLAME, Beside};
 
 fn beside(editor: &Entity<Editor>, cx: &mut VisualTestContext) -> Vec<Option<Beside>> {
     cx.run_until_parked();
@@ -20,7 +20,7 @@ async fn each_commits_lines_are_a_band_that_folding_doesnt_move(cx: &mut TestApp
     let lines: Vec<Beside> = whole.into_iter().flatten().collect();
     editor.read_with(cx, |editor, cx| {
         let document = editor.document.as_ref().unwrap().read(cx);
-        let commit = |it: &Beside| document.line_commit(it.line.0, it.line.1).cloned();
+        let commit = |it: &Beside| document.line_commit(it.line).cloned();
         for pair in lines.windows(2) {
             let same = commit(&pair[0]) == commit(&pair[1]);
             assert_eq!(pair[0].banded == pair[1].banded, same);

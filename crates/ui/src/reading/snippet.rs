@@ -6,7 +6,7 @@ use std::ops::RangeInclusive;
 use model::DiffLine;
 
 use super::{
-    lines::{Lines, RowKind, diff_line},
+    lines::{Lines, RowKind},
     texts::Texts,
 };
 use crate::editor;
@@ -36,7 +36,7 @@ pub(super) fn snippet(lines: &Lines, rows: RangeInclusive<usize>) -> Vec<Snippet
     let mut above: Vec<_> = (0..*rows.start())
         .rev()
         .filter(|&row| !lines.rows[row].kind.is_under_line())
-        .map_while(|row| code(row).filter(|row| diff_line(row).is_some()))
+        .map_while(|row| code(row).filter(|row| row.diff_line().is_some()))
         .take(ABOVE)
         .map(SnippetRow::Above)
         .collect();
@@ -68,7 +68,7 @@ pub(super) fn diff_text(snippet: &[SnippetRow], texts: &Texts) -> String {
                 editor::Row::Line { .. } => '+',
                 _ => '-',
             };
-            Some(format!("{mark}{}", texts.line(diff_line(row)?)))
+            Some(format!("{mark}{}", texts.line(row.diff_line()?)))
         }
         SnippetRow::Cut(_) => None,
     });

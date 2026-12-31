@@ -4,7 +4,7 @@ use gpui::{AppContext as _, Entity, TestAppContext};
 
 use super::*;
 use crate::{
-    Blame, Earlier, FileKey, GitBackend as _, Load, Source, Trust,
+    Blame, DiffLine, Earlier, FileKey, GitBackend as _, Load, Source, Trust,
     fixtures::{self, FailingRead, FakeGit},
 };
 
@@ -208,7 +208,7 @@ async fn typing_leaves_the_other_lines_their_commits(cx: &mut TestAppContext) {
     let opened = open_with_blame(Source::Uncommitted, cx).await;
     let commits = |cx: &TestAppContext| {
         opened.document.read_with(cx, |document, _| {
-            let commit = |line| document.line_commit(DocumentSide::New, line).cloned();
+            let commit = |line| document.line_commit(DiffLine::New(line)).cloned();
             (0..document.line_count()).map(commit).collect::<Vec<_>>()
         })
     };

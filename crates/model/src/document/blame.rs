@@ -7,7 +7,7 @@ use gpui::Context;
 use text::SourceStamp;
 
 use super::{Document, DocumentSide};
-use crate::{Blame, Blamed, FileOrigin, LineCommit, Load};
+use crate::{Blame, Blamed, DiffLine, FileOrigin, LineCommit, Load};
 
 #[derive(Default)]
 pub(super) struct DocumentBlame {
@@ -46,20 +46,20 @@ impl Document {
         (asked.text == self.side_stamp(side)).then_some(&asked.blame)
     }
 
-    /// The commit the line at `index` of `side` is from. `None` when it's in no commit, or none is
-    /// known.
-    pub fn line_commit(&self, side: DocumentSide, index: usize) -> Option<&LineCommit> {
+    /// The commit `line` is from. `None` when it's in no commit, or none is known.
+    pub fn line_commit(&self, line: DiffLine) -> Option<&LineCommit> {
         let from = |side, index| self.blame(side)?.ready()?.line(index);
-        match side {
-            DocumentSide::Base => from(side, index),
-            DocumentSide::New => match self.diff().trace(index) {
+        match line {
+            DiffLine::Old(index) => from(DocumentSide::Base, index),
+            DiffLine::New(index) => match self.diff().trace(index) {
                 Some(index) => from(DocumentSide::Base, index),
-                None => from(side, index),
+                None => from(DocumentSide::New, index),
             },
         }
     }
 
-    pub(crate) fn wants_blame(&self) -> bool {
+    /// Whether [`crate::Projects::read_blame`] has asked for it.
+    pub fn wants_blame(&self) -> bool {
         self.blame.wanted
     }
 

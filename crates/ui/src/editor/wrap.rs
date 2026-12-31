@@ -10,7 +10,8 @@ use serde::{Deserialize, Serialize};
 use settings::{AnySetting, Choice, Control, Page, Scope, Setting, Settings};
 use theme::WindowTheme;
 
-use super::{CATEGORY, Editor, blame::BLAME, display_line::DisplayLine, line, render};
+use super::{CATEGORY, Editor, display_line::DisplayLine, line, render};
+use crate::blame::BLAME;
 
 /// Columns past the line's indentation that a hanging continuation row starts.
 const HANG: f32 = 4.;

@@ -47,8 +47,9 @@ use self::{
     shown_worktree::ShownWorktree,
 };
 use crate::{
+    blame::{ToggleBlame, toggle_blame},
     control_notice::ControlNotice,
-    editor::{Editor, toggle_blame},
+    editor::Editor,
     key_binding,
     rail_gear::GearClicked,
     read_error::RunFix,
@@ -59,14 +60,7 @@ pub(crate) use mocks::mocks;
 
 actions!(
     project,
-    [
-        CopyPath,
-        CommitStaged,
-        FilterFiles,
-        SearchCommits,
-        ToggleBlame,
-        Disarm
-    ]
+    [CopyPath, CommitStaged, FilterFiles, SearchCommits, Disarm]
 );
 
 pub(crate) use changes_panel::{DiscardVerb, StashVerb, merge_commits, part_of};

@@ -35,15 +35,6 @@ pub(super) struct Under {
     pub kind: RowKind,
 }
 
-/// `None` for a row that can't be commented on.
-pub(super) fn diff_line(row: &editor::Row) -> Option<DiffLine> {
-    match row {
-        editor::Row::Line { line, .. } => Some(DiffLine::New(*line)),
-        editor::Row::Removed { line, .. } => Some(DiffLine::Old(*line)),
-        _ => None,
-    }
-}
-
 fn is_changed(row: &editor::Row) -> bool {
     matches!(
         row,
@@ -61,7 +52,7 @@ impl RowKind {
 impl PageRow {
     pub fn line(&self) -> Option<DiffLine> {
         match &self.kind {
-            RowKind::Code(row) => diff_line(row),
+            RowKind::Code(row) => row.diff_line(),
             _ => None,
         }
     }
@@ -174,7 +165,7 @@ impl Lines {
                 Body::Code(rows) => {
                     for row in rows {
                         lines.push(file, RowKind::Code(row.clone()), is_changed(row));
-                        if let Some(line) = diff_line(row) {
+                        if let Some(line) = row.diff_line() {
                             lines.put_under(file, below.remove(&(file, Some(line))));
                         }
                     }

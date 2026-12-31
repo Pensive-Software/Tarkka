@@ -10,7 +10,7 @@ use model::{
 
 use super::{
     ReadingView,
-    lines::{Body, NoLines, diff_line},
+    lines::{Body, NoLines},
     texts::{Moves, Texts},
 };
 use crate::editor;
@@ -132,7 +132,7 @@ impl PageFile {
             return None;
         };
         let line = self.now(line, cx);
-        let lines = || rows.iter().filter_map(diff_line);
+        let lines = || rows.iter().filter_map(editor::Row::diff_line);
         let mut from = lines().filter(|shown| match (shown, line) {
             (DiffLine::Old(shown), DiffLine::Old(line))
             | (DiffLine::New(shown), DiffLine::New(line)) => *shown >= line,

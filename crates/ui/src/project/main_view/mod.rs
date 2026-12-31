@@ -43,7 +43,8 @@ use super::{
     tab_options::{TABS, TabsMode},
 };
 use crate::{
-    editor::{Editor, Mode, OpenCommit, OpenDefinition, Place},
+    blame::OpenCommit,
+    editor::{Editor, Mode, OpenDefinition, Place},
     popover::Popover,
     sign_in::SignIn,
     terminal::RunLogView,

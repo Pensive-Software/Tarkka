@@ -1,6 +1,7 @@
 //! Views: the screens and panels that read models and own their view state.
 
 mod age;
+mod blame;
 mod changed_files;
 mod control_notice;
 #[cfg(feature = "mocks")]

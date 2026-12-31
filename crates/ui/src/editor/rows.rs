@@ -4,7 +4,7 @@
 use std::ops::Range;
 
 use components::IconName;
-use model::{ConflictSide, LineDiff};
+use model::{ConflictSide, DiffLine, LineDiff};
 use strum::VariantArray;
 
 use super::side_lines::{SIDES, SideLine, SidedConflict};
@@ -92,6 +92,15 @@ impl Row {
                 live: true,
                 ..
             } => Some(*line),
+            _ => None,
+        }
+    }
+
+    /// `None` for a row that isn't one line of the file's diff.
+    pub(crate) fn diff_line(&self) -> Option<DiffLine> {
+        match self {
+            Row::Line { line, .. } => Some(DiffLine::New(*line)),
+            Row::Removed { line, .. } => Some(DiffLine::Old(*line)),
             _ => None,
         }
     }

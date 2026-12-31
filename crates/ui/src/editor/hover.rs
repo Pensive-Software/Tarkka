@@ -11,9 +11,9 @@ use model::{DiagnosticSeverity, Rope};
 use super::Editor;
 use crate::{text_editing::movement, written::Written};
 
-pub(super) const HOVER_DELAY: Duration = Duration::from_millis(450);
+pub(crate) const HOVER_DELAY: Duration = Duration::from_millis(450);
 /// Gives the pointer time to reach the card.
-pub(super) const LEAVE_DELAY: Duration = Duration::from_millis(250);
+pub(crate) const LEAVE_DELAY: Duration = Duration::from_millis(250);
 
 pub(super) struct HoverState {
     /// The byte under the pointer.

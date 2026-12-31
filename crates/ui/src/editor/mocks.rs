@@ -18,12 +18,12 @@ use theme::{ActiveTheme, DensityPreset, Theme, dp};
 
 use super::{
     Editor, Mode,
-    blame::BLAME,
     hover::word_at,
     keys::{FindPrevious, OpenFind},
     pane_render::{EMPTY_RESULT, EmptyResult},
     wrap::{SOFT_WRAP, WRAP_INDENT, WrapIndent},
 };
+use crate::blame::BLAME;
 
 impl Editor {
     pub fn type_at(&mut self, offset: usize, text: &str, cx: &mut Context<Self>) {

@@ -22,7 +22,8 @@ use super::{
     tab_options::{PATH_ROW, TABS, TabsMode},
 };
 use crate::{
-    editor::{Mode, SAVE, SaveMode, toggle_blame},
+    blame::toggle_blame,
+    editor::{Mode, SAVE, SaveMode},
     mock_window,
     pull_requests::{Finder, Page},
     sign_in::{Ask, Step},

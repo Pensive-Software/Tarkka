@@ -9,7 +9,7 @@ use components::{
 use gpui::{
     AnchoredPositionMode, AnyElement, App, Context, CursorStyle, ElementId, ElementInputHandler,
     Hsla, Length, MouseButton, Pixels, TextRun, UnderlineStyle, WeakEntity, Window, anchored,
-    canvas, deferred, div, list, point, prelude::*, relative,
+    canvas, deferred, div, list, point, prelude::*,
 };
 use model::{ConflictSide, Diagnostic, DiagnosticSeverity, Document, DocumentSide, SyntaxViewport};
 use theme::{ActiveTheme, ThemeColors, Typeset, dp};
@@ -25,31 +25,28 @@ use super::{
     side_lines::{SideLine, nth_side},
     syntax::foregrounds,
 };
-use crate::text_editing::{self, movement};
+use crate::{
+    blame::hang_card,
+    text_editing::{self, movement},
+};
 
 /// `row` with `card` over what's around it, inside the window. `left` and `top` are from the row's
 /// corner.
-fn hang(
+pub(crate) fn hang(
     row: impl IntoElement,
     card: impl IntoElement,
     (left, top): (Pixels, Length),
-    this: &WeakEntity<Editor>,
-    on_hover: fn(&mut Editor, bool, &mut Context<Editor>),
+    on_hover: impl Fn(bool, &mut App) + 'static,
     window: &Window,
 ) -> AnyElement {
-    let hovered = this.clone();
     let card = div()
         .id("hover-card")
         .debug_selector(|| "hover-card".into())
-        // The editor under it doesn't take the pointer's clicks or scrolling. The card itself
+        // What's under it doesn't take the pointer's clicks or scrolling. The card itself
         // can't do this, or this wouldn't hear that the pointer is on it.
         .occlude()
         .child(card)
-        .on_hover(move |hovered_now, _, cx| {
-            hovered
-                .update(cx, |this, cx| on_hover(this, *hovered_now, cx))
-                .ok();
-        });
+        .on_hover(move |hovered, _, cx| on_hover(*hovered, cx));
     let card = anchored()
         .position_mode(AnchoredPositionMode::Local)
         .position(point(left, Pixels::ZERO))
@@ -100,11 +97,8 @@ impl Editor {
             true => CurrentRow::new(center).into_any_element(),
             false => center,
         };
-        match self.render_blame_card(index, this, cx) {
-            Some(card) => {
-                let at = (dp(8.).to_pixels(window.rem_size()), relative(1.).into());
-                hang(center, card, at, this, Self::blame_card_hovered, window)
-            }
+        match &self.blame.source {
+            Some(source) => hang_card(center, &source.card, index, window, cx),
             None => center,
         }
     }
@@ -216,8 +210,12 @@ impl Editor {
             // Right below the row it's on, so the pointer reaches it without crossing other text,
             // from where it rests.
             let top = window.line_height() * (row_below + 1) as f32;
-            let on_hover = Self::hover_card_hovered;
-            hang(row, card, (x, top.into()), this, on_hover, window)
+            let this = this.clone();
+            let on_hover = move |hovered, cx: &mut App| {
+                this.update(cx, |this, cx| this.hover_card_hovered(hovered, cx))
+                    .ok();
+            };
+            hang(row, card, (x, top.into()), on_hover, window)
         };
         match row.clone() {
             Row::Line { line, .. } if self.conflicts.is_stray(line) => {

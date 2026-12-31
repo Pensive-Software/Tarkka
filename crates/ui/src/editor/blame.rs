@@ -1,38 +1,14 @@
-//! The column that says who last changed each line and when: its setting, asking for it, and what
-//! it has beside each row.
+//! The editor's blame column: when blame is read, what's beside each row, and when its card opens.
 
-use std::{path::PathBuf, rc::Rc, sync::Arc, time::SystemTime};
+use std::{path::PathBuf, rc::Rc, time::Duration};
 
-use components::{BlameMark, Changed};
-use gpui::{App, Context, Entity, Subscription, WeakEntity, Window};
-use model::{Blame, Document, DocumentSide, LineCommit, Load, Projects};
-use settings::{Control, Scope, Setting, Settings};
+use components::BlameMark;
+use gpui::{App, Context, Entity, EventEmitter, Subscription, WeakEntity, Window, prelude::*};
+use model::Projects;
+use settings::Settings;
 
-use super::{Editor, Mode, Row, blame_card::BlameCard, rows};
-use crate::age::{age_or_now, recency};
-
-pub(super) static BLAME: Setting<bool> = Setting {
-    key: "editor.blame",
-    name: "Blame",
-    description: "Shows who last changed each line and how long ago, before the line numbers",
-    default: false,
-    control: Control::Toggle,
-};
-
-pub(crate) fn shows_blame(scope: Scope, cx: &App) -> bool {
-    BLAME.get_in(scope, cx)
-}
-
-/// Turns it on or off for every file, in `scope`'s own settings if they set it.
-pub(crate) fn toggle_blame(scope: Scope, cx: &mut App) {
-    let owner = (cx.default_global::<Settings>()).owner(scope, BLAME.key);
-    BLAME.set_in(!shows_blame(scope, cx), owner, cx);
-}
-
-/// A line of either of the document's texts.
-type Place = (DocumentSide, usize);
-
-const SIDES: [DocumentSide; 2] = [DocumentSide::Base, DocumentSide::New];
+use super::{Editor, hover::HOVER_DELAY};
+use crate::blame::{Beside, BlameCard, KnownBlame, OpenCommit, beside, blame_failed, shows_blame};
 
 #[derive(Default)]
 pub(super) struct BlameColumn {
@@ -40,36 +16,21 @@ pub(super) struct BlameColumn {
     /// Whether its setting was on when the editor last looked whether to read blame.
     on: bool,
     shows: bool,
-    /// What `beside` was worked out from, for each side.
-    known: [Option<Arc<Blame>>; 2],
+    /// What `beside` was worked out from.
+    known: KnownBlame,
     /// What's beside each row. Empty until each line's commit is known.
     pub beside: Vec<Option<Beside>>,
-    pub card: Option<BlameCard>,
 }
 
 /// Where blame is read.
 pub(super) struct Source {
-    pub projects: Entity<Projects>,
-    pub worktree: PathBuf,
-    _settings: Subscription,
+    projects: Entity<Projects>,
+    worktree: PathBuf,
+    pub card: Entity<BlameCard>,
+    _following: [Subscription; 3],
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Beside {
-    pub line: Place,
-    pub starts: bool,
-    pub ends: bool,
-    pub banded: bool,
-}
-
-impl BlameColumn {
-    /// Whether one commit's lines are beside both rows and all between them.
-    pub fn same_run(&self, row: usize, other: usize) -> bool {
-        let after_first = row.min(other) + 1..row.max(other) + 1;
-        let after_first = self.beside.get(after_first);
-        after_first.is_some_and(|rows| rows.iter().all(|row| row.is_some_and(|it| !it.starts)))
-    }
-}
+impl EventEmitter<OpenCommit> for Editor {}
 
 impl Editor {
     /// Has the column show while its setting is on. An editor without this never has it.
@@ -79,15 +40,20 @@ impl Editor {
         worktree: PathBuf,
         cx: &mut Context<Self>,
     ) -> Self {
+        let card = cx.new(|_| BlameCard::new(projects.clone(), worktree.clone()));
+        let settings = cx.observe_global::<Settings>(|this, cx| {
+            if shows_blame(this.scope, cx) != this.blame.on {
+                this.read_blame(cx);
+                cx.notify();
+            }
+        });
+        let shown = cx.observe(&card, |_, _, cx| cx.notify());
+        let open = cx.subscribe(&card, |_, _, open: &OpenCommit, cx| cx.emit(open.clone()));
         self.blame.source = Some(Source {
             projects,
             worktree,
-            _settings: cx.observe_global::<Settings>(|this, cx| {
-                if shows_blame(this.scope, cx) != this.blame.on {
-                    this.read_blame(cx);
-                    cx.notify();
-                }
-            }),
+            card,
+            _following: [settings, shown, open],
         });
         self
     }
@@ -106,15 +72,12 @@ impl Editor {
 
     /// Whether the document's blame couldn't be read, which leaves the column out.
     pub fn blame_failed(&self, cx: &App) -> bool {
-        self.document.as_ref().is_some_and(|document| {
-            let document = document.read(cx);
-            let failed = |side| matches!(document.blame(side), Some(Load::Failed(_)));
-            SIDES.into_iter().any(failed)
-        })
+        let document = self.document.as_ref();
+        document.is_some_and(|document| blame_failed(document.read(cx)))
     }
 
     /// The column takes room from the lines, which then wrap elsewhere.
-    pub(super) fn follow_blame(&mut self, cx: &App) {
+    pub(super) fn follow_blame(&mut self, cx: &mut Context<Self>) {
         let shows = self.blame.source.is_some()
             && shows_blame(self.scope, cx)
             && !self.shows_panes()
@@ -129,42 +92,24 @@ impl Editor {
     }
 
     /// Does nothing when blame is still what `beside` was worked out from.
-    pub(super) fn update_blame(&mut self, cx: &App) {
-        let known = |blame: &Option<Arc<Blame>>| blame.as_ref().map(Arc::as_ptr);
-        if self.known_blame(cx).each_ref().map(known) != self.blame.known.each_ref().map(known) {
+    pub(super) fn update_blame(&mut self, cx: &mut Context<Self>) {
+        if self.known_blame(cx) != self.blame.known {
             self.find_blame(cx);
         }
     }
 
-    pub(super) fn find_blame(&mut self, cx: &App) {
+    pub(super) fn find_blame(&mut self, cx: &mut Context<Self>) {
         self.blame.known = self.known_blame(cx);
-        self.blame.beside.clear();
-        self.blame.card = None;
-        let Some(document) = self.document.as_ref().map(|it| it.read(cx)) else {
-            return;
-        };
-        let reading = |side| matches!(document.blame(side), Some(Load::Loading));
-        if self.blame.shows && !SIDES.into_iter().any(reading) {
-            // Folds hide lines without moving the bands of the ones around them.
-            let whole = match self.laid_out_as() {
-                Mode::Changes | Mode::File => Mode::File,
-                Mode::Plain => Mode::Plain,
-            };
-            let whole = rows(
-                document.diff(),
-                document.line_count(),
-                whole,
-                &[],
-                None,
-                &[],
-            );
-            self.blame.beside = beside(document, &self.rows, &whole);
-        }
+        self.close_blame_card(cx);
+        let document = self.document.as_ref().filter(|_| self.blame.shows);
+        self.blame.beside = document.map_or_else(Vec::new, |document| {
+            beside(document.read(cx), &self.rows, self.laid_out_as())
+        });
     }
 
-    fn known_blame(&self, cx: &App) -> [Option<Arc<Blame>>; 2] {
-        let document = self.document.as_ref().map(|it| it.read(cx));
-        SIDES.map(|side| document?.blame(side)?.ready().cloned())
+    fn known_blame(&self, cx: &App) -> KnownBlame {
+        let document = self.document.as_ref();
+        document.map_or_else(KnownBlame::default, |it| KnownBlame::of(it.read(cx)))
     }
 
     /// `None` while the column doesn't show.
@@ -179,75 +124,40 @@ impl Editor {
         let Some((beside, document)) = beside.zip(self.document.as_ref()) else {
             return Some(BlameMark::default());
         };
-        let (side, line) = beside.line;
-        let now = source.projects.read(cx).now();
-        let commit = document.read(cx).line_commit(side, line);
-        let mark = BlameMark::new(commit.map(|commit| changed(commit, now)));
         let this = this.clone();
         let on_hover = move |hovered, _: &mut Window, cx: &mut App| {
             this.update(cx, |this, cx| this.hover_blame(row, hovered, cx))
                 .ok();
         };
-        let mark = mark.on_hover(("blame", row), Rc::new(on_hover));
-        Some(mark.edges(beside.starts, beside.ends).banded(beside.banded))
+        let mark = beside.mark(document.read(cx), source.projects.read(cx));
+        Some(mark.on_hover(("blame", row), Rc::new(on_hover)))
     }
-}
 
-fn changed(commit: &LineCommit, now: SystemTime) -> Changed {
-    Changed {
-        by: commit.author.clone(),
-        login: commit.login().map(|login| login.to_owned().into()),
-        age: age_or_now(now, commit.written),
-        recency: recency(now, commit.written),
+    /// The pointer went onto `row`'s part of the column, or off it.
+    fn hover_blame(&mut self, row: usize, hovered: bool, cx: &mut Context<Self>) {
+        match &self.blame.source {
+            Some(source) if !hovered => source.card.update(cx, |card, cx| card.leave(row, cx)),
+            _ if self.selecting => {}
+            _ => self.rest_on_blame(row, HOVER_DELAY, cx),
+        }
     }
-}
 
-/// What's beside each of `rows`, which are some of `whole`, the file's rows with nothing folded.
-fn beside(document: &Document, rows: &[Row], whole: &[Row]) -> Vec<Option<Beside>> {
-    let commit = |(side, line): Place| document.line_commit(side, line).map(|it| &it.sha);
-    let mut places = whole.iter().filter_map(|row| place(document, row));
-    let mut banded = false;
-    let mut run = None;
-    let mut beside: Vec<Option<Beside>> = Vec::with_capacity(rows.len());
-    for row in rows {
-        let Some(line) = place(document, row) else {
-            beside.push(None);
-            continue;
+    pub(super) fn rest_on_blame(&mut self, row: usize, delay: Duration, cx: &mut Context<Self>) {
+        let beside = self.blame.beside.get(row).copied().flatten();
+        let (Some(beside), Some(source), Some(document)) =
+            (beside, &self.blame.source, &self.document)
+        else {
+            return;
         };
-        for passed in places.by_ref() {
-            let from = commit(passed);
-            banded ^= run.is_some_and(|run| run != from);
-            run = Some(from);
-            if passed == line {
-                break;
-            }
-        }
-        let above = beside.last_mut().and_then(Option::as_mut);
-        let above = above.filter(|above| commit(above.line) == commit(line));
-        let starts = above.is_none();
-        if let Some(above) = above {
-            above.ends = false;
-        }
-        beside.push(Some(Beside {
-            line,
-            starts,
-            ends: true,
-            banded,
-        }));
+        let commit = document.read(cx).line_commit(beside.line).cloned();
+        (source.card).update(cx, |card, cx| {
+            card.rest_on(row, (0, beside.run), commit, delay, cx)
+        });
     }
-    beside
-}
 
-/// `None` for a row that isn't one line of the file, and for the empty one after the last line's
-/// ending, which Git doesn't count.
-fn place(document: &Document, row: &Row) -> Option<Place> {
-    match *row {
-        Row::Line { line, .. } => {
-            let text = document.text();
-            let counted = text.line_to_byte(line) < text.len_bytes();
-            counted.then_some((DocumentSide::New, line))
+    pub(super) fn close_blame_card(&self, cx: &mut Context<Self>) {
+        if let Some(source) = &self.blame.source {
+            source.card.update(cx, |card, cx| card.close(cx));
         }
-        Row::Removed { line, .. } => Some((DocumentSide::Base, line)),
-        _ => None,
     }
 }
