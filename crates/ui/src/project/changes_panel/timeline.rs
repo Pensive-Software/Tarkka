@@ -1,7 +1,11 @@
 //! The timeline: the work stashed on the branch, the uncommitted work and its files, then the
 //! branch's commits and the base's before them, each commit opening on its files.
 
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+    time::Duration,
+};
 
 use components::{
     FadeText, Icon, IconName, SmoothScroll, StatusRing, TimelineLine, TimelineNode, TimelineRow,
@@ -9,7 +13,7 @@ use components::{
 };
 use gpui::{
     AnyElement, App, Context, ListAlignment, ListOffset, ListState, MouseButton, MouseDownEvent,
-    Pixels, SharedString, Window, div, list, prelude::*, px,
+    Pixels, SharedString, StyledText, Window, div, list, prelude::*, px,
 };
 use model::{
     Amended, Changes, Commit, Discarded, FileChange, FileKey, History, Source, Staging, short_sha,
@@ -21,6 +25,7 @@ use super::{
     ChangesEvent, ChangesPanel,
     files::{index_in, part_of, ring_fill},
     menu::ChangesMenu,
+    search::Found,
 };
 use crate::{
     changed_files::{Entry, FileLayout, Toggled, outline},
@@ -131,7 +136,8 @@ impl ChangesPanel {
                 .filter(|_| layout == FileLayout::Tree),
             toggled: self.toggled.clone(),
             uncommitted_open: self.uncommitted_open,
-            history: self.history().cloned(),
+            history: (self.history().cloned()).filter(|_| self.expanded),
+            found: self.found().cloned(),
             open_commit: self.open_commit.clone().map(|sha| OpenCommit {
                 files: state.commit_files(&sha).cloned(),
                 sha,
@@ -243,7 +249,12 @@ impl ChangesPanel {
             Item::Amended(replaced) => {
                 file_line(TimelineLine::Solid, self.amended_line(&replaced, cx)).into_any_element()
             }
-            Item::Head => marker("HEAD", TimelineLine::Dashed, cx).into_any_element(),
+            Item::Head => {
+                let search = (changes.head.is_some()).then(|| self.search_button(cx));
+                marker("HEAD", TimelineLine::Dashed, cx)
+                    .children(search.map(|search| div().ml_auto().child(search)))
+                    .into_any_element()
+            }
             Item::Origin => {
                 let remote = changes
                     .upstream
@@ -253,7 +264,7 @@ impl ChangesPanel {
             }
             Item::Commit { sha, era, .. } => {
                 match (changes.commit(&sha)).or_else(|| self.history()?.commit(&sha)) {
-                    Some(commit) => self.commit_row(commit, era, cx),
+                    Some(commit) => self.commit_row(commit, era, index == 0, cx),
                     None => div().into_any_element(),
                 }
             }
@@ -396,15 +407,21 @@ impl ChangesPanel {
             .child(FileLayout::shown_in(scope, cx).switch(scope))
     }
 
-    fn commit_row(&self, commit: &Commit, era: Era, cx: &mut Context<Self>) -> AnyElement {
+    /// The line starts at the row's node when it's the `first`, as in a search.
+    fn commit_row(
+        &self,
+        commit: &Commit,
+        era: Era,
+        first: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let colors = cx.theme().colors.clone();
         let density = cx.density().clone();
         let open = self.is_open(&commit.sha);
-        let rewritable = self.rewritable(cx);
-        let newest = rewritable.is_some_and(|newest| newest.sha == commit.sha);
-        let menu_open = newest && self.commit_menu_open();
+        let menu_open = self.commit_menu_on(&commit.sha);
         let hovered = menu_open || self.hovered.is_commit(&commit.sha);
         let sha = commit.sha.clone();
+        let marks = self.title_marks(&commit.title, cx);
         let title = div()
             .id(sha.clone())
             .debug_selector(|| format!("commit:{}", commit.title))
@@ -415,15 +432,16 @@ impl ChangesPanel {
             .rounded(density.radius_md)
             .hover(|title| title.bg(colors.surface_hover))
             .when(menu_open, |title| title.bg(colors.surface_hover))
-            .when(newest, |title| {
-                title.on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(|this, event: &MouseDownEvent, window, cx| {
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener({
+                    let sha = sha.clone();
+                    move |this, event: &MouseDownEvent, window, cx| {
                         cx.stop_propagation();
-                        this.open_commit_menu(event.position, window, cx)
-                    }),
-                )
-            })
+                        this.open_commit_menu(sha.clone(), event.position, window, cx)
+                    }
+                }),
+            )
             .on_click(cx.listener({
                 let sha = sha.clone();
                 move |this, _, _, cx| this.toggle_commit(sha.clone(), cx)
@@ -446,19 +464,22 @@ impl ChangesPanel {
                             .min_w_0()
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(colors.text_strong)
-                            .child(commit.title.clone()),
+                            .child(StyledText::new(commit.title.clone()).with_highlights(marks)),
                     )
                 } else {
                     title
                         .items_center()
                         .h(density.row_height)
-                        .child(FadeText::new(
-                            commit.title.clone(),
-                            match hovered {
-                                true => |colors| colors.surface_hover,
-                                false => |colors| colors.surface_panel,
-                            },
-                        ))
+                        .child(
+                            FadeText::new(
+                                commit.title.clone(),
+                                match hovered {
+                                    true => |colors| colors.surface_hover,
+                                    false => |colors| colors.surface_panel,
+                                },
+                            )
+                            .highlights(marks),
+                        )
                         .when(commit.description.is_some(), |title| {
                             title.child(description_chip(cx))
                         })
@@ -475,7 +496,8 @@ impl ChangesPanel {
                     .child(short_sha(&commit.sha).to_owned()),
             );
 
-        let row = TimelineRow::new().line(TimelineLine::Solid);
+        let row = TimelineRow::new().below(TimelineLine::Solid);
+        let row = row.when(!first, |row| row.above(TimelineLine::Solid));
         let row = match era {
             // Open, its files carry the line on and fade it out.
             Era::Fading if open => row.opacity(0.4),
@@ -518,6 +540,18 @@ impl ChangesPanel {
 fn timeline_items(changes: &Changes, inputs: &TimelineInputs) -> Vec<Item> {
     let (branch, discarded) = (inputs.branch.as_deref(), &inputs.discarded);
     let mut items = Vec::new();
+    if let Some(found) = &inputs.found {
+        let own: HashSet<_> = changes.commits.iter().map(|commit| &commit.sha).collect();
+        for sha in &found.shas {
+            let era = match own.contains(sha) {
+                true => Era::Branch,
+                false => unlisted_era(changes),
+            };
+            commit_items(sha, era, inputs, &mut items);
+        }
+        items.extend((!found.shas.is_empty()).then_some(Item::End));
+        return items;
+    }
     if let Some(branch) = branch
         && changes.stashes_on(branch).next().is_some()
     {
@@ -550,7 +584,7 @@ fn timeline_items(changes: &Changes, inputs: &TimelineInputs) -> Vec<Item> {
             items.push(Item::Origin);
             origin_shown = true;
         }
-        commit_items(commit, Era::Branch, inputs, &mut items);
+        commit_items(&commit.sha, Era::Branch, inputs, &mut items);
         let amended = inputs.amended.as_ref();
         if let Some(amended) = amended.filter(|amended| amended.commit == commit.sha) {
             items.push(Item::Amended(amended.replaced.clone()));
@@ -565,7 +599,7 @@ fn timeline_items(changes: &Changes, inputs: &TimelineInputs) -> Vec<Item> {
         } else {
             Era::Earlier
         };
-        commit_items(commit, era, inputs, &mut items);
+        commit_items(&commit.sha, era, inputs, &mut items);
     }
     // The button stays in one place, since Collapse would be out of reach under every commit.
     let toggle = (!more.is_empty() || changes.cut_off).then_some(Item::ExpandToggle);
@@ -577,22 +611,26 @@ fn timeline_items(changes: &Changes, inputs: &TimelineInputs) -> Vec<Item> {
     items.extend(toggle);
     let unlisted = history.unlisted(changes).filter(listed);
     for commit in more.iter().copied().chain(unlisted) {
-        // Without a base, the branch started with its very first commit.
-        let era = match changes.base {
-            Some(_) => Era::Earlier,
-            None => Era::Branch,
-        };
-        commit_items(commit, era, inputs, &mut items);
+        commit_items(&commit.sha, unlisted_era(changes), inputs, &mut items);
     }
     items.push(Item::End);
     items
 }
 
-fn commit_items(commit: &Commit, era: Era, inputs: &TimelineInputs, items: &mut Vec<Item>) {
+/// How the commits that aren't listed as the branch's own look. Without a base, the branch started
+/// with its very first commit, so they're its own too.
+fn unlisted_era(changes: &Changes) -> Era {
+    match changes.base {
+        Some(_) => Era::Earlier,
+        None => Era::Branch,
+    }
+}
+
+fn commit_items(sha: &SharedString, era: Era, inputs: &TimelineInputs, items: &mut Vec<Item>) {
     let open = inputs.open_commit.as_ref();
-    let open = open.filter(|open| open.sha == commit.sha);
+    let open = open.filter(|open| open.sha == *sha);
     items.push(Item::Commit {
-        sha: commit.sha.clone(),
+        sha: sha.clone(),
         era,
         open: open.is_some(),
     });
@@ -600,10 +638,10 @@ fn commit_items(commit: &Commit, era: Era, inputs: &TimelineInputs, items: &mut 
         let files = open.files.as_deref().unwrap_or_default();
         items.extend(
             inputs
-                .file_rows(Source::Commit(commit.sha.clone()), files)
+                .file_rows(Source::Commit(sha.clone()), files)
                 .into_iter()
                 .map(|row| Item::CommitFile {
-                    sha: commit.sha.clone(),
+                    sha: sha.clone(),
                     era,
                     row,
                 }),
@@ -671,6 +709,11 @@ impl Timeline {
             follow: false,
         }
     }
+
+    pub(super) fn scroll_to_top(&self) {
+        self.scroll.stop();
+        self.list.scroll_to(ListOffset::default());
+    }
 }
 
 /// The sizes that set how tall the timeline's rows measure.
@@ -707,6 +750,8 @@ struct TimelineInputs {
     uncommitted_open: bool,
     /// Every commit, when the list is expanded.
     history: Option<Arc<History>>,
+    /// What a search found, which takes the place of everything else.
+    found: Option<Arc<Found>>,
     open_commit: Option<OpenCommit>,
 }
 
@@ -736,6 +781,7 @@ impl PartialEq for TimelineInputs {
             && self.toggled == other.toggled
             && self.uncommitted_open == other.uncommitted_open
             && self.history.as_ref().map(Arc::as_ptr) == other.history.as_ref().map(Arc::as_ptr)
+            && self.found.as_ref().map(Arc::as_ptr) == other.found.as_ref().map(Arc::as_ptr)
             && self.open_commit == other.open_commit
     }
 }
@@ -771,7 +817,7 @@ fn marker(
     label: impl Into<SharedString>,
     above: TimelineLine,
     cx: &mut Context<ChangesPanel>,
-) -> impl IntoElement {
+) -> TimelineRow {
     let colors = &cx.theme().colors;
     let density = cx.density();
     TimelineRow::new()

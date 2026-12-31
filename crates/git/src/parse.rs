@@ -279,7 +279,7 @@ const FIELD: u8 = 0x1f;
 /// brought in are listed as well as the merge. [`log`] puts them in order, since `--date-order` reads
 /// the whole history first when the repository has no commit graph.
 pub(crate) fn log_args(count: Option<usize>, picked: &[String]) -> Vec<String> {
-    let options = ["--format=%x1e%H%x1f%P%x1f%s%x1f%b"];
+    let options = ["--format=%x1e%H%x1f%P%x1f%aN%x1f%s%x1f%b"];
     let mut args: Vec<String> = LOG.iter().chain(&options).map(|&arg| arg.into()).collect();
     args.extend(count.map(|count| format!("--max-count={count}")));
     args.extend_from_slice(picked);
@@ -290,6 +290,7 @@ pub(crate) fn log_args(count: Option<usize>, picked: &[String]) -> Vec<String> {
 pub(crate) struct LoggedCommit {
     pub sha: String,
     pub parents: Vec<String>,
+    pub author: String,
     pub title: String,
     pub description: Option<String>,
 }
@@ -313,6 +314,7 @@ pub(crate) fn log(output: &[u8]) -> Vec<LoggedCommit> {
         Some(LoggedCommit {
             sha,
             parents,
+            author: text()?,
             title: text()?,
             description: text().filter(|body| !body.is_empty()),
         })

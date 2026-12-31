@@ -99,6 +99,8 @@ fn editor_samples() -> [(&'static str, Sample); 2] {
     ]
 }
 
+/// Who wrote each sample commit.
+pub(crate) const AUTHOR: &str = "Sam Doe";
 const OPEN_PALETTE: &str = "5e35ea9";
 const ADD_PROJECTS: &str = "6284693";
 
@@ -237,6 +239,7 @@ impl SampleCommit {
         Self {
             commit: Commit {
                 sha: SharedString::from(sha.to_string()),
+                author: AUTHOR.into(),
                 title: SharedString::from(title.to_string()),
                 description: None,
                 pushed,

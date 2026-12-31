@@ -8,6 +8,8 @@ use model::{PullRequestSummary, Verdict};
 use serde::{Deserialize, Serialize};
 use strum::VariantArray;
 
+use crate::{grouped::grouped, searched::found_in};
+
 /// What a filter can narrow by, in the order the bar shows them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, VariantArray)]
 pub enum By {
@@ -114,26 +116,18 @@ impl Size {
     /// Such as `50 to 500`.
     pub fn range(self) -> String {
         let end = match STOPS.get(self.to) {
-            Some(&end) => thousands(end),
-            None => format!("{}+", thousands(STOPS[STOPS.len() - 1])),
+            Some(&end) => grouped(end),
+            None => format!("{}+", grouped(STOPS[STOPS.len() - 1])),
         };
-        format!("{} to {end}", thousands(STOPS[self.from]))
+        format!("{} to {end}", grouped(STOPS[self.from]))
     }
 
     fn label(self) -> String {
         match (self.from, STOPS.get(self.to)) {
-            (0, Some(&end)) => format!("Under {} lines", thousands(end)),
-            (from, None) => format!("Over {} lines", thousands(STOPS[from])),
+            (0, Some(&end)) => format!("Under {} lines", grouped(end)),
+            (from, None) => format!("Over {} lines", grouped(STOPS[from])),
             _ => format!("{} lines", self.range()),
         }
-    }
-}
-
-/// `4,058`.
-fn thousands(count: usize) -> String {
-    match count / 1000 {
-        0 => count.to_string(),
-        thousands => format!("{thousands},{:03}", count % 1000),
     }
 }
 
@@ -304,29 +298,7 @@ impl Filter {
 
     /// Ignores the case of both.
     pub fn found_in(&self, text: &str) -> Vec<Range<usize>> {
-        // Lowered a character at a time, as the text is, since a whole word can come out otherwise.
-        let words: String = (self.text.trim().chars())
-            .flat_map(char::to_lowercase)
-            .collect();
-        let mut found: Vec<Range<usize>> = Vec::new();
-        for (start, _) in text.char_indices() {
-            if found.last().is_some_and(|last| start < last.end) {
-                continue;
-            }
-            let mut left = words.as_str();
-            for (at, char) in text[start..].char_indices() {
-                let rest = char
-                    .to_lowercase()
-                    .try_fold(left, |left, char| left.strip_prefix(char));
-                let Some(rest) = rest else { break };
-                left = rest;
-                if left.is_empty() {
-                    found.push(start..start + at + char.len_utf8());
-                    break;
-                }
-            }
-        }
-        found
+        found_in(text, &self.text)
     }
 
     /// What the filter is called until it's named.

@@ -11,26 +11,13 @@ use super::{
     StepBack, StepForward, ToggleIncluded, ToggleResolved, UndoDrop, WriteComment, WriteReply,
     WriteReview, comments::Comment, steps::Next,
 };
-use crate::{shortcut::shortcut, view_callback};
+use crate::{grouped::grouped, shortcut::shortcut, view_callback};
 
 const BAR_MARGIN: Dp = dp(12.);
 
 /// How much of the bottom of the page it covers.
 pub(super) fn room(density: &Density) -> Dp {
     StepBar::height(density) + BAR_MARGIN
-}
-
-/// `count` with a comma between thousands.
-fn grouped(count: usize) -> String {
-    let digits = count.to_string();
-    let mut text = String::new();
-    for (index, digit) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index).is_multiple_of(3) {
-            text.push(',');
-        }
-        text.push(digit);
-    }
-    text
 }
 
 /// The one `at`, counted from zero, among `all` of them, and the same in little room.

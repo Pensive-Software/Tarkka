@@ -14,7 +14,8 @@ use super::rebase::{BeforeRebase, Diverged, Replay};
 use crate::{
     Base, ChangedFile, Changes, Commit, ConflictSide, Earlier, FileChange, FileOrigin, FileSource,
     FileStatus, FileVersions, FolderContents, Head, InProgress, Joining, LeftBy, LineDiff, Merged,
-    Merging, Picked, Restored, Settling, Source, Tracking, Upstream, Version, fixtures::Incoming,
+    Merging, Picked, Restored, Settling, Source, Tracking, Upstream, Version,
+    fixtures::{Incoming, changes::AUTHOR},
     git_order,
 };
 
@@ -533,6 +534,7 @@ impl FakeWorktree {
         let description = description.trim();
         let commit = Commit {
             sha,
+            author: AUTHOR.into(),
             title: title.trim().to_owned().into(),
             description: (!description.is_empty())
                 .then(|| SharedString::from(description.to_owned())),

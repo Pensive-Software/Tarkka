@@ -22,7 +22,7 @@ fn file_actions() -> Vec<MenuAction> {
 fn grouped(enabled: bool) -> Vec<MenuAction> {
     vec![
         (IconName::X, "Close").into(),
-        (IconName::CircleX, "Close others").into(),
+        MenuAction::new(IconName::CircleX, "Close others").keys(Some("Ctrl W".into())),
         MenuAction::new(IconName::Columns2, "Split right")
             .enabled(enabled)
             .divided(),

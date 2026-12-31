@@ -24,6 +24,10 @@ impl History {
         }
     }
 
+    pub fn commits(&self) -> &[Commit] {
+        &self.commits
+    }
+
     pub fn commit(&self, sha: &str) -> Option<&Commit> {
         Some(&self.commits[*self.places.get(sha)?])
     }

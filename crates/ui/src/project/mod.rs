@@ -59,7 +59,14 @@ pub(crate) use mocks::mocks;
 
 actions!(
     project,
-    [CopyPath, CommitStaged, FilterFiles, ToggleBlame, Disarm]
+    [
+        CopyPath,
+        CommitStaged,
+        FilterFiles,
+        SearchCommits,
+        ToggleBlame,
+        Disarm
+    ]
 );
 
 pub(crate) use changes_panel::{DiscardVerb, StashVerb, merge_commits, part_of};
@@ -73,6 +80,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
         key_binding("secondary-enter", CommitStaged, Some(CONTEXT), cx),
         key_binding("secondary-p", FilterFiles, Some(CONTEXT), cx),
         key_binding("secondary-alt-b", ToggleBlame, Some(CONTEXT), cx),
+        key_binding("secondary-f", SearchCommits, Some(CONTEXT), cx),
         key_binding("escape", Disarm, Some(CONTEXT), cx),
     ]);
     files_panel::new_file::bind_keys(cx);
@@ -372,6 +380,13 @@ impl ProjectView {
         (self.files_panel).update(cx, |panel, cx| panel.focus_filter(window, cx));
     }
 
+    fn search_commits(&mut self, _: &SearchCommits, window: &mut Window, cx: &mut Context<Self>) {
+        if self.panel(cx) != Panel::Changes {
+            return cx.propagate();
+        }
+        (self.changes_panel).update(cx, |panel, cx| panel.open_search(window, cx));
+    }
+
     /// Goes at the root when no file is open.
     pub(crate) fn new_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let shown = self.main_view.read(cx).shown_uncommitted(cx);
@@ -529,8 +544,11 @@ impl ProjectView {
         (self.main_view).update(cx, |main_view, cx| main_view.close_gone_files(cx));
     }
 
-    fn disarm(&mut self, _: &Disarm, _: &mut Window, cx: &mut Context<Self>) {
-        if !(self.changes_panel).update(cx, |panel, cx| panel.disarm_abort(cx)) {
+    fn disarm(&mut self, _: &Disarm, window: &mut Window, cx: &mut Context<Self>) {
+        let stopped = (self.changes_panel).update(cx, |panel, cx| {
+            panel.disarm_abort(cx) || panel.close_search(window, cx)
+        });
+        if !stopped {
             cx.propagate();
         }
     }
@@ -609,6 +627,7 @@ impl Render for ProjectView {
             .on_action(
                 cx.listener(|this, _: &ToggleBlame, _, cx| toggle_blame(this.worktree.scope(), cx)),
             )
+            .on_action(cx.listener(Self::search_commits))
             .on_action(cx.listener(Self::on_new_file))
             .on_action(cx.listener(Self::disarm))
             .on_action(cx.listener(Self::run_fix))

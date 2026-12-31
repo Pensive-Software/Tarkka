@@ -194,6 +194,8 @@ pub struct FileKey {
 pub struct Commit {
     /// In full, since a short one can become ambiguous.
     pub sha: SharedString,
+    /// The name of who wrote it.
+    pub author: SharedString,
     pub title: SharedString,
     pub description: Option<SharedString>,
     /// Whether the upstream has it.

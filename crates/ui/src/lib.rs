@@ -11,6 +11,7 @@ mod file_icon;
 mod focus_back;
 mod folder_dialog;
 mod fuzzy;
+mod grouped;
 mod languages;
 mod list_splice;
 #[cfg(feature = "mocks")]
@@ -33,6 +34,7 @@ mod review_mark;
 mod root;
 mod run_configs;
 mod search_field;
+mod searched;
 mod setting_control;
 mod settings;
 mod shortcut;

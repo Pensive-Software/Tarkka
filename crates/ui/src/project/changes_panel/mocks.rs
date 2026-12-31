@@ -81,6 +81,12 @@ impl ChangesPanel {
         self.focus_message(window, cx);
     }
 
+    fn search_for(&mut self, text: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_search(window, cx);
+        let search = self.search.as_ref().expect("the search is open");
+        (search.input).update(cx, |input, cx| input.set_text(text, cx));
+    }
+
     pub fn show_path(&mut self, path: &str, cx: &mut Context<Self>) {
         let key = FileKey {
             source: Source::Uncommitted,
@@ -131,6 +137,39 @@ pub(in crate::project) fn mocks() -> Vec<Mock> {
         }),
         mock("earlier_expanded", |window, cx| {
             sample(|panel, _, cx| panel.set_expanded(true, cx), window, cx)
+        }),
+        mock("searching", |window, cx| {
+            let search = |panel: &mut ChangesPanel, window: &mut Window, cx: &mut Context<_>| {
+                panel.search_for("feat palette", window, cx)
+            };
+            sample(search, window, cx)
+        }),
+        mock("searching_commit_open_narrowest", |window, cx| {
+            let search = |panel: &mut ChangesPanel, window: &mut Window, cx: &mut Context<_>| {
+                panel.search_for("palette", window, cx);
+                panel.toggle_commit("5e35ea9".into(), cx);
+            };
+            panel(
+                fixtures::projects(cx),
+                TARKKA,
+                NARROWEST,
+                search,
+                window,
+                cx,
+            )
+        }),
+        mock("searching_finds_nothing", |window, cx| {
+            let search = |panel: &mut ChangesPanel, window: &mut Window, cx: &mut Context<_>| {
+                panel.search_for("timetable", window, cx)
+            };
+            sample(search, window, cx)
+        }),
+        mock("commit_menu", |window, cx| {
+            let menu = |panel: &mut ChangesPanel, window: &mut Window, cx: &mut Context<_>| {
+                panel.open_commit_menu("5e35ea9".into(), at(window, 120., 350.), window, cx);
+                panel.menu.highlight(Some(3));
+            };
+            sample(menu, window, cx)
         }),
         mock("long_main_folded", |window, cx| {
             let projects = fixtures::long_main_projects(cx);

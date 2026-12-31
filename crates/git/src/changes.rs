@@ -159,6 +159,7 @@ fn listed_commit(logged: LoggedCommit, pushed: bool) -> Commit {
         pushed,
         merge: logged.is_merge(),
         sha: logged.sha.into(),
+        author: logged.author.into(),
         title: logged.title.into(),
         description: logged.description.map(Into::into),
     }

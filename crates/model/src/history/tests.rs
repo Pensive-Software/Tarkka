@@ -3,6 +3,7 @@ use super::*;
 fn commits(shas: &[&str]) -> Vec<Commit> {
     let commit = |sha: &&str| Commit {
         sha: (*sha).to_owned().into(),
+        author: "Sam Doe".into(),
         title: "Hold boats".into(),
         description: None,
         pushed: true,

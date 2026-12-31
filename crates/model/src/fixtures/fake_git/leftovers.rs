@@ -6,7 +6,7 @@ use std::{path::Path, time::Duration};
 use super::{FakeGit, FakeWorktree, Recorded, sample_mut, worktree::Tree};
 use crate::{
     Base, Branch, Commit, Head, InProgress, Upstream, Version, Worktree,
-    fixtures::{DAY, HOUR, MINUTE, as_of, rebasing},
+    fixtures::{DAY, HOUR, MINUTE, as_of, changes::AUTHOR, rebasing},
 };
 
 const HARBOR_ROOT: &str = "~/code/harbor";
@@ -108,6 +108,7 @@ impl Leftover {
         let commit = |number| Recorded {
             commit: Commit {
                 sha: format!("1ef70{number:035x}").into(),
+                author: AUTHOR.into(),
                 title: format!("Step {}", number + 1).into(),
                 description: None,
                 pushed: false,

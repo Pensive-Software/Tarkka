@@ -30,6 +30,8 @@ pub enum Key {
     PreviousField,
     /// In a project, the Files panel's filter.
     FilterFiles,
+    /// In a project with the Changes panel open, the search over its commits.
+    SearchCommits,
     /// In the palette, a branch named after what's typed.
     CreateBranch,
     /// In the palette, the selected row's other action, such as showing a setting in Settings.
@@ -91,6 +93,7 @@ impl Key {
             Key::NextField => "tab",
             Key::PreviousField => "shift-tab",
             Key::FilterFiles => "secondary-p",
+            Key::SearchCommits => "secondary-f",
             Key::CreateBranch => "secondary-n",
             Key::ConfirmSecondary => "secondary-enter",
             Key::DeleteRow => "shift-delete",

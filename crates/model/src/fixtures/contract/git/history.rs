@@ -204,8 +204,13 @@ pub(super) fn the_history_has_every_commit_the_changes_list(
         let found = history.iter().find(|it| it.sha == commit.sha);
         let found = found.unwrap_or_else(|| panic!("it has no {}", commit.title));
         assert_eq!(
-            (&found.title, &found.description, found.merge),
-            (&commit.title, &commit.description, commit.merge)
+            (&found.author, &found.title, &found.description, found.merge),
+            (
+                &commit.author,
+                &commit.title,
+                &commit.description,
+                commit.merge
+            )
         );
     }
 }

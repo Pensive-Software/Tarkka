@@ -15,6 +15,7 @@ mod menu;
 pub(crate) mod merge_commits;
 #[cfg(feature = "mocks")]
 mod mocks;
+mod search;
 mod stash;
 mod timeline;
 mod undo_line;
@@ -34,8 +35,8 @@ use theme::ActiveTheme;
 pub(super) use self::files::status_color;
 pub(crate) use self::{amend::Rewrite, discarded::DiscardVerb, files::part_of, stash::StashVerb};
 use self::{
-    files::index_in, header::PullMenu, history::Expanded, hovered::HoveredRow, menu::ChangesMenu,
-    timeline::Timeline, unsaved::Taking,
+    files::index_in, header::PullMenu, history::EveryCommit, hovered::HoveredRow,
+    menu::ChangesMenu, search::Search, timeline::Timeline, unsaved::Taking,
 };
 use super::{
     Control, TrustWanted,
@@ -90,8 +91,10 @@ pub(crate) struct ChangesPanel {
     toggled: HashMap<Source, Toggled>,
 
     uncommitted_open: bool,
-    /// Shows every commit, rather than the first few of the base's.
-    expanded: Option<Expanded>,
+    /// Shows every commit once they're read, rather than the first few of the base's.
+    expanded: bool,
+    search: Option<Search>,
+    every_commit: Option<EveryCommit>,
     open_commit: Option<SharedString>,
     /// Waits for the files of the commit to open next, for its rows to come all at once.
     opening: Option<Task<()>>,
@@ -149,7 +152,10 @@ impl ChangesPanel {
             cx.subscribe(&selected_file, Self::follow_selection),
             cx.observe(&notice, |_, _, cx| cx.notify()),
             cx.subscribe(projects, Self::finished),
-            cx.observe_global::<Settings>(|_, cx| cx.notify()),
+            cx.observe_global::<Settings>(|this, cx| {
+                this.find_commits(cx);
+                cx.notify()
+            }),
         ];
         Self {
             worktree,
@@ -158,7 +164,9 @@ impl ChangesPanel {
             selected_file,
             toggled: HashMap::new(),
             uncommitted_open: true,
-            expanded: None,
+            expanded: false,
+            search: None,
+            every_commit: None,
             open_commit: None,
             opening: None,
             timeline: Timeline::new(),
@@ -260,6 +268,7 @@ impl Render for ChangesPanel {
                 (changes.in_progress.as_ref())
                     .map(|in_progress| self.in_progress_card(in_progress, &changes, cx)),
             )
+            .children(self.search_box(window, cx))
             .child(
                 div()
                     .relative()

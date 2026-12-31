@@ -5,13 +5,14 @@ use std::path::{Path, PathBuf};
 
 use components::{ContextMenu, IconButton, IconName, MenuAction};
 use gpui::{
-    AnyElement, ClipboardItem, Context, Pixels, Point, SharedString, Window, div, prelude::*,
+    AnyElement, App, ClipboardItem, Context, Pixels, Point, SharedString, Window, div, prelude::*,
 };
 
 use super::{ChangesEvent, ChangesPanel, DiscardVerb, hovered::PathTip};
-use crate::project::Control;
 use crate::{
     popover::{self, Popover, PopoverHost},
+    project::{Control, SearchCommits},
+    shortcut::shortcut,
     view_callback, view_callback_with,
 };
 
@@ -32,8 +33,10 @@ enum MenuOn {
     },
     /// The More button, for every uncommitted file.
     Uncommitted,
-    /// The row of the branch's newest commit.
-    NewestCommit {
+    Commit {
+        sha: SharedString,
+        /// Whether it's the newest, and Git can change it.
+        amend: bool,
         /// Whether it can be undone, which a merge can't.
         undo: bool,
     },
@@ -49,10 +52,13 @@ enum Item {
     DiscardAll,
     Amend,
     UndoCommit,
+    CopySha,
+    Search,
 }
 
 impl ChangesMenu {
-    fn items(&self) -> Vec<(IconName, SharedString, Item)> {
+    fn items(&self, cx: &App) -> Vec<(MenuAction, Item)> {
+        let action = |icon, label: &str, item| (MenuAction::new(icon, label.to_owned()), item);
         match &self.on {
             MenuOn::File {
                 discard,
@@ -60,27 +66,40 @@ impl ChangesMenu {
                 delete,
                 ..
             } => {
-                let discard = discard.map(|verb| (verb.icon(), verb.name().into(), Item::Discard));
-                let copy = (IconName::Copy, "Copy path".into(), Item::CopyPath);
-                let open = |label| (IconName::FolderOpen, label, Item::OpenInFileManager);
-                let open = open_in_file_manager.clone().map(open);
-                let delete = delete.then(|| (IconName::Trash2, "Delete".into(), Item::Delete));
+                let discard = discard.map(|verb| action(verb.icon(), verb.name(), Item::Discard));
+                let copy = action(IconName::Copy, "Copy path", Item::CopyPath);
+                let open = |label| action(IconName::FolderOpen, label, Item::OpenInFileManager);
+                let open = open_in_file_manager.as_deref().map(open);
+                let delete = delete.then(|| {
+                    let action = MenuAction::new(IconName::Trash2, "Delete");
+                    (action.divided(), Item::Delete)
+                });
                 let items = discard.into_iter().chain([copy]);
                 items.chain(open).chain(delete).collect()
             }
             MenuOn::Uncommitted => {
                 let discard = DiscardVerb::Discard.icon();
                 vec![
-                    (IconName::Archive, "Stash changes".into(), Item::Stash),
-                    (discard, "Discard all changes".into(), Item::DiscardAll),
+                    action(IconName::Archive, "Stash changes", Item::Stash),
+                    action(discard, "Discard all changes", Item::DiscardAll),
                 ]
             }
-            MenuOn::NewestCommit { undo } => {
-                let amend = IconName::GitCommitHorizontal;
-                let amend = (amend, "Amend commit…".into(), Item::Amend);
+            MenuOn::Commit { amend, undo, .. } => {
+                let icon = IconName::GitCommitHorizontal;
+                let amend = amend.then(|| action(icon, "Amend commit…", Item::Amend));
                 let undo =
-                    undo.then(|| (IconName::RotateCcw, "Undo commit".into(), Item::UndoCommit));
-                [amend].into_iter().chain(undo).collect()
+                    undo.then(|| action(IconName::RotateCcw, "Undo commit", Item::UndoCommit));
+                let mut items: Vec<_> = amend.into_iter().chain(undo).collect();
+                let copy = MenuAction::new(IconName::Copy, "Copy SHA");
+                let copy = match items.is_empty() {
+                    true => copy,
+                    false => copy.divided(),
+                };
+                let search = MenuAction::new(IconName::Search, "Search commits")
+                    .keys(shortcut(&SearchCommits, cx))
+                    .divided();
+                items.extend([(copy, Item::CopySha), (search, Item::Search)]);
+                items
             }
         }
     }
@@ -88,7 +107,14 @@ impl ChangesMenu {
     fn file(&self) -> Option<&Path> {
         match &self.on {
             MenuOn::File { path, .. } => Some(path),
-            MenuOn::Uncommitted | MenuOn::NewestCommit { .. } => None,
+            MenuOn::Uncommitted | MenuOn::Commit { .. } => None,
+        }
+    }
+
+    fn commit(&self) -> Option<&SharedString> {
+        match &self.on {
+            MenuOn::Commit { sha, .. } => Some(sha),
+            MenuOn::Uncommitted | MenuOn::File { .. } => None,
         }
     }
 }
@@ -137,21 +163,20 @@ impl ChangesPanel {
 
     pub(super) fn open_commit_menu(
         &mut self,
+        sha: SharedString,
         position: Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.rewritable(cx).is_some() {
-            let undo = self.worktree.changes(cx).can_undo_commit();
-            let on = MenuOn::NewestCommit { undo };
-            self.open_popover(ChangesMenu { position, on }, window, cx);
-        }
+        let amend = (self.rewritable(cx)).is_some_and(|newest| newest.sha == sha);
+        let undo = amend && self.worktree.changes(cx).can_undo_commit();
+        let on = MenuOn::Commit { sha, amend, undo };
+        self.open_popover(ChangesMenu { position, on }, window, cx);
     }
 
     /// The row stays filled meanwhile.
-    pub(super) fn commit_menu_open(&self) -> bool {
-        let menu = self.menu.key();
-        menu.is_some_and(|menu| matches!(menu.on, MenuOn::NewestCommit { .. }))
+    pub(super) fn commit_menu_on(&self, sha: &SharedString) -> bool {
+        self.menu.key().and_then(ChangesMenu::commit) == Some(sha)
     }
 
     /// The row stays filled meanwhile.
@@ -161,9 +186,10 @@ impl ChangesPanel {
     }
 
     fn pick_changes_menu(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((item, path)) = self.menu.key().and_then(|menu| {
-            let item = menu.items().get(index).map(|(_, _, item)| *item)?;
-            Some((item, menu.file().map(Path::to_path_buf)))
+        let Some((item, path, sha)) = self.menu.key().and_then(|menu| {
+            let item = menu.items(cx).get(index).map(|(_, item)| *item)?;
+            let path = menu.file().map(Path::to_path_buf);
+            Some((item, path, menu.commit().cloned()))
         }) else {
             return;
         };
@@ -184,19 +210,17 @@ impl ChangesPanel {
             (Item::UndoCommit, _) => {
                 self.undo_last_commit(window, cx);
             }
+            (Item::CopySha, _) => cx.write_to_clipboard(ClipboardItem::new_string(
+                sha.unwrap_or_default().to_string(),
+            )),
+            (Item::Search, _) => self.open_search(window, cx),
             (Item::Discard | Item::CopyPath | Item::OpenInFileManager | Item::Delete, None) => {}
         }
     }
 
     pub(super) fn changes_menu(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let (menu, opened) = self.menu.shown()?;
-        let items = menu.items().into_iter().map(|(icon, label, item)| {
-            let action = MenuAction::new(icon, label);
-            match item {
-                Item::Delete => action.divided(),
-                _ => action,
-            }
-        });
+        let items = menu.items(cx).into_iter().map(|(action, _)| action);
         let menu = ContextMenu::new(items)
             .position(menu.position)
             .opened(opened)

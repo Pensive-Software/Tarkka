@@ -19,6 +19,7 @@ fn inputs(changes: &Arc<Changes>, history: Option<Arc<History>>) -> TimelineInpu
         toggled: HashMap::new(),
         uncommitted_open: false,
         history,
+        found: None,
         open_commit: None,
     }
 }

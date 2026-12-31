@@ -326,3 +326,47 @@ fn the_list_stays_folded_when_its_commits_cant_be_read(cx: &mut TestAppContext) 
     window.click("button:Expand");
     assert!(window.shows("button:Collapse"));
 }
+
+/// Further back than the list goes until it's expanded.
+const FAR_BACK: &str = "fix: keep the caret in view while typing at the end";
+
+#[gpui::test]
+fn a_search_opens_commits_from_the_whole_history_until_escape(cx: &mut TestAppContext) {
+    let mut app = App::new(cx);
+    let mut window = app.open_changes(TARKKA);
+    let commit = format!("commit:{FAR_BACK}");
+    let newest = format!("commit:{}", app.changes(TARKKA_ROOT).commits[0].title);
+    assert!(window.shows(&newest) && !window.shows(&commit));
+    window.press(Key::SearchCommits);
+    window.type_text("typing caret");
+    assert!(window.shows(&commit) && !window.shows(&newest));
+    window.click(&commit);
+    assert!(window.shows("tab-shown:Commit"));
+    assert!(window.shows(&commit), "the search went");
+    window.press(Key::Dismiss);
+    assert!(window.shows(&newest) && !window.shows(&commit));
+}
+
+#[gpui::test]
+fn any_commits_menu_copies_its_sha_and_opens_the_search(cx: &mut TestAppContext) {
+    let mut app = App::new(cx);
+    let mut window = app.open_changes(TARKKA);
+    let older = app.changes(TARKKA_ROOT).commits[1].clone();
+    let row = format!("commit:{}", older.title);
+    window.pick_in_menu(&row, "Copy SHA");
+    assert_eq!(window.clipboard().as_deref(), Some(older.sha.as_str()));
+    window.pick_in_menu(&row, "Search commits");
+    window.type_text("caret");
+    assert!(window.shows(&format!("commit:{FAR_BACK}")));
+}
+
+#[gpui::test]
+fn a_search_reads_again_once_more_is_typed_after_a_failure(cx: &mut TestAppContext) {
+    let mut app = App::on_git(FakeGit::failing(FailingRead::History), cx);
+    let mut window = app.open_changes(TARKKA);
+    window.press(Key::SearchCommits);
+    assert!(window.shows("toast:Couldn't read every commit"));
+    app.outside_tarkka(|git| git.fail(None));
+    window.type_text("caret");
+    assert!(window.shows(&format!("commit:{FAR_BACK}")));
+}

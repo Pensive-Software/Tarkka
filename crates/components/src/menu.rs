@@ -8,7 +8,9 @@ use gpui::{
 };
 use theme::{ActiveTheme, ColorRole, Dp, IconSize, Shadow, Typeset, dp};
 
-use crate::{Callback, Icon, IconName, OnClick as _, fade_text::scroll_fades, hanging::hanging};
+use crate::{
+    Callback, Icon, IconName, Kbd, OnClick as _, fade_text::scroll_fades, hanging::hanging,
+};
 
 /// The key context of a menu, which has it while it's focused. Its owner binds the keys.
 pub const MENU_CONTEXT: &str = "Menu";
@@ -198,6 +200,7 @@ pub struct MenuAction {
     enabled: bool,
     why: Option<SharedString>,
     divided: bool,
+    keys: Option<SharedString>,
 }
 
 impl MenuAction {
@@ -208,6 +211,7 @@ impl MenuAction {
             enabled: true,
             why: None,
             divided: false,
+            keys: None,
         }
     }
 
@@ -227,6 +231,12 @@ impl MenuAction {
     /// Puts a line above it, to start a group.
     pub fn divided(mut self) -> Self {
         self.divided = true;
+        self
+    }
+
+    /// Shows the shortcut that does the same.
+    pub fn keys(mut self, keys: Option<SharedString>) -> Self {
+        self.keys = keys;
         self
     }
 }
@@ -262,6 +272,9 @@ pub(crate) fn action_rows(
             )
             .debug_selector(|| format!("menu-item:{label}"))
             .child(action.label)
+            .children(
+                (action.keys).map(|keys| div().flex().flex_1().justify_end().child(Kbd::new(keys))),
+            )
             .on_click(pick(index, on_pick, on_close))
             .into_any_element()
         } else {

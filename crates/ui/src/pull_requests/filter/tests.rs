@@ -77,22 +77,3 @@ fn whoever_has_the_most_comes_first() {
     assert_eq!(first(By::Author), Value::Author("leif".into()));
     assert_eq!(first(By::Base), Value::Base("main".into()));
 }
-
-#[test]
-fn a_search_is_found_in_text_whatever_its_capitals() {
-    let mut filter = Filter::default();
-    assert!(filter.found_in("Gate").is_empty());
-    filter.text = " gate".into();
-    assert_eq!(filter.found_in("Gates by the ÉGATE"), [0..4, 15..19]);
-    filter.text = "éG".into();
-    assert_eq!(filter.found_in("Égate by the ÉGATE"), [0..3, 14..17]);
-}
-
-#[test]
-fn a_search_finds_a_word_that_lowers_differently_at_its_end() {
-    let filter = Filter {
-        text: "ΟΔΟΣ".into(),
-        ..Filter::default()
-    };
-    assert_eq!(filter.found_in("ΟΔΟΣ ΟΔΟΣ"), [0..8, 9..17]);
-}
