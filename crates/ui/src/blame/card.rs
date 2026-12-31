@@ -143,6 +143,11 @@ impl BlameCard {
         }
     }
 
+    /// Whether the lines it's about, or waits on, are in `file`.
+    pub fn is_in(&self, file: usize) -> bool {
+        self.resting.as_ref().is_some_and(|it| it.run.0 == file)
+    }
+
     pub fn close(&mut self, cx: &mut Context<Self>) {
         if self.resting.take().is_some() {
             cx.notify();

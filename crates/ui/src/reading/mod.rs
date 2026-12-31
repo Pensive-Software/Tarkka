@@ -2,6 +2,7 @@
 //! scroll that Space steps through.
 
 mod all_unsent;
+mod blame;
 mod blocked;
 mod cards;
 mod checks;
@@ -77,6 +78,7 @@ pub(crate) use self::{
     subject::Subject,
 };
 use self::{
+    blame::PageBlame,
     comments::Comments,
     comments_list::CommentsList,
     dropped::Dropped,
@@ -200,6 +202,8 @@ pub(crate) enum ReadingEvent {
     Shown(Entity<Document>),
     /// Goes back to the place the page was opened from.
     Left,
+    /// Opens the page of the commit with that SHA.
+    OpenCommit(SharedString),
     /// Goes to another pull request in the stack.
     OpenStacked(Box<PullRequestSummary>),
 }
@@ -248,6 +252,8 @@ pub(crate) struct ReadingView {
     hovered_title: Option<usize>,
     find: Entity<TextInput>,
     keys_open: bool,
+    /// `None` for a page that never says who last changed its lines.
+    blame: Option<PageBlame>,
     comments: Comments,
     comment_list: CommentsList,
     /// A comment would go on these lines.
@@ -317,6 +323,7 @@ impl ReadingView {
             hovered_title: None,
             find,
             keys_open: false,
+            blame: None,
             comments: Comments::default(),
             comment_list: CommentsList::default(),
             pick: None,
@@ -394,6 +401,9 @@ impl ReadingView {
         self.comments.put_in_order(&self.lines);
         self.current = (self.current).min(self.lines.changes.len().saturating_sub(1));
         self.measured = None;
+        if let Some(blame) = &mut self.blame {
+            blame.moved = true;
+        }
     }
 
     fn reveal(&mut self, file: usize, lines: Range<usize>, cx: &mut Context<Self>) {

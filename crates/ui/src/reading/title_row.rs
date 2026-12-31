@@ -40,13 +40,15 @@ impl ReadingView {
                     this.toggle_comments(window, cx)
                 }))
         });
-        let buttons = [comments, self.review_button(window, cx)];
-        let about = buttons.iter().any(Option::is_some).then(|| {
-            let about = div().flex().flex_none().gap_2().ml_auto();
-            self.arriving(
-                about.children(buttons.into_iter().flatten()),
-                "about-arriving",
-            )
+        let blame = self.blame_button(cx).map(IntoElement::into_any_element);
+        let written = [comments, self.review_button(window, cx)]
+            .into_iter()
+            .flatten();
+        let written = written.map(IntoElement::into_any_element);
+        let buttons: Vec<_> = blame.into_iter().chain(written).collect();
+        let about = (!buttons.is_empty()).then(|| {
+            let about = div().flex().flex_none().items_center().gap_2().ml_auto();
+            self.arriving(about.children(buttons), "about-arriving")
         });
         let back = self.came_from.clone().map(|place| {
             // The key makes room for the button that opens the list.

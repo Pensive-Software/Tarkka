@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::{FileStatus, GitBackend, PullRequestCommits, Source, Trust};
+use crate::{Blamed, FileStatus, GitBackend, PullRequestCommits, Source, Trust};
 use Trust::{Restricted, Trusted};
 
 use super::support::{Snapshot, checked_versions};
@@ -12,7 +12,7 @@ use super::support::{Snapshot, checked_versions};
 ///
 /// Downloading it is refused in a restricted repository, and when no remote is the one it's on.
 /// It leaves the repository and the worktree as they were. After that a restricted repository
-/// reads the same files.
+/// reads the same files, and which commit the lines it adds are from.
 pub fn a_pull_request_is_downloaded_and_read(
     backend: &dyn GitBackend,
     worktree: &Path,
@@ -46,4 +46,12 @@ pub fn a_pull_request_is_downloaded_and_read(
     );
     assert!(matches!(&read.source, Source::Between { to, .. } if *to == commits.head));
     checked_versions(backend, worktree, read.source, &read.files);
+    let added = Blamed {
+        commit: commits.head.clone(),
+        path: "added".into(),
+        since: Some(commits.base.clone()),
+    };
+    let blame = backend.blame(worktree, Restricted, &added).unwrap();
+    let from = &blame.line(0).unwrap().sha;
+    backend.commit_changes(worktree, Restricted, from).unwrap();
 }

@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use components::{BlameMark, Changed, IconButton, IconName, Tone};
 use gpui::{App, SharedString, actions};
-use model::{Blame, DiffLine, Document, DocumentSide, LineCommit, Load, Projects};
+use model::{Blame, DiffLine, Document, DocumentSide, LineCommit, Load, Projects, Source};
 use settings::{Control, Scope, Setting, Settings};
 use theme::dp;
 
@@ -163,11 +163,16 @@ pub(crate) fn beside(document: &Document, shown: &[Row], mode: Mode) -> Vec<Opti
 }
 
 /// `None` for a row that isn't one line of the file, and for the empty one after the last line's
-/// ending, which Git doesn't count.
+/// ending, which Git doesn't count. Also for one of a commit's that blame has no commit for: now and
+/// then it finds a line unchanged where the diff has it as added.
 fn counted(document: &Document, row: &Row) -> Option<DiffLine> {
     let text = document.text();
-    row.diff_line().filter(|line| match *line {
-        DiffLine::New(line) => text.line_to_byte(line) < text.len_bytes(),
-        DiffLine::Old(_) => true,
-    })
+    row.diff_line()
+        .filter(|line| match *line {
+            DiffLine::New(line) => text.line_to_byte(line) < text.len_bytes(),
+            DiffLine::Old(_) => true,
+        })
+        .filter(|&line| {
+            document.key().source == Source::Uncommitted || document.line_commit(line).is_some()
+        })
 }

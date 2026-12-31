@@ -10,6 +10,7 @@ use model::{
 
 use super::{
     ReadingView,
+    blame::FileBlame,
     lines::{Body, NoLines},
     texts::{Moves, Texts},
 };
@@ -45,6 +46,8 @@ pub(super) struct PageFile {
     pub body: Body,
     /// Unchanged lines opened from its folds.
     pub revealed: Vec<Range<usize>>,
+    /// `None` until the page needs it for the lines in `body`.
+    pub blame: Option<FileBlame>,
     /// The document's lines when the page last followed it.
     lines_from: Option<LinesStamp>,
     /// What `body` was laid out from. Kept while something blocks the file, to find its lines
@@ -62,6 +65,7 @@ impl PageFile {
             file,
             body: Body::Note(NoLines::Same),
             revealed: Vec::new(),
+            blame: None,
             texts: None,
         };
         file.texts = file.read_texts(cx);
@@ -142,6 +146,7 @@ impl PageFile {
     }
 
     pub fn update_body(&mut self, cx: &App) {
+        self.blame = None;
         let document = self.file.document.as_ref();
         if self.file.failed.is_some() {
             self.body = Body::Note(NoLines::Failed);

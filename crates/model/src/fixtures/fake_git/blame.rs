@@ -22,6 +22,15 @@ impl FakeWorktree {
     /// `None` when the commit or the file isn't here. `sample` is its text when no commit keeps it.
     /// Lines that no commit of the branch added are spread over the base's, a few lines each.
     pub fn blame(&self, file: &Blamed, sample: Option<&Version>) -> Option<Blame> {
+        let has = |commits: &&[Recorded; 2]| commits.iter().any(|it| it.commit.sha == file.commit);
+        if let Some(commits) = self.pull_requests.iter().find(has) {
+            let checked_out = FakeWorktree {
+                commits: commits.to_vec(),
+                earlier: self.commits.iter().chain(&self.earlier).cloned().collect(),
+                ..FakeWorktree::default()
+            };
+            return checked_out.blame(file, None);
+        }
         let at = (self.commits.iter()).position(|it| it.commit.sha == file.commit)?;
         let mut text = as_text(sample.or_else(|| self.committed(at, file))?)?;
         let mut path = file.path.as_path();

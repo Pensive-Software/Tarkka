@@ -32,7 +32,10 @@ use super::{
     saving::Saving,
     standing::{Confirm, More},
 };
-use crate::{changed_files::FileLayout, mock_window, popover::PopoverHost as _, sign_in::SignIn};
+use crate::{
+    blame::BLAME, changed_files::FileLayout, mock_window, popover::PopoverHost as _,
+    sign_in::SignIn,
+};
 
 fn files(files: Vec<ChangedFile>) -> Vec<ReadFile> {
     files
@@ -83,6 +86,32 @@ impl ReadingView {
     pub(crate) fn open_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let then: Then = |view, window, cx| view.show_keys(&ShowKeys, window, cx);
         once_laid_out(cx.entity(), then, window);
+    }
+
+    /// Has the page rest at once wherever it stops, since a mock's clock holds still.
+    fn rest(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let view = cx.entity();
+        after_layout(window, move |window, cx| {
+            view.update(cx, |view, cx| {
+                let blame = view.blame.as_mut();
+                if blame.and_then(|blame| blame.moving.take()).is_some() {
+                    cx.notify();
+                    view.rest(window, cx);
+                }
+            });
+        });
+    }
+
+    /// The card of the commit that `row` is from, once Git has said which that is.
+    fn show_blame_card(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.rest_on_blame(row, Duration::ZERO, cx);
+        let view = cx.entity();
+        if self.beside(row).is_some() {
+            return;
+        }
+        after_layout(window, move |window, cx| {
+            view.update(cx, |view, cx| view.show_blame_card(row, window, cx));
+        });
     }
 
     /// On the file that has a comment on all of it.
@@ -281,6 +310,13 @@ fn from_git(
     on_forge(git, with, |_, _, _| {}, then, window, cx)
 }
 
+/// The everyday one, with who last changed each line.
+fn blamed(then: Then, window: &mut Window, cx: &mut App) -> AnyView {
+    crate::declare_settings(cx);
+    BLAME.set(true, cx);
+    from_git(FakeGit::default(), |_| {}, then, window, cx)
+}
+
 /// The same, once `set_up` changed how its forge answers.
 fn on_forge(
     git: FakeGit,
@@ -312,7 +348,8 @@ pub(crate) fn everyday_from(
     set_up(&forge, &on_forge, cx);
     let worktree = fixtures::TARKKA_ROOT.into();
     let sign_in = cx.new(|_| SignIn::unanswered());
-    let mut view = ReadingView::pull_request(pull, on_forge, worktree, projects, sign_in, cx);
+    let mut view = ReadingView::pull_request(pull, on_forge, worktree, projects, sign_in, cx)
+        .blames(fixtures::TARKKA_ROOT.into(), Scope::Everywhere, cx);
     view.came_from("All open".into(), cx);
     view
 }
@@ -897,6 +934,30 @@ pub(crate) fn mocks() -> Vec<Mock> {
                 point_at_thread(window, cx);
             };
             from_git(FakeGit::default(), |_| {}, then, window, cx)
+        }),
+        mock_window::mock("reading", "blame", |window, cx| {
+            let then: Then = |view, window, cx| {
+                view.go_to_file(4, window, cx);
+                view.rest(window, cx);
+            };
+            blamed(then, window, cx)
+        }),
+        mock_window::mock("reading", "blame_writing", |window, cx| {
+            let then: Then = |view, window, cx| {
+                step(view, 1, window, cx);
+                comment(view, 1, "Keep these in one place.", window, cx);
+                view.rest(window, cx);
+            };
+            blamed(then, window, cx)
+        }),
+        mock_window::mock("reading", "blame_card", |window, cx| {
+            let then: Then = |view, window, cx| {
+                step(view, 1, window, cx);
+                let row = view.lines.changes[view.current].rows.start;
+                view.show_blame_card(row, window, cx);
+                view.rest(window, cx);
+            };
+            blamed(then, window, cx)
         }),
         mock_window::mock("reading", "thread_closed", |window, cx| {
             let then: Then = |view, window, cx| {

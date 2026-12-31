@@ -7,12 +7,12 @@ use anyhow::{Context as _, Result, bail};
 
 use super::{
     FakeGit, RefusedWrite, RemoteCall,
-    worktree::{Tree, line_counts, old_path, read, tree_changes},
+    worktree::{Recorded, Tree, line_counts, old_path, read, tree_changes},
 };
 use crate::{
-    ChangedFile, Comparison, FileChange, FileOrigin, FileSource, FileVersions, PullRequestCommits,
-    Source, Trust,
-    fixtures::{pull_requests::is_listed, reading},
+    ChangedFile, Commit, Comparison, FileChange, FileOrigin, FileSource, FileVersions,
+    PullRequestCommits, Source, Trust,
+    fixtures::{changes::AUTHOR, pull_requests::is_listed, reading},
 };
 
 #[derive(Debug)]
@@ -66,22 +66,48 @@ impl FakeGit {
         offered.downloaded = true;
         let (base, head) = (&offered.base, &offered.head);
         let changed = tree_changes(base, head, true).into_iter();
+        let versions = |file: &FileChange| (read(base, old_path(file)), read(head, &file.path));
         let files = changed.map(|(path, renamed_from, status)| {
             let mut file = FileChange {
                 renamed_from,
                 index: Some(status),
                 ..FileChange::at(path)
             };
-            let (old, new) = (read(base, old_path(&file)), read(head, &file.path));
+            let (old, new) = versions(&file);
             (file.added, file.removed) = line_counts(&old, &new);
             file
         });
+        let files: Vec<_> = files.collect();
+        let recorded = |sha: &str, title: &'static str, files: Vec<FileChange>| Recorded {
+            commit: Commit {
+                sha: sha.to_owned().into(),
+                author: AUTHOR.into(),
+                title: title.into(),
+                description: None,
+                pushed: true,
+                merge: false,
+            },
+            versions: files.iter().map(versions).collect(),
+            files,
+        };
+        let made = recorded(
+            &commits.head,
+            "Hold a boat until its train is in",
+            files.clone(),
+        );
+        let start = recorded(&commits.base, "Print the timetable by pier", Vec::new());
+        self.in_worktree(worktree, |state| {
+            if state.known_commit(&commits.head).is_none() {
+                state.pull_requests.push([made, start]);
+            }
+            Ok(())
+        })?;
         Ok(Comparison {
             source: Source::Between {
                 from: commits.base.clone().into(),
                 to: commits.head.clone().into(),
             },
-            files: files.collect(),
+            files,
         })
     }
 

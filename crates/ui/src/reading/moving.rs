@@ -28,6 +28,7 @@ impl ReadingView {
     /// From far away the glide starts two screens off, so it still shows which way it went.
     pub(super) fn glide(&mut self, scroll: Pixels, window: &Window, cx: &mut Context<Self>) {
         self.pinned = true;
+        self.close_blame_card(cx);
         let Some(bounds) = self.bounds.get() else {
             return;
         };
@@ -203,6 +204,7 @@ impl ReadingView {
         cx: &mut Context<Self>,
     ) {
         self.pinned = false;
+        self.close_blame_card(cx);
         let view = cx.entity_id();
         self.scroll.wheel(event, view, window, cx);
     }

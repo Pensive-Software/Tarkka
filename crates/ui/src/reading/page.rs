@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use components::{DiffRow, FoldRow, LineKind};
+use components::{BlameMark, DiffRow, FoldRow, LineKind};
 use gpui::{
     AnyElement, Context, MouseButton, Pixels, TextStyle, WeakEntity, Window, div, prelude::*,
 };
@@ -16,6 +16,7 @@ use super::{
     picking::{Marked, PickedBy},
 };
 use crate::{
+    blame::hang_card,
     editor::{self, LineStyle, STEP, Wrap, code_style, request_colors},
     view_callback,
 };
@@ -34,6 +35,8 @@ impl ReadingView {
                 let first = self.geometry.row_at(top);
                 let last = self.geometry.row_at(top + bounds.size.height);
                 self.color(first, last, cx);
+                let rows = &self.lines.rows;
+                self.follow_blame(rows[first].file..rows[last].file + 1, cx);
                 let style = code_style(window, cx);
                 let marked = Marked {
                     picked: self.picked_rows(),
@@ -224,6 +227,7 @@ impl ReadingView {
                     .child(note.sentence());
                 DiffRow::new(LineKind::Context, None, note)
                     .current(current)
+                    .blame(self.shows_blame(cx).then(BlameMark::default))
                     .into_any_element()
             }
             RowKind::Code(editor::Row::Fold { lines, down, up }) => {
@@ -247,7 +251,7 @@ impl ReadingView {
                     text: style,
                     wrap: Wrap::of(settings::Scope::Everywhere, cx),
                 };
-                self.files[file]
+                let line = self.files[file]
                     .file
                     .document
                     .as_ref()
@@ -256,9 +260,14 @@ impl ReadingView {
                         || div().into_any_element(),
                         |line| {
                             let line = line.current(current).picked(marked.at(row)).commentable();
+                            let line = line.blame(self.blame_mark(row, cx));
                             self.pickable(row, line.into_any_element(), cx)
                         },
-                    )
+                    );
+                match &self.blame {
+                    Some(blame) => hang_card(line, &blame.card, row, window, cx),
+                    None => line,
+                }
             }
         }
     }

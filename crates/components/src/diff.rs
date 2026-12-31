@@ -205,7 +205,18 @@ impl RenderOnce for DiffRow {
             div().flex_1().child(marks)
         });
         let number = self.number;
-        let banded = self.blame.as_ref().is_some_and(|blame| blame.banded);
+        let filled = self.picked == Some(Picked::Lines);
+        // A band would cover the fill.
+        let blame = self.blame.map(|blame| match filled {
+            true => blame.banded(false),
+            false => blame,
+        });
+        let banded = blame.as_ref().is_some_and(|blame| blame.banded);
+        // Where the row's own marks start, clear of the strip and picture that blame has.
+        let edge = match blame.is_some() {
+            true => BlameMark::WIDTH,
+            false => dp(0.),
+        };
         div()
             .relative()
             .flex()
@@ -214,7 +225,7 @@ impl RenderOnce for DiffRow {
             .when(self.caret, |row| {
                 row.debug_selector(move || format!("caret-line:{}", number.unwrap_or_default()))
             })
-            .children(self.blame)
+            .children(blame)
             .child(
                 number_column(self.narrow)
                     .when(banded, |column| column.bg(colors.surface_band))
@@ -242,21 +253,19 @@ impl RenderOnce for DiffRow {
                 row.child(
                     div()
                         .absolute()
-                        .left_0()
+                        .left(edge)
                         .top_0()
                         .bottom_0()
                         .w(dp(3.))
                         .bg(colors.text_strong),
                 )
             })
-            .when(self.picked == Some(Picked::Lines), |row| {
-                row.bg(colors.accent_tint_hover)
-            })
+            .when(filled, |row| row.bg(colors.accent_tint_hover))
             .when(self.picked.is_some(), |row| {
                 row.child(
                     div()
                         .absolute()
-                        .left_0()
+                        .left(edge)
                         .top_0()
                         .bottom_0()
                         .w_1()
@@ -267,7 +276,7 @@ impl RenderOnce for DiffRow {
                 row.group("line").child(
                     div()
                         .absolute()
-                        .left_2()
+                        .left(edge + dp(8.))
                         .top(dp(2.))
                         .size(dp(18.))
                         .flex()

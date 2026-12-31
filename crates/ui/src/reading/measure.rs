@@ -25,6 +25,8 @@ pub(super) struct Measured {
     text_size: Dp,
     row_height: Dp,
     wrap: Option<Wrap>,
+    /// The room before the line numbers for who last changed each line.
+    blame: Dp,
 }
 
 /// Shapes only the lines that may not fit on one row.
@@ -100,6 +102,7 @@ impl ReadingView {
             text_size: density.code.size,
             row_height: density.row_height,
             wrap: Wrap::of(settings::Scope::Everywhere, cx),
+            blame: self.blame_width(cx),
         })
     }
 
@@ -132,7 +135,7 @@ impl ReadingView {
             .width;
         let wrapping = measured.wrap.map(|wrap| Wrapping {
             wrap,
-            width: width - DiffRow::CONTENT_START.to_pixels(rem),
+            width: width - (measured.blame + DiffRow::CONTENT_START).to_pixels(rem),
             column,
             tab,
             style,

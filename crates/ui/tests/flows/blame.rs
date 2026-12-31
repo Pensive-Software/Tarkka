@@ -1,9 +1,9 @@
 //! Who last changed each line, beside the lines in the editor.
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use gpui::TestAppContext;
-use model::fixtures::{FailingRead, FakeGit, TARKKA};
+use model::fixtures::{FailingRead, FakeForge, FakeGit, TARKKA};
 
 use crate::driver::{App, Key, Window};
 
@@ -71,4 +71,35 @@ fn resting_on_blame_says_which_commit_and_opens_it(cx: &mut TestAppContext) {
     window.wait(Duration::from_secs(1));
     window.click(OPEN);
     assert!(window.shows("tab-shown:Commit"));
+}
+
+#[gpui::test]
+fn a_page_of_changes_has_the_editors_blame(cx: &mut TestAppContext) {
+    let mut app = App::new(cx);
+    let mut window = app.open_editor(TARKKA, "root.rs");
+    window.press(Key::ToggleBlame);
+    window.click("row:palette.rs");
+    assert!(window.shows_page_at("palette.rs"));
+    assert!(says_who(&mut window));
+    window.press(Key::ToggleBlame);
+    assert!(!says_who(&mut window));
+}
+
+#[gpui::test]
+fn blame_in_a_pull_request_opens_its_commit_in_changes(cx: &mut TestAppContext) {
+    /// Wrote the pull request's one commit.
+    const WRITER: &str = "blame:Sam Doe";
+    let forge = Arc::new(FakeForge::default());
+    let mut window = App::new(cx).with_forge(forge).open(TARKKA);
+    window.activate();
+    window.click("rail:Pull requests");
+    window.click("pull:913");
+    window.press(Key::StepForward);
+    window.wait(Duration::from_secs(1));
+    window.click("icon-button:Blame");
+    window.hover(WRITER);
+    window.wait(Duration::from_secs(1));
+    window.click("button:0000000");
+    assert!(window.shows("tab-shown:Commit"));
+    assert!(!window.shows("back:All open"));
 }

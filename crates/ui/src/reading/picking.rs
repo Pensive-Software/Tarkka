@@ -230,6 +230,7 @@ impl ReadingView {
             return;
         };
         self.close_comments(false, window, cx);
+        self.close_blame_card(cx);
         let file = self.lines.rows[row].file;
         if event.modifiers.shift {
             let more = match &self.writing {
@@ -242,8 +243,9 @@ impl ReadingView {
             self.pick_row(file, row, more, PickedBy::Pointer);
             return cx.notify();
         }
-        let numbers = DiffRow::CONTENT_START.to_pixels(window.rem_size());
-        let on_number = event.position.x < bounds.left() + numbers;
+        let numbers = bounds.left() + self.blame_width(cx).to_pixels(window.rem_size());
+        let code = numbers + DiffRow::CONTENT_START.to_pixels(window.rem_size());
+        let on_number = (numbers..code).contains(&event.position.x);
         self.drag = Some(match on_number {
             true => Drag::Comment,
             false => Drag::Pick,

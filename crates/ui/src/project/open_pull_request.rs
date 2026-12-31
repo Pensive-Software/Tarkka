@@ -1,7 +1,7 @@
 //! The pull request that's open in place of the list, and the way back to it.
 
 use gpui::{App, AppContext as _, Context, Entity, Focusable as _, Subscription, Window};
-use model::{PullRequestLists, PullRequestSummary};
+use model::{PullRequestLists, PullRequestSummary, Source};
 
 use super::{Panel, ProjectView};
 use crate::reading::{ReadingEvent, ReadingView, Stack};
@@ -66,9 +66,11 @@ impl ProjectView {
             return;
         };
         let (worktree, projects) = (self.worktree.path.clone(), self.worktree.projects.clone());
-        let sign_in = shown.sign_in.clone();
+        let (sign_in, scope) = (shown.sign_in.clone(), self.worktree.scope());
         let view = cx.new(|cx| {
-            let view = ReadingView::pull_request(pull, forge, worktree, projects, sign_in, cx);
+            let read_in = worktree.clone();
+            let view = ReadingView::pull_request(pull, forge, read_in, projects, sign_in, cx);
+            let view = view.blames(worktree, scope, cx);
             view.in_stack(stack.unwrap_or_default())
         });
         self.show_pull_request(view, window, cx);
@@ -89,6 +91,12 @@ impl ProjectView {
             ReadingEvent::Left => {
                 this.close_pull_request(cx);
                 window.focus(&this.focus_handle, cx);
+            }
+            ReadingEvent::OpenCommit(sha) => {
+                this.show_panel(Panel::Changes, cx);
+                (this.main_view).update(cx, |main_view, cx| {
+                    main_view.open_page(&Source::Commit(sha.clone()), cx)
+                });
             }
             ReadingEvent::OpenStacked(pull) => this.open_pull_request((**pull).clone(), window, cx),
             _ => {}

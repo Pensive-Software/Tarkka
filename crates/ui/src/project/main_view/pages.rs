@@ -79,6 +79,7 @@ impl MainView {
             Source::Between { .. } => return None,
         };
         let projects = self.worktree.projects.clone();
+        let (worktree, scope) = (self.worktree.path.clone(), self.worktree.scope());
         let on = CommentsOn::Changes {
             worktree: self.worktree.path.clone(),
             source: source.clone(),
@@ -86,6 +87,7 @@ impl MainView {
         let page = cx.new(|cx| {
             ReadingView::still_reading(subject, projects, cx)
                 .listed_beside()
+                .blames(worktree, scope, cx)
                 .keeps_unsent(on, cx)
         });
         let of = source.clone();
@@ -139,6 +141,10 @@ impl MainView {
             }
             ReadingEvent::ResolvePicked(path) => {
                 cx.emit(MainViewEvent::ResolvePicked(path.clone()));
+            }
+            ReadingEvent::OpenCommit(sha) => {
+                self.halves.use_half_with(&TabId::Item(page.entity_id()));
+                self.open_page(&Source::Commit(sha.clone()), cx);
             }
             ReadingEvent::ReadAgain => self.read_page(source, page, cx),
             ReadingEvent::Moved => self.report_selection(cx),

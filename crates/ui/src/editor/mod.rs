@@ -46,7 +46,7 @@ use gpui::{
     Subscription, Task, WeakEntity, Window, px,
 };
 use hover::HoverState;
-pub(crate) use hover::LEAVE_DELAY;
+pub(crate) use hover::{HOVER_DELAY, LEAVE_DELAY};
 use model::{Document, DocumentEvent, LinesStamp, Rope, SyntaxViewport};
 use settings::Scope;
 use theme::{Dp, dp};

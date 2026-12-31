@@ -36,6 +36,8 @@ pub(crate) struct FakeWorktree {
     pub commits: Vec<Recorded>,
     /// The base's commits from where the branch started, newest first.
     pub earlier: Vec<Recorded>,
+    /// Each downloaded pull request's one commit, then the one it starts at.
+    pub pull_requests: Vec<[Recorded; 2]>,
     pub base: Option<Base>,
     pub upstream: Option<Upstream>,
     pub in_progress: Option<InProgress>,
@@ -271,7 +273,8 @@ impl FakeWorktree {
     /// The commit at `sha`, listed or not.
     pub fn known_commit(&self, sha: &str) -> Option<&Recorded> {
         let replaced = self.replaced.iter().map(|it| &it.recorded);
-        let mut known = self.commits.iter().chain(replaced).chain(&self.earlier);
+        let here = self.commits.iter().chain(replaced).chain(&self.earlier);
+        let mut known = here.chain(self.pull_requests.iter().flatten());
         known.find(|it| it.commit.sha == sha)
     }
 
