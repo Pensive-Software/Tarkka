@@ -187,7 +187,8 @@ impl ChangesPanel {
             sha,
             amend,
             undo: amend && changes.can_undo_commit(),
-            revert: changes.offers_revert(),
+            // The commit box has room for one revert's message.
+            revert: changes.offers_revert() && self.revert_message(cx).is_none(),
         };
         self.open_popover(ChangesMenu { position, on }, window, cx);
     }

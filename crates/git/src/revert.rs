@@ -2,6 +2,7 @@
 
 use std::{
     collections::HashSet,
+    fs,
     path::{Path, PathBuf},
 };
 
@@ -11,9 +12,14 @@ use model::Reverted;
 use crate::{command::Runner, conflicts, merge, parse, settling, staging};
 
 pub(crate) fn revert(cli: &Runner<'_>, sha: &str) -> Result<Reverted> {
+    if is_mid_sequence(cli)? {
+        bail!("a merge, or a run of cherry-picks or reverts, has to be finished first");
+    }
     // Fails with a conflict left.
     let before = staged_tree(cli)?;
-    if let Some(path) = untracked_in_the_way(cli, sha, &before)? {
+    // A branch's first commit has no parent, and deleted nothing.
+    let deleted = differing(cli, &format!("{sha}^1"), sha, &["--diff-filter=D"]);
+    if let Some(path) = in_the_way(cli, &deleted.unwrap_or_default(), &before)? {
         bail!(
             "{} is in the way, and Git has no copy of it. Move it, then revert again. Nothing was \
              changed.",
@@ -85,22 +91,38 @@ pub(crate) fn undo(cli: &Runner<'_>, reverted: &Reverted) -> Result<()> {
     forget(cli)
 }
 
-/// The first file that reverting the commit at `sha` would write over although it's not in the
-/// `staged` tree. Git only refuses to when it isn't ignored.
-fn untracked_in_the_way(cli: &Runner<'_>, sha: &str, staged: &str) -> Result<Option<PathBuf>> {
-    let parent = format!("{sha}^1");
-    // A branch's first commit has no parent, and deleted nothing.
-    let mut paths = differing(cli, &parent, sha, &["--diff-filter=D"]).unwrap_or_default();
-    paths.retain(|path| is_file(cli, path));
-    if paths.is_empty() {
-        return Ok(None);
-    }
-    let tracked = files_of(cli, staged)?;
-    Ok(paths.into_iter().find(|path| !tracked.contains(path)))
+/// What's in the way of putting back `paths`, other than what's in `tree`: something at the path,
+/// or a file where one of its folders would be. Git writes over it when it's ignored.
+fn in_the_way<'a>(
+    cli: &Runner<'_>,
+    paths: impl IntoIterator<Item = &'a PathBuf>,
+    tree: &str,
+) -> Result<Option<PathBuf>> {
+    let tracked = files_of(cli, tree)?;
+    let is_tracked =
+        |at: &Path| (tracked.iter()).any(|file| file.starts_with(at) || at.starts_with(file));
+    let is_there = |at: &Path| {
+        cli.dir()
+            .join(at)
+            .symlink_metadata()
+            .is_ok_and(|it| !it.is_dir())
+    };
+    let blocking = |path: &'a PathBuf| {
+        let file = path.ancestors().filter(|at| is_there(at)).last();
+        file.or_else(|| holds_files(&cli.dir().join(path)).then_some(path))
+    };
+    let mut blocking = paths.into_iter().filter_map(blocking);
+    Ok(blocking.find(|at| !is_tracked(at)).map(Path::to_owned))
+}
+
+/// Whether the folder has anything in it, unless it's a submodule's, which Git leaves alone.
+fn holds_files(folder: &Path) -> bool {
+    let mut files = fs::read_dir(folder).into_iter().flatten();
+    files.next().is_some() && !folder.join(".git").exists()
 }
 
 /// The first of `paths`, which the revert changed, that's not on disk as the revert left it, apart
-/// from the ones that conflicted.
+/// from the ones that conflicted, or what's now in the way of one it deleted.
 fn edited_since(
     cli: &Runner<'_>,
     Reverted { before, after, .. }: &Reverted,
@@ -108,13 +130,22 @@ fn edited_since(
     conflicted: &[PathBuf],
 ) -> Result<Option<PathBuf>> {
     let deleted = differing(cli, before, after, &["--diff-filter=D"])?;
-    let edited = listed(cli, &["diff-index", "-z", "--name-only", after])?;
-    let changed = |path: &&PathBuf| match deleted.contains(*path) {
-        true => is_file(cli, path),
-        false => edited.contains(*path),
-    };
-    let mut paths = paths.iter().filter(|path| !conflicted.contains(path));
-    Ok(paths.find(changed).cloned())
+    // A submodule's folder stays at the commit it was at, whatever is staged.
+    let edited = [
+        "diff-index",
+        "-z",
+        "--name-only",
+        "--ignore-submodules=all",
+        after,
+    ];
+    let edited = listed(cli, &edited)?;
+    let paths = paths.iter().filter(|path| !conflicted.contains(path));
+    let (deleted, mut left): (Vec<_>, Vec<_>) = paths.partition(|path| deleted.contains(*path));
+    left.retain(|path| edited.contains(*path));
+    match left.first() {
+        Some(path) => Ok(Some(path.to_path_buf())),
+        None => in_the_way(cli, deleted, after),
+    }
 }
 
 /// The files that differ between two trees, narrowed by `filter`, which is Git's own arguments.
@@ -130,10 +161,13 @@ fn files_of(cli: &Runner<'_>, tree: &str) -> Result<HashSet<PathBuf>> {
     )
 }
 
-/// Whether something other than a folder is at `path`.
-fn is_file(cli: &Runner<'_>, path: &Path) -> bool {
-    let found = cli.dir().join(path).symlink_metadata();
-    found.is_ok_and(|it| !it.is_dir())
+/// Whether Git has a merge to finish, or commits left to cherry-pick or revert, which [`forget`]
+/// would drop.
+fn is_mid_sequence(cli: &Runner<'_>) -> Result<bool> {
+    let paths = ["--git-path", "sequencer", "--git-path", "MERGE_HEAD"];
+    let paths = cli.git(&[&["rev-parse"], &paths[..]].concat())?;
+    let paths = String::from_utf8_lossy(&paths);
+    Ok(paths.lines().any(|path| cli.dir().join(path).exists()))
 }
 
 fn staged_tree(cli: &Runner<'_>) -> Result<String> {

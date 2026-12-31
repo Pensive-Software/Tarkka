@@ -106,10 +106,13 @@ fn a_revert_is_staged_with_its_message_and_undone(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_committed_revert_no_longer_offers_undo(cx: &mut TestAppContext) {
+fn one_revert_at_a_time_can_be_undone_until_its_committed(cx: &mut TestAppContext) {
     let mut notes = Notes::new(cx);
     notes.window.pick_in_menu(ADD, "Revert commit");
     assert!(notes.window.shows("undo-revert"));
+    notes.window.right_click("commit:Add a list");
+    assert!(!notes.window.shows("menu-item:Revert commit"));
+    notes.window.press(Key::Dismiss);
     notes.window.press(Key::Commit);
     let commits = notes.app.changes(DOTFILES_ROOT).commits;
     assert_eq!(commits[0].message(), notes.message());

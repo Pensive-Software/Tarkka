@@ -13,6 +13,7 @@ use super::{
 };
 use crate::{Changes, FileChange, GitBackend, InProgress, Joining, Reverted, Trust, short_sha};
 
+#[derive(Clone)]
 pub(super) struct Kept {
     reverted: Reverted,
     /// The commit it was staged on.
@@ -101,12 +102,19 @@ impl Projects {
     }
 
     /// Takes back the last revert in `worktree` and leaves every other edit. Does nothing once
-    /// there's none to take back.
+    /// there's none to take back, or while that's being done.
     pub fn undo_revert(&mut self, worktree: &Path, cx: &mut Context<Self>) -> Task<Result<()>> {
-        let state = self.read_worktree(worktree, cx);
-        let Some(reverted) = state.and_then(WorktreeState::reverted).cloned() else {
+        let kept = self.update_worktree(worktree, cx, |state, cx| {
+            let kept = state.reverted.clone();
+            // Abort shows how it goes for as long as there's something to abort.
+            state.reverted.take_if(|kept| !kept.reverted.conflicted);
+            cx.notify();
+            kept
+        });
+        let Some(kept) = kept else {
             return Task::ready(Ok(()));
         };
+        let reverted = kept.reverted.clone();
         let conflicted = reverted.conflicted;
         let undo =
             move |git: &dyn GitBackend, path: &Path, trust| git.undo_revert(path, trust, &reverted);
@@ -122,13 +130,16 @@ impl Projects {
         };
         let worktree = worktree.to_path_buf();
         cx.spawn(async move |this, cx| {
-            undo.await?;
+            let undone = undo.await;
+            let left = undone.is_err().then_some(kept);
             this.update(cx, |this, cx| {
                 this.update_worktree(&worktree, cx, |state, cx| {
-                    state.reverted = None;
+                    let changes = state.changes();
+                    state.reverted = left.filter(|it| changes.is_some_and(|now| it.is_left(now)));
                     cx.notify();
                 })
-            })
+            })?;
+            undone
         })
     }
 

@@ -2495,6 +2495,127 @@ fn a_revert_and_its_undo_never_go_over_an_ignored_file() {
     assert_eq!(text(), "committed\n");
 }
 
+/// A repository whose last commit stops tracking `deps`, a file, and ignores it.
+fn untracked_deps() -> Repo {
+    let repo = Repo::new();
+    repo.write("kept", "kept\n");
+    repo.write("deps", "elsewhere\n");
+    repo.commit_all("base");
+    repo.run(&["rm", "-q", "deps"]);
+    repo.write(".gitignore", "deps\n");
+    repo.commit_all("stop tracking");
+    repo
+}
+
+#[test]
+fn a_revert_never_goes_over_an_ignored_folder() {
+    let repo = untracked_deps();
+    let (git, path) = (GitCli::from_env(), repo.path());
+    let sha = repo.changes().head.unwrap();
+    repo.write("deps/mine", "mine\n");
+    let revert = || git.revert(&path, Trust::Trusted, &sha);
+    let refused = revert().unwrap_err().to_string();
+    assert!(refused.contains("deps is in the way"), "{refused}");
+    assert!(path.join("deps/mine").exists());
+    assert!(repo.changes().uncommitted.is_empty());
+    fs::remove_file(path.join("deps/mine")).unwrap();
+    revert().unwrap();
+    assert!(path.join("deps").is_file());
+}
+
+/// Whether it's where the file was or where the file's own folder was.
+#[test]
+fn undoing_a_revert_never_goes_over_what_replaced_a_file_it_deleted() {
+    for (added, made) in [("deps", "deps/mine"), ("deps/file", "deps")] {
+        let repo = Repo::new();
+        repo.write("kept", "kept\n");
+        repo.commit_all("base");
+        repo.write(added, "added\n");
+        repo.commit_all("add");
+        fs::write(repo.path().join(".git/info/exclude"), "deps\n").unwrap();
+        let (git, path) = (GitCli::from_env(), repo.path());
+        let sha = repo.changes().head.unwrap();
+        let reverted = git.revert(&path, Trust::Trusted, &sha).unwrap();
+        repo.write(made, "mine\n");
+        let undo = || git.undo_revert(&path, Trust::Trusted, &reverted);
+        assert!(undo().is_err());
+        assert_eq!(fs::read_to_string(path.join(made)).unwrap(), "mine\n");
+        fs::remove_file(path.join(made)).unwrap();
+        undo().unwrap();
+        assert!(path.join(added).is_file());
+    }
+}
+
+/// The tracked files in the way are the commit's own, which Git moves aside.
+#[test]
+fn reverting_a_file_that_became_a_folder_is_undone() {
+    let repo = Repo::new();
+    repo.write("deps", "file\n");
+    repo.commit_all("base");
+    repo.run(&["rm", "-q", "deps"]);
+    repo.write("deps/one", "one\n");
+    repo.commit_all("make a folder");
+    let (git, path) = (GitCli::from_env(), repo.path());
+    let sha = repo.changes().head.unwrap();
+    let reverted = git.revert(&path, Trust::Trusted, &sha).unwrap();
+    assert!(path.join("deps").is_file());
+    git.undo_revert(&path, Trust::Trusted, &reverted).unwrap();
+    assert!(path.join("deps/one").is_file());
+    assert!(repo.changes().uncommitted.is_empty());
+}
+
+/// Git leaves a submodule's folder as it is through all of it.
+#[test]
+fn a_revert_that_adds_or_moves_a_submodule_is_undone() {
+    let sub = Repo::new();
+    sub.write("file", "one\n");
+    sub.commit_all("first");
+    let repo = Repo::new();
+    repo.write("kept", "kept\n");
+    repo.commit_all("base");
+    let url = sub.path().to_str().unwrap().to_owned();
+    let local = "protocol.file.allow=always";
+    repo.run(&["-c", local, "submodule", "add", "-q", &url, "sub"]);
+    repo.commit_all("add the submodule");
+    let added = repo.changes().head.unwrap();
+    let (git, path) = (GitCli::from_env(), repo.path());
+    let revert_and_undo = |sha: &str| {
+        let reverted = git.revert(&path, Trust::Trusted, sha).unwrap();
+        git.undo_revert(&path, Trust::Trusted, &reverted).unwrap();
+        assert!(repo.changes().uncommitted.is_empty());
+    };
+    revert_and_undo(&added);
+    let commit = ["commit", "-q", "--allow-empty", "-m", "second"];
+    repo.run(&[&["-C", "sub"], &commit[..]].concat());
+    repo.commit_all("move the submodule");
+    revert_and_undo(&repo.changes().head.unwrap());
+}
+
+#[test]
+fn a_revert_never_ends_a_run_of_cherry_picks() {
+    let repo = Repo::new();
+    repo.write("f.txt", "base\n");
+    repo.commit_all("base");
+    repo.run(&["switch", "-q", "-c", "other"]);
+    repo.write("f.txt", "theirs\n");
+    repo.commit_all("first");
+    repo.write("new.txt", "theirs\n");
+    repo.commit_all("second");
+    repo.run(&["switch", "-q", "main"]);
+    repo.write("f.txt", "ours\n");
+    repo.commit_all("ours");
+    let sha = repo.changes().head.unwrap();
+    let (git, path) = (GitCli::from_env(), repo.path());
+    let picks = ["cherry-pick", "other~1", "other"];
+    let picked = repo.command().args(picks).output().unwrap();
+    assert!(!picked.status.success(), "it didn't stop on a conflict");
+    repo.write("f.txt", "settled\n");
+    repo.commit_all("settled");
+    assert!(git.revert(&path, Trust::Trusted, &sha).is_err());
+    repo.run(&["cherry-pick", "--continue"]);
+    assert!(path.join("new.txt").exists());
+}
+
 /// Git keeps neither version of it in the index by then.
 #[test]
 fn a_revert_whose_conflict_was_settled_by_deleting_the_file_is_taken_back() {
