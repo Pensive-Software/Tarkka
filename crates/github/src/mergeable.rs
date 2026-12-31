@@ -9,7 +9,7 @@ use model::{
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::{api::Api, pull::BriefAnswer};
+use crate::{api::Api, merge::RulesAnswer, pull::BriefAnswer};
 
 /// What GitHub says of one pull request, whatever is under it.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -34,7 +34,7 @@ pub(crate) enum ReviewDecisionAnswer {
     ReviewRequired,
 }
 
-/// What to read of a pull request in a stack, for an [`InStackAnswer`].
+/// What to read of a pull request, for a [`MergeStateAnswer`].
 pub(crate) const STATE: &str = "mergeStateStatus";
 
 #[derive(Deserialize)]
@@ -43,6 +43,8 @@ pub(crate) struct InStackAnswer {
     #[serde(flatten)]
     pub brief: BriefAnswer,
     pub merge_state_status: MergeStateAnswer,
+    #[serde(flatten)]
+    pub rules: RulesAnswer,
 }
 
 /// What GitHub says of the pull request itself.
@@ -63,8 +65,8 @@ pub(crate) fn mergeable(
     states: &HashMap<usize, MergeStateAnswer>,
 ) -> Mergeable {
     if !stack.is_empty() && stack.iter().all(|it| it.number != pull.number) {
-        // Only the first 100 of a stack are read, so what's under it isn't known.
-        return Mergeable::Unknown;
+        // Only the first 100 of a stack are read.
+        return Mergeable::Blocked(Block::LongStack);
     }
     let under: Vec<_> = merging_before(stack, pull.number).collect();
     let state_of = |number| {

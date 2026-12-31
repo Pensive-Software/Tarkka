@@ -12,7 +12,7 @@ use anyhow::Result;
 use futures::channel::oneshot;
 use gpui::{App, Context, Task};
 
-pub(crate) use self::standing::StateChanged;
+pub(crate) use self::standing::{MergedWith, StateChanged};
 use self::{
     deleting::Deletion,
     looking::Looking,
@@ -24,7 +24,7 @@ pub use self::{
     pending::{NotSaved, PendingComment, PendingId},
     replying::{DraftReply, EarlierTextArrived},
     sending::{DraftReview, ReviewSent},
-    standing::Changing,
+    standing::{Asked, Changing},
 };
 use crate::{
     Backend, CommentsOn, Failure, ForgeBackend, ForgeId, ForgeProblem, ForgeRepository, NewComment,

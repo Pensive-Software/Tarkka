@@ -2,7 +2,7 @@ use gpui::TestAppContext;
 
 use super::*;
 use crate::{
-    PullRequestSummary, StateChange,
+    Merge, PullRequestSummary, StateChange, WriteProblem,
     fixtures::{FakeForge, as_of, pull_requests::busy},
 };
 
@@ -225,4 +225,91 @@ fn a_host_is_named_once_and_a_folder_not_at_all(cx: &mut TestAppContext) {
     list.read_with(cx, |list, _| {
         assert_eq!(list.hosts(), ["git.example.com", "gitlab.com"]);
     });
+}
+
+/// Merges pull requests of one repository.
+struct Merging {
+    forge: Arc<FakeForge>,
+    lists: Entity<PullRequestLists>,
+    repository: ForgeRepository,
+}
+
+impl Merging {
+    fn new(cx: &mut TestAppContext) -> Self {
+        let forge = Arc::new(FakeForge::default());
+        let lists = cx.new(|_| PullRequestLists::new(Some(forge.clone())));
+        cx.update(|cx| PullRequestLists::set_global(lists.clone(), cx));
+        let repository = forge.find(&[REMOTE.into()]).unwrap().unwrap();
+        Self {
+            forge,
+            lists,
+            repository,
+        }
+    }
+
+    /// Asks to merge `pull` by each of `methods`, one right after the other.
+    fn merge(&self, pull: PullRequestSummary, methods: &[MergeMethod], cx: &mut TestAppContext) {
+        let full = self.forge.pull_request(&self.repository, pull.number);
+        let plan = full.unwrap().merge_plan(pull.head_commit.clone());
+        let repository = self.repository.clone();
+        let open = self
+            .lists
+            .update(cx, |lists, cx| lists.open(repository, pull, cx));
+        open.unwrap().update(cx, |pull, cx| {
+            for &method in methods {
+                let way = Merge {
+                    method,
+                    title: String::new(),
+                    body: String::new(),
+                };
+                pull.merge(plan.clone(), way, cx);
+            }
+        });
+        cx.run_until_parked();
+    }
+
+    fn last_method(&self, cx: &mut TestAppContext) -> Option<MergeMethod> {
+        cx.update(|cx| PullRequestLists::last_method(&self.repository, cx))
+    }
+}
+
+#[gpui::test]
+fn how_you_merged_is_remembered_for_that_repository_alone(cx: &mut TestAppContext) {
+    let merging = Merging::new(cx);
+    merging.merge(busy().open.remove(0), &[MergeMethod::Rebase], cx);
+    assert_eq!(merging.last_method(cx), Some(MergeMethod::Rebase));
+    let elsewhere = merging.forge.find(&["github.com/ferry/harbor".into()]);
+    let elsewhere = elsewhere.unwrap().unwrap();
+    let last = cx.update(|cx| PullRequestLists::last_method(&elsewhere, cx));
+    assert_eq!(last, None);
+}
+
+#[gpui::test]
+fn only_a_way_it_s_known_to_have_merged_is_remembered(cx: &mut TestAppContext) {
+    let merging = Merging::new(cx);
+    let mut pulls = busy().open.into_iter();
+    let (closed, lost, joined) = (pulls.next(), pulls.next(), pulls.next());
+    let squash = [MergeMethod::Squash];
+
+    let closed = closed.unwrap();
+    let close = StateChange::Close;
+    merging.forge.change_state(&closed.id, close).unwrap();
+    merging.merge(closed, &squash, cx);
+    // It merged, but an earlier time it was asked for may have been what did it.
+    merging.forge.fail_writes(Some(WriteProblem::Unanswered));
+    merging.merge(lost.unwrap(), &squash, cx);
+    assert_eq!(merging.last_method(cx), None);
+
+    merging.forge.fail_writes(None);
+    merging.forge.start_merging(MergeMethod::Rebase);
+    merging.merge(joined.unwrap(), &squash, cx);
+    assert_eq!(merging.last_method(cx), Some(MergeMethod::Rebase));
+}
+
+#[gpui::test]
+fn one_that_s_merging_isn_t_merged_again_some_other_way(cx: &mut TestAppContext) {
+    let merging = Merging::new(cx);
+    let both = [MergeMethod::Squash, MergeMethod::Rebase];
+    merging.merge(busy().open.remove(0), &both, cx);
+    assert_eq!(merging.last_method(cx), Some(MergeMethod::Squash));
 }

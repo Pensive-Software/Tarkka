@@ -18,9 +18,10 @@ use super::{
 };
 use crate::{
     Block, CommentOnForge, DiffLine, ForgeBackend, ForgeId, ForgeProblem, ForgeRepository,
-    ForgeSignIn, Mergeable, NewComment, NewReview, NextPart, PullRequest, PullRequestPart,
-    PullRequestState, PullRequestSummary, PullRequests, Remark, ReviewComment, ReviewPlace,
-    ReviewThread, StateChange, ThreadOnForge, UnderBlock, Verdict, WriteProblem, merging_before,
+    ForgeSignIn, Merge, MergeMethod, MergePlan, Mergeable, MergedBy, NewComment, NewReview,
+    NextPart, PullRequest, PullRequestPart, PullRequestState, PullRequestSummary, PullRequests,
+    Remark, ReviewComment, ReviewPlace, ReviewThread, StateChange, ThreadOnForge, UnderBlock,
+    Verdict, WriteProblem, merging_before,
 };
 
 /// The only host it knows. Every repository there has the same pull requests.
@@ -38,6 +39,7 @@ pub struct FakeForge {
     failing_reads: Mutex<Option<ForgeProblem>>,
     loses_writes: AtomicBool,
     pictures_read: Mutex<Vec<String>>,
+    merging_by: Mutex<Option<MergeMethod>>,
 }
 
 #[derive(Debug)]
@@ -117,6 +119,29 @@ impl Pulls {
         Ok(())
     }
 
+    /// Merges `number` and those under it. The one above goes on their base instead.
+    fn merge(&mut self, number: usize) {
+        let stack = self.stack_of(number);
+        let under = merging_before(&stack, number).map(|pull| pull.number);
+        let mut base = None;
+        for number in under.chain([number]) {
+            let open = &mut self.listed.open;
+            let at = open.iter().position(|pull| pull.number == number);
+            let mut merged = open.remove(at.expect("only an open one merges"));
+            merged.state = PullRequestState::Merged;
+            base.get_or_insert(merged.base.clone());
+            self.unlisted.push(merged);
+        }
+        let last = stack.iter().position(|pull| pull.number == number);
+        let above = last.and_then(|last| stack.get(last + 1));
+        let mut open = self.listed.open.iter_mut();
+        let above = above.and_then(|above| open.find(|pull| pull.number == above.number));
+        if let (Some(above), Some(base)) = (above, base) {
+            above.base = base;
+        }
+        self.count_open_in_stacks();
+    }
+
     fn count_open_in_stacks(&mut self) {
         for stack in &self.stacks {
             let open = stack.iter().filter(|&&it| self.listed.get(it).is_some());
@@ -143,6 +168,7 @@ impl FakeForge {
             failing_reads: Mutex::default(),
             loses_writes: AtomicBool::default(),
             pictures_read: Mutex::default(),
+            merging_by: Mutex::default(),
         }
     }
 
@@ -209,6 +235,11 @@ impl FakeForge {
     /// From now on it never got a write that's [`WriteProblem::Unanswered`].
     pub fn lose_writes(&self) {
         self.loses_writes.store(true, Ordering::Relaxed);
+    }
+
+    /// The next one that's merged still was by `method`, from an earlier time it was asked for.
+    pub fn start_merging(&self, method: MergeMethod) {
+        *self.merging_by.lock().expect("not poisoned") = Some(method);
     }
 
     /// Reading any one pull request fails with `problem` from now on, or works again with `None`.
@@ -566,6 +597,46 @@ impl ForgeBackend for FakeForge {
         let mut pulls = self.pulls.lock().expect("not poisoned");
         pulls.change(pull, change)?;
         unanswered.map_or(Ok(()), |problem| Err(problem.into()))
+    }
+
+    fn merge(
+        &self,
+        repository: &ForgeRepository,
+        plan: &MergePlan,
+        merge: &Merge,
+    ) -> Result<Option<MergeMethod>> {
+        let number = plan.number;
+        let unanswered = self.refuse_write()?;
+        let full = self.pull_request(repository, number);
+        let full = full.map_err(|_| WriteProblem::Gone)?;
+        let mut method = None;
+        if full.pull.state != PullRequestState::Merged {
+            let started = self.merging_by.lock().expect("not poisoned").take();
+            method = Some(started.unwrap_or(merge.method));
+            let now = full.merge_plan(full.pull.head_commit.clone());
+            ensure!(now.commit == plan.commit, WriteProblem::NewerCommits);
+            ensure!(now == *plan, WriteProblem::MergesOtherwise);
+            ensure!(
+                full.ways.iter().any(|way| way.method == merge.method),
+                "this repository doesn't merge like that"
+            );
+            ensure!(
+                matches!(full.mergeable, Some(Mergeable::Ready | Mergeable::Unknown)),
+                "it can't merge yet"
+            );
+            self.pulls.lock().expect("not poisoned").merge(number);
+            self.pull_request(repository, number)?;
+            let merged = MergedBy {
+                name: self.me().into(),
+                at: as_of(),
+            };
+            let mut said = self.said.lock().expect("not poisoned");
+            let mut all = said.iter_mut().map(|said| &mut said.full);
+            if let Some(full) = all.find(|full| full.pull.number == number) {
+                full.merged = Some(merged);
+            }
+        }
+        unanswered.map_or(Ok(method), |problem| Err(problem.into()))
     }
 
     fn send_review(&self, pull: &ForgeId, _: &str, review: &NewReview) -> Result<()> {

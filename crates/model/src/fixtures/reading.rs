@@ -83,8 +83,10 @@ pub fn everyday(cx: &mut App) -> Vec<ChangedFile> {
 /// A pull request that changes what [`everyday`] does, with its threads, and the repository it's
 /// open in, whose remote in `git` has it.
 pub fn everyday_pull_request(git: &FakeGit, cx: &mut App) -> (PullRequest, ForgeRepository) {
-    let mut full = unsaid(everyday_pull());
-    full.pull.head = "late-trains".into();
+    let mut full = unsaid(PullRequestSummary {
+        head: "late-trains".into(),
+        ..everyday_pull()
+    });
     full.pull.files = everyday_edits().len();
     full.pull.paths = everyday_edits()
         .into_iter()

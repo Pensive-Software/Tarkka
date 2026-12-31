@@ -12,6 +12,7 @@ mod cli;
 mod find;
 mod full;
 mod list;
+mod merge;
 mod mergeable;
 mod pages;
 mod pictures;
@@ -25,8 +26,9 @@ mod write;
 
 use anyhow::Result;
 use model::{
-    ForgeBackend, ForgeId, ForgeRepository, ForgeSignIn, NewComment, NewReview, NextPart,
-    PullRequest, PullRequestPart, ReviewComment, ReviewThread, StateChange, Verdict,
+    ForgeBackend, ForgeId, ForgeRepository, ForgeSignIn, Merge, MergeMethod, MergePlan, NewComment,
+    NewReview, NextPart, PullRequest, PullRequestPart, ReviewComment, ReviewThread, StateChange,
+    Verdict,
 };
 
 #[derive(Debug)]
@@ -126,6 +128,15 @@ impl ForgeBackend for GitHub {
 
     fn change_state(&self, pull: &ForgeId, change: StateChange) -> Result<()> {
         write::change_state(&self.api, pull, change)
+    }
+
+    fn merge(
+        &self,
+        repository: &ForgeRepository,
+        plan: &MergePlan,
+        merge: &Merge,
+    ) -> Result<Option<MergeMethod>> {
+        merge::merge(&self.api, repository, plan, merge)
     }
 }
 

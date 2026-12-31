@@ -1,4 +1,4 @@
-//! Whether a pull request can merge, and what's in its way.
+//! Whether a pull request can merge, what's in its way, and how it merges.
 
 use std::time::SystemTime;
 
@@ -31,6 +31,10 @@ pub enum Block {
     Behind,
     /// A rule of its base that the forge doesn't name.
     Rule,
+    /// Its base allows none of the ways its repository has.
+    NoWay,
+    /// Its stack is so long that the forge doesn't say what's under it.
+    LongStack,
 }
 
 /// What keeps one lower in the stack from merging.
@@ -40,6 +44,39 @@ pub enum UnderBlock {
     Draft,
     Conflicts,
     Other,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MergeMethod {
+    /// Its commits go on the base, with one that says they came from it.
+    MergeCommit,
+    /// They become one commit.
+    Squash,
+    /// They're made again on top of the base.
+    Rebase,
+}
+
+/// A way to merge a pull request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Merge {
+    pub method: MergeMethod,
+    /// The message of the commit it makes. Both parts are empty for [`MergeMethod::Rebase`], which makes
+    /// none of its own. Otherwise the forge writes a part that's empty.
+    pub title: String,
+    /// Its lines end in `\n`.
+    pub body: String,
+}
+
+/// What merges and where to, as the person was told.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MergePlan {
+    pub number: usize,
+    /// The newest commit they saw of it.
+    pub commit: String,
+    /// The branch it all ends up on.
+    pub target: SharedString,
+    /// The numbers of those under it that merge with it, the first to merge first.
+    pub under: Vec<usize>,
 }
 
 /// Who merged a pull request, and when.

@@ -3,7 +3,7 @@
 
 use components::{Button, Icon, IconName, MenuAction, SplitButton, WarningDialog};
 use gpui::{AnyElement, App, Context, Div, FontWeight, SharedString, Window, div, prelude::*};
-use model::{Mergeable, PullRequest, StateChange, WriteProblem};
+use model::{Asked, Mergeable, PullRequest, StateChange, WriteProblem};
 use theme::{ActiveTheme, Dp, IconSize, Typeset, dp};
 
 use super::{
@@ -72,6 +72,17 @@ fn words(change: StateChange) -> Words {
         does,
         doing,
         done,
+    }
+}
+
+/// "Merging" and "merged", or the same for a change.
+fn doing_and_done(asked: Asked) -> (&'static str, &'static str) {
+    match asked {
+        Asked::Merge(_) => ("Merging", "merged"),
+        Asked::Change(change) => {
+            let Words { doing, done, .. } = words(change);
+            (doing, done)
+        }
     }
 }
 
@@ -146,7 +157,7 @@ impl ReadingView {
         let changing = self.pull_request.as_ref()?.forge.read(cx).changing();
         let changing = changing.filter(|it| it.failed.is_none());
         let button = match changing {
-            Some(changing) => Button::new("next", words(changing.change).doing).busy(true),
+            Some(changing) => Button::new("next", doing_and_done(changing.asked).0).busy(true),
             None => Button::new("next", words(next).does)
                 .on_click(view_callback(cx, move |this: &mut Self, window, cx| {
                     this.change_state(next, window, cx)
@@ -214,7 +225,7 @@ impl ReadingView {
         let changing = forge.changing()?;
         let error = changing.failed.as_ref()?;
         let may_be_done = error.downcast_ref() == Some(&WriteProblem::Unanswered);
-        let done = words(changing.change).done;
+        let (_, done) = doing_and_done(changing.asked);
         Some(why_not(error, done, may_be_done, forge.repository()))
     }
 

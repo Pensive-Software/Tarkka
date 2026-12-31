@@ -3,7 +3,7 @@
 
 use serde_json::{Value, json};
 
-use super::{day, page, page_before, person, thread, with};
+use super::{Reply, day, ok, page, page_before, person, thread, with};
 
 pub(super) struct Discussed {
     pull: Value,
@@ -11,6 +11,8 @@ pub(super) struct Discussed {
     reviews: Vec<Value>,
     /// How many things were written.
     written: usize,
+    /// How often it was asked whether the pull request merged, once someone started that.
+    merging: Option<usize>,
 }
 
 fn nodes(page: &mut Value) -> Vec<Value> {
@@ -34,6 +36,7 @@ impl Discussed {
             reviews: nodes(&mut pull["reviews"]),
             pull,
             written: 0,
+            merging: None,
         }
     }
 
@@ -52,12 +55,58 @@ impl Discussed {
         json!({})
     }
 
+    /// Starts to merge, whatever is in the way.
+    pub fn merge(&mut self, path: &str, input: &Value) -> Reply {
+        assert_eq!(path, "repos/ferry/ferry/pulls/12/merge-async");
+        let answer = |status, answer: Value| Reply {
+            status,
+            ..ok(answer)
+        };
+        if self.pull["state"] == "MERGED" {
+            return answer(200, json!({ "status": "merged", "details": {} }));
+        }
+        if input["sha"] != self.pull["headRefOid"] {
+            let message = "Pull request head branch was modified.";
+            let details = json!({ "message": message });
+            return answer(400, json!({ "status": "failed", "details": details }));
+        }
+        self.merging = Some(0);
+        let details = json!({
+            "message": "Merge request enqueued.",
+            "uuid": "a-merge",
+            "merge_method": input["merge_method"],
+        });
+        answer(202, json!({ "status": "pending", "details": details }))
+    }
+
+    /// How the merge goes. It's done the second time.
+    pub fn merging(&mut self, path: &str) -> Reply {
+        assert_eq!(path, "repos/ferry/ferry/pulls/12/merge-async/a-merge");
+        let asked = self.merging.as_mut().expect("someone started it");
+        *asked += 1;
+        if *asked < 2 {
+            return ok(json!({ "status": "pending", "details": {} }));
+        }
+        self.change_state(json!({
+            "state": "MERGED",
+            "mergedAt": day(20),
+            "mergedBy": person("vera"),
+        }));
+        ok(json!({ "status": "merged", "details": { "sha": "0ff5" } }))
+    }
+
     pub fn pull(&self) -> Value {
         let changes = json!({
             "reviewThreads": page_before("more", &self.threads[..1]),
             "reviews": page(&self.reviews),
         });
         with(self.pull.clone(), changes)
+    }
+
+    /// What's read of it right before it merges.
+    pub fn before(&self) -> Value {
+        let stack = json!({ "stack": self.pull["wholeStack"] });
+        with(self.pull.clone(), stack)
     }
 
     pub fn more_threads(&self) -> Value {

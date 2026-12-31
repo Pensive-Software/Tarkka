@@ -67,6 +67,11 @@ fn why_blocked(block: Block, full: &PullRequest) -> String {
         Block::NeedsApproval => "It needs an approval".into(),
         Block::Behind => format!("It's behind {}", full.target()),
         Block::Rule => format!("A rule on {} blocks it", full.target()),
+        Block::NoWay => format!(
+            "The rules on {} allow none of the repository's ways to merge",
+            full.target()
+        ),
+        Block::LongStack => "Its stack is too long to know what's under it".into(),
     }
 }
 

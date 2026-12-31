@@ -9,10 +9,10 @@ use std::{
 
 use super::{HOUR, as_of, reading::on_forge};
 use crate::{
-    Block, ChangedPaths, Check, CheckState, Checks, CommitOnForge, DiffLine, ForgeId, Label,
-    Mergeable, MergedBy, PullRequest, PullRequestCommits, PullRequestPart, PullRequestState,
-    PullRequestSummary, PullRequests, Remark, Review, ReviewComment, ReviewPlace, ReviewThread,
-    StateChange, Verdict,
+    Block, ChangedPaths, Check, CheckState, Checks, CommitOnForge, DiffLine, ForgeId, Label, Merge,
+    MergeMethod, Mergeable, MergedBy, PullRequest, PullRequestCommits, PullRequestPart,
+    PullRequestState, PullRequestSummary, PullRequests, Remark, Review, ReviewComment, ReviewPlace,
+    ReviewThread, StateChange, Verdict,
 };
 
 pub(super) const ME: &str = "vera";
@@ -653,6 +653,26 @@ pub fn unsaid(pull: PullRequestSummary) -> PullRequest {
             true => Mergeable::Blocked(Block::Conflicts),
             false => Mergeable::Ready,
         }),
+        ways: vec![
+            Merge {
+                method: MergeMethod::Squash,
+                title: format!("{} (#{})", pull.title, pull.number),
+                body: String::new(),
+            },
+            Merge {
+                method: MergeMethod::MergeCommit,
+                title: format!(
+                    "Merge pull request #{} from ferry/{}",
+                    pull.number, pull.head
+                ),
+                body: pull.title.to_string(),
+            },
+            Merge {
+                method: MergeMethod::Rebase,
+                title: String::new(),
+                body: String::new(),
+            },
+        ],
         merged: (pull.state == PullRequestState::Merged).then(|| MergedBy {
             name: pull.author.clone(),
             at: pull.updated,

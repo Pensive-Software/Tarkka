@@ -12,8 +12,9 @@ use gpui::{App, AppContext, AsyncApp, Context, Entity, Global, Task, WeakEntity}
 
 use crate::{
     Backend, Failure, ForgeBackend, ForgeProblem, ForgeRepository, ForgeSignIn, LivePullRequest,
-    NextPart, Origin, PullRequestPart, PullRequestSummary, PullRequests, ReadError, clock,
-    live_pull_request::StateChanged,
+    MergeMethod, NextPart, Origin, PullRequestPart, PullRequestSummary, PullRequests, ReadError,
+    clock,
+    live_pull_request::{MergedWith, StateChanged},
 };
 
 /// How long a list goes for each part it took to read, before it's old enough to read again
@@ -30,6 +31,8 @@ pub struct PullRequestLists {
     backend: Option<Backend<dyn ForgeBackend>>,
     /// By the repository's remotes, which its worktrees have in common.
     lists: HashMap<Vec<String>, Entity<PullRequestList>>,
+    /// How the person merged last in each repository.
+    methods: HashMap<ForgeRepository, MergeMethod>,
     /// Each pull request that was opened, which has comments that may not be saved yet.
     opened: Vec<Entity<LivePullRequest>>,
 }
@@ -43,6 +46,7 @@ impl PullRequestLists {
         Self {
             backend: backend.map(|backend| Backend::new(backend, Origin::Forge)),
             lists: HashMap::new(),
+            methods: HashMap::new(),
             opened: Vec::new(),
         }
     }
@@ -89,6 +93,11 @@ impl PullRequestLists {
             lists.follow_change(&changed, cx)
         })
         .detach();
+        cx.subscribe(&open, |lists, merged, MergedWith(method), cx| {
+            let repository = merged.read(cx).repository().clone();
+            lists.methods.insert(repository, *method);
+        })
+        .detach();
         self.opened.push(open.clone());
         Some(open)
     }
@@ -107,6 +116,12 @@ impl PullRequestLists {
                 other.update(cx, |other, _| other.fell_behind());
             }
         }
+    }
+
+    /// How the person merged last in `repository`, since Tarkka started.
+    pub fn last_method(repository: &ForgeRepository, cx: &App) -> Option<MergeMethod> {
+        let lists = cx.try_global::<GlobalLists>()?.0.read(cx);
+        lists.methods.get(repository).copied()
     }
 
     /// Reads the picture of the person or team called `name`, as the bytes of an image file. Returns

@@ -292,6 +292,10 @@ pub(super) fn refusal(
             Some("Sign in again to let it write."),
         ),
         WriteProblem::NewerCommits => ("There are newer commits".into(), None),
+        WriteProblem::MergesOtherwise => (
+            "Its base or its stack changed".into(),
+            Some("Look at what merges now, then try again."),
+        ),
         WriteProblem::Gone => ("GitHub no longer has this pull request".into(), None),
         WriteProblem::NoPlace => return None,
     })

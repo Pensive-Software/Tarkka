@@ -3,9 +3,9 @@ use std::{path::Path, sync::Mutex, time::SystemTime};
 use jiff::Timestamp;
 use model::{
     Block, ChangedPaths, Check, CheckState, Checks, CommentOnForge, CommitOnForge, DiffLine,
-    ForgeId, ForgeProblem, Label, Mergeable, PullRequestState, PullRequestSummary, Remark, Review,
-    ReviewComment, ReviewPlace, ReviewThread, StateChange, ThreadOnForge, TokenSource, Verdict,
-    WriteProblem,
+    ForgeId, ForgeProblem, Label, MergeMethod, Mergeable, PullRequestState, PullRequestSummary,
+    Remark, Review, ReviewComment, ReviewPlace, ReviewThread, StateChange, ThreadOnForge,
+    TokenSource, Verdict, WriteProblem,
     fixtures::contract::forge::{Served, fails_with},
 };
 use serde_json::{Value, json};
@@ -53,6 +53,30 @@ fn with(mut value: Value, changes: Value) -> Value {
     value
 }
 
+/// The repository of `pull`, for someone with that permission. It doesn't let anyone rebase.
+fn repository_with(permission: &str, pull: Value) -> Value {
+    json!({
+        "nameWithOwner": "ferry/ferry",
+        "viewerPermission": permission,
+        "viewerDefaultMergeMethod": "SQUASH",
+        "mergeCommitAllowed": true,
+        "squashMergeAllowed": true,
+        "rebaseMergeAllowed": false,
+        "pullRequest": pull,
+    })
+}
+
+/// What only a read of one pull request says of merging it.
+fn messages() -> Value {
+    json!({
+        "isMergeQueueEnabled": false,
+        "mergeTitle": "Merge pull request #12 from ferry/bell",
+        "mergeBody": "Ring the bell\r\nat noon",
+        "squashTitle": "Ring the bell at noon (#12)",
+        "squashBody": "",
+    })
+}
+
 /// A pull request last updated on the day of its number, as GitHub answers and as it should read.
 fn quiet(number: usize) -> (Value, PullRequestSummary) {
     let updated = day(number as u32);
@@ -66,6 +90,7 @@ fn quiet(number: usize) -> (Value, PullRequestSummary) {
         "isDraft": true,
         "baseRefName": "main",
         "baseRefOid": "ba5e",
+        "baseRef": null,
         "headRefName": "bell",
         "headRefOid": "bead",
         "additions": 3,
@@ -334,6 +359,7 @@ fn discussed() -> (Value, PullRequest) {
             ]),
         }),
     );
+    let answer = with(answer, messages());
     let mut on_lines = read_thread(
         "on-lines",
         ReviewPlace::Lines {
@@ -399,6 +425,18 @@ fn discussed() -> (Value, PullRequest) {
         stack: whole_stack().1,
         can: vec![StateChange::ConvertToDraft, StateChange::Close],
         mergeable: Some(Mergeable::Blocked(Block::Checks(1))),
+        ways: vec![
+            Merge {
+                method: MergeMethod::Squash,
+                title: "Ring the bell at noon (#12)".into(),
+                body: String::new(),
+            },
+            Merge {
+                method: MergeMethod::MergeCommit,
+                title: "Merge pull request #12 from ferry/bell".into(),
+                body: "Ring the bell\nat noon".into(),
+            },
+        ],
         merged: None,
     };
     (answer, full)
@@ -406,7 +444,7 @@ fn discussed() -> (Value, PullRequest) {
 
 /// What only a read of one pull request asks for, when it has nothing there.
 fn nothing_said() -> Value {
-    json!({
+    let nothing = json!({
         "wholeStack": null,
         "reviewDecision": null,
         "mergedAt": null,
@@ -420,7 +458,8 @@ fn nothing_said() -> Value {
         "reviewThreads": page(&[]),
         "comments": page(&[]),
         "reviews": page(&[]),
-    })
+    });
+    with(nothing, messages())
 }
 
 fn more_threads() -> Value {
@@ -434,13 +473,18 @@ fn more_threads() -> Value {
 fn github() -> GitHub {
     let discussed = Mutex::new(Discussed::new(discussed().0, more_threads()));
     let api = api(move |request| {
-        let Request::Query(body) = request else {
-            panic!("it knows who is signed in");
+        let mut discussed = discussed.lock().unwrap();
+        let body = match request {
+            Request::Query(body) => body,
+            Request::Get(path) => return Ok(discussed.merging(&path)),
+            Request::Put(path, input) => {
+                let input = serde_json::from_str(&input)?;
+                return Ok(discussed.merge(&path, &input));
+            }
         };
         let body: Value = serde_json::from_str(&body)?;
         let query = body["query"].as_str().unwrap();
         let variables = &body["variables"];
-        let mut discussed = discussed.lock().unwrap();
         if let Some(change) = query.split_once("changed: ") {
             let (mutation, _) = change.1.split_once('(').unwrap();
             return Ok(ok(discussed.change(mutation, &variables["input"])));
@@ -463,17 +507,17 @@ fn github() -> GitHub {
             };
             let pulls = with(pulls, json!({ "totalCount": 3 }));
             (json!({ "pullRequests": pulls }), json!([]))
+        } else if query.starts_with("query Before") {
+            assert_eq!(variables["number"], 12);
+            (repository_with("WRITE", discussed.before()), json!([]))
         } else if variables["number"] == 12 {
-            (
-                json!({ "viewerPermission": "WRITE", "pullRequest": discussed.pull() }),
-                json!([]),
-            )
+            (repository_with("WRITE", discussed.pull()), json!([]))
         } else if variables["number"] == 5 {
             let pull = with(merged().0, nothing_said());
-            (json!({ "pullRequest": pull }), json!([]))
+            (repository_with("WRITE", pull), json!([]))
         } else {
             let error = json!({ "type": "NOT_FOUND", "message": "No such pull request" });
-            (json!({ "pullRequest": null }), json!([error]))
+            (repository_with("WRITE", Value::Null), json!([error]))
         };
         let data = json!({ "viewer": { "login": "vera" }, "repository": repository });
         Ok(ok(json!({ "data": data, "errors": errors })))
@@ -528,7 +572,8 @@ fn a_token_that_cant_name_teams_reads_the_rest() {
         assert_eq!(*asked.lock().unwrap(), 2);
         let mut pull = discussed().0;
         pull["reviewRequests"]["nodes"][1]["requestedReviewer"] = json!({});
-        let data = json!({ "viewer": { "login": "vera" }, "repository": { "pullRequest": pull } });
+        let data =
+            json!({ "viewer": { "login": "vera" }, "repository": repository_with("READ", pull) });
         Ok(ok(json!({ "data": data })))
     });
     let github = github_with(api);
@@ -547,7 +592,8 @@ fn lists_the_token_cant_see_read_as_empty() {
         });
         let pull = with(discussed().0, hidden);
         let error = json!({ "type": "FORBIDDEN", "message": "It isn't yours to see" });
-        let data = json!({ "viewer": { "login": "vera" }, "repository": { "pullRequest": pull } });
+        let data =
+            json!({ "viewer": { "login": "vera" }, "repository": repository_with("READ", pull) });
         Ok(ok(json!({ "data": data, "errors": [error] })))
     });
     let github = github_with(api);

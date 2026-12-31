@@ -3,9 +3,9 @@
 use std::path::PathBuf;
 
 use crate::{
-    Checks, DiffLine, ForgeBackend, ForgeId, ForgeProblem, ForgeRepository, NewComment, NewReview,
-    PullRequest, PullRequestState, PullRequestSummary, ReviewPlace, ReviewThread, StateChange,
-    Verdict, WriteProblem,
+    Checks, DiffLine, ForgeBackend, ForgeId, ForgeProblem, ForgeRepository, MergePlan, NewComment,
+    NewReview, PullRequest, PullRequestState, PullRequestSummary, ReviewPlace, ReviewThread,
+    StateChange, Verdict, WriteProblem,
 };
 
 /// What the backend under test has to read, which the checks compare its answers with.
@@ -49,6 +49,7 @@ macro_rules! forge_contract {
                 a_review_takes_its_comments_along,
                 a_review_that_says_nothing_isnt_sent,
                 a_pull_request_turns_into_a_draft_closes_and_comes_back,
+                a_merge_is_done_once_it_answers_and_can_be_asked_again,
             },
         }
     };
@@ -328,6 +329,42 @@ fn a_pull_request_turns_into_a_draft_closes_and_comes_back(
         for pull in [&after.pull, in_stack.unwrap()] {
             assert_eq!((pull.state, pull.draft), (expected.state, expected.draft));
         }
+    }
+}
+
+fn a_merge_is_done_once_it_answers_and_can_be_asked_again(
+    backend: &dyn ForgeBackend,
+    served: &Served,
+) {
+    let full = read(backend, served);
+    let repository = repository(backend, served);
+    let merge = |plan| backend.merge(&repository, &plan, &full.ways[0]);
+    let plan = full.merge_plan(full.pull.head_commit.clone());
+    is(
+        &merge(full.merge_plan("01de4".into())).unwrap_err(),
+        WriteProblem::NewerCommits,
+    );
+    let elsewhere = MergePlan {
+        target: "elsewhere".into(),
+        ..plan.clone()
+    };
+    let with_another = MergePlan {
+        under: vec![1],
+        ..plan.clone()
+    };
+    for otherwise in [elsewhere, with_another] {
+        is(
+            &merge(otherwise).unwrap_err(),
+            WriteProblem::MergesOtherwise,
+        );
+    }
+    assert_eq!(read(backend, served), served.full);
+    for method in [Some(full.ways[0].method), None] {
+        assert_eq!(merge(plan.clone()).unwrap(), method);
+        let after = read(backend, served);
+        assert_eq!(after.pull.state, PullRequestState::Merged);
+        assert_eq!(after.merged.unwrap().name, full.me);
+        assert_eq!(after.mergeable, None);
     }
 }
 

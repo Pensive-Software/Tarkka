@@ -1,3 +1,8 @@
+use std::{
+    io::{BufRead, BufReader, Write},
+    net::TcpListener,
+};
+
 use model::TokenSource;
 
 use super::*;
@@ -8,7 +13,7 @@ fn failure(reply: Reply) -> anyhow::Error {
     let api = api(move |request| {
         Ok(match request {
             Request::Query(_) => reply.clone(),
-            Request::Me => ok(json!({ "login": "vera" })),
+            _ => ok(json!({ "login": "vera" })),
         })
     });
     let answer = api.ask::<Value>("{ viewer { login } }", Value::Null);
@@ -198,4 +203,25 @@ fn a_token_that_can_only_read_is_told_from_a_person_who_may_not_write() {
     let locked = refused_change("FORBIDDEN", "The conversation is locked");
     assert!(!locked.is::<WriteProblem>());
     assert!(locked.to_string().contains("The conversation is locked"));
+}
+
+/// Without it GitHub answers as the oldest version does, which can't merge a stack.
+#[test]
+fn each_request_names_the_version_it_s_written_for() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let seen = thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut lines = BufReader::new(&stream).lines().map(Result::unwrap);
+        let head: Vec<_> = lines.by_ref().take_while(|line| !line.is_empty()).collect();
+        let answer = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}";
+        (&stream).write_all(answer.as_bytes()).unwrap();
+        head
+    });
+    let agent = ureq::Agent::new_with_defaults();
+    let api = Api::new(tokens(), Http { agent, address });
+    api.rest(Request::Get("user".into())).unwrap();
+    let version = "x-github-api-version: 2026-03-10";
+    let seen = seen.join().unwrap();
+    assert!(seen.iter().any(|line| line.eq_ignore_ascii_case(version)));
 }

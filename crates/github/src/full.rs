@@ -5,14 +5,16 @@ use std::collections::HashMap;
 use anyhow::{Context as _, Result};
 use jiff::Timestamp;
 use model::{
-    CommentOnForge, CommitOnForge, DiffLine, ForgeId, ForgeRepository, MergedBy, PullRequest,
-    Remark, ReviewComment, ReviewPlace, ReviewThread, StateChange, ThreadOnForge, Verdict,
+    Block, CommentOnForge, CommitOnForge, DiffLine, ForgeId, ForgeRepository, Mergeable, MergedBy,
+    PullRequest, Remark, ReviewComment, ReviewPlace, ReviewThread, StateChange, ThreadOnForge,
+    Verdict, merging_before,
 };
 use serde::Deserialize;
 use serde_json::json;
 
 use crate::{
     api::{Api, MissingScope},
+    merge::{self, ALLOWED, AllowedAnswer, MESSAGES, MessagesAnswer, RULES, RulesAnswer},
     mergeable::{self, InStackAnswer, MergeStateAnswer, Own, ReviewDecisionAnswer, STATE},
     pages::{NodesAnswer, PageAnswer, Paged},
     pull::{
@@ -33,6 +35,8 @@ const NEWEST_COMMITS: &str =
 #[serde(rename_all = "camelCase")]
 struct FullAnswer {
     viewer_permission: Option<String>,
+    #[serde(flatten)]
+    allowed: AllowedAnswer,
     pull_request: Option<PullRequestAnswer>,
 }
 
@@ -43,6 +47,11 @@ struct PullRequestAnswer {
     pull: PullRequestSummaryAnswer,
     whole_stack: Option<StackAnswer<InStackAnswer>>,
     merge_state_status: MergeStateAnswer,
+    is_merge_queue_enabled: bool,
+    #[serde(flatten)]
+    rules: RulesAnswer,
+    #[serde(flatten)]
+    messages: MessagesAnswer,
     review_decision: Option<ReviewDecisionAnswer>,
     merged_at: Option<Timestamp>,
     merged_by: Option<ActorAnswer>,
@@ -214,9 +223,9 @@ fn read_with(
         "query Full($owner: String!, $name: String!, $number: Int!) {{
             viewer {{ login avatarUrl(size: 80) }}
             repository(owner: $owner, name: $name) {{
-                viewerPermission
+                viewerPermission {ALLOWED}
                 pullRequest(number: $number) {{
-                    {} {} {STATE} reviewDecision
+                    {} {} {STATE} reviewDecision isMergeQueueEnabled {RULES} {MESSAGES}
                     mergedAt mergedBy {{ __typename login avatarUrl(size: 80) }}
                     viewerCanUpdate viewerCanClose viewerCanReopen
                     body {NEWEST_COMMITS} {} {} {} {}
@@ -241,20 +250,37 @@ fn read_with(
 
     let (pull, checks) = full.pull.read(api, Some(number))?;
     let stack = full.whole_stack.into_iter().flat_map(StackAnswer::in_order);
-    let (stack, states): (Vec<_>, HashMap<_, _>) = stack
+    let (mut states, mut rules) = (HashMap::new(), HashMap::new());
+    let stack: Vec<_> = stack
         .map(|stacked| {
             let pull = stacked.brief.read();
-            let state = (pull.number, stacked.merge_state_status);
-            (pull, state)
+            states.insert(pull.number, stacked.merge_state_status);
+            rules.insert(pull.number, stacked.rules);
+            pull
         })
-        .unzip();
+        .collect();
+    let lowest = merging_before(&stack, number).next();
+    let rules = lowest.and_then(|lowest| rules.remove(&lowest.number));
     let own = Own {
         state: full.merge_state_status,
         decision: full.review_decision,
         checks: &checks,
     };
-    let mergeable = (may_merge && pull.is_up_for_review())
-        .then(|| mergeable::mergeable(api, repository, &pull, &own, &stack, &states));
+    // It would go into the queue, which isn't shown yet.
+    let may_merge = may_merge && !full.is_merge_queue_enabled;
+    let ways = merge::ways(
+        &about.repository.allowed,
+        rules.unwrap_or(full.rules),
+        full.messages,
+    );
+    let mergeable = (may_merge && pull.is_up_for_review()).then(|| {
+        match mergeable::mergeable(api, repository, &pull, &own, &stack, &states) {
+            Mergeable::Ready | Mergeable::Unknown if ways.is_empty() => {
+                Mergeable::Blocked(Block::NoWay)
+            }
+            mergeable => mergeable,
+        }
+    });
     let id = &pull.id.0;
     let waiting = requests.all(api, id, full.review_requests)?.into_iter();
     let waiting = waiting.filter_map(|request| request.requested_reviewer);
@@ -289,6 +315,7 @@ fn read_with(
         remarks,
         stack,
         mergeable,
+        ways,
         merged: full.merged_at.map(|at| MergedBy {
             name: login(full.merged_by).into(),
             at: at.into(),

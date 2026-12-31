@@ -81,7 +81,7 @@ impl Asked {
                 })
             } else {
                 assert!(query.contains("isRequired(pullRequestNumber: 3)"));
-                json!({ "viewerPermission": self.permission, "pullRequest": pull })
+                repository_with(self.permission, pull.clone())
             };
             let data = json!({ "viewer": { "login": "vera" }, "repository": repository });
             Ok(ok(json!({ "data": data })))
@@ -173,12 +173,13 @@ fn one_step_github_keeps_to_itself_isn_t_called_in_step() {
 }
 
 #[test]
-fn one_left_out_of_its_own_stack_isn_t_called_ready() {
+fn one_left_out_of_its_own_stack_can_t_merge() {
     let long = Asked {
         left_out: true,
         ..Asked::new("CLEAN").on(&[up(1, "CLEAN")])
     };
-    assert_eq!(long.mergeable(), Some(Mergeable::Unknown));
+    let blocked = Mergeable::Blocked(Block::LongStack);
+    assert_eq!(long.mergeable(), Some(blocked));
 }
 
 #[test]
@@ -191,6 +192,12 @@ fn someone_who_can_only_read_isn_t_told_about_merging() {
 }
 
 #[test]
+fn one_that_would_go_into_a_queue_isn_t_told_about_merging() {
+    let queued = Asked::new("CLEAN").with(json!({ "isMergeQueueEnabled": true }));
+    assert_eq!(queued.mergeable(), None);
+}
+
+#[test]
 fn a_merged_one_says_who_merged_it() {
     let merged = json!({ "state": "MERGED", "mergedAt": day(8), "mergedBy": person("noor") });
     let full = Asked::new("UNKNOWN").with(merged).read();
@@ -199,4 +206,40 @@ fn a_merged_one_says_who_merged_it() {
         at: at(&day(8)),
     };
     assert_eq!((full.merged, full.mergeable), (Some(by), None));
+}
+
+#[test]
+fn only_ways_the_branch_it_ends_up_on_allows_are_offered() {
+    let ways = |asked: Asked| -> Vec<_> {
+        let ways = asked.read().ways.into_iter();
+        ways.map(|way| way.method).collect()
+    };
+    let base = |linear: bool, rules: Value| {
+        let rules = json!({ "nodes": rules });
+        let rule = json!({ "requiresLinearHistory": linear });
+        json!({ "baseRef": { "refUpdateRule": rule, "rules": rules } })
+    };
+    let on = |base: Value| Asked::new("CLEAN").with(base);
+    let both = [MergeMethod::Squash, MergeMethod::MergeCommit];
+    let deletion = json!({ "type": "DELETION", "parameters": {} });
+    assert_eq!(ways(on(base(false, json!([deletion])))), both);
+
+    let linear = json!({ "type": "REQUIRED_LINEAR_HISTORY", "parameters": null });
+    for linear in [base(true, json!([])), base(false, json!([linear]))] {
+        assert_eq!(ways(on(linear)), [MergeMethod::Squash]);
+    }
+    let methods = json!({ "allowedMergeMethods": ["MERGE", "REBASE"] });
+    let only = base(
+        false,
+        json!([{ "type": "PULL_REQUEST", "parameters": methods }]),
+    );
+    assert_eq!(ways(on(only.clone())), [MergeMethod::MergeCommit]);
+    let none = json!([{ "type": "PULL_REQUEST", "parameters": { "allowedMergeMethods": [] } }]);
+    let none = on(base(false, none)).read();
+    let blocked = Mergeable::Blocked(Block::NoWay);
+    assert_eq!((none.ways, none.mergeable), (vec![], Some(blocked)));
+
+    let lowest = with(up(1, "CLEAN"), only);
+    let stacked = on(base(true, json!([]))).on(&[lowest, up(2, "CLEAN")]);
+    assert_eq!(ways(stacked), [MergeMethod::MergeCommit]);
 }

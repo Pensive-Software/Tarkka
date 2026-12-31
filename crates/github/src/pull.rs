@@ -13,7 +13,8 @@ use serde::{Deserialize, de::IgnoredAny};
 use crate::{
     api::Api,
     checks::{self, RollupAnswer},
-    mergeable,
+    merge::RULES,
+    mergeable::STATE,
     pages::NodesAnswer,
 };
 
@@ -56,7 +57,7 @@ pub(crate) struct BriefAnswer {
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-enum StateAnswer {
+pub(crate) enum StateAnswer {
     Open,
     Merged,
     Closed,
@@ -150,15 +151,15 @@ fn brief_fields() -> String {
 }
 
 /// What to read of the stack a pull request is in, for a [`StackAnswer`] of `stacked`.
-fn stack_of(stacked: &str) -> String {
+pub(crate) fn stack_of(stacked: &str) -> String {
     format!(
         "stack {{ entries(first: 100) {{ nodes {{ position pullRequest {{ {stacked} }} }} }} }}"
     )
 }
 
-/// What to read of everything in its stack, for a [`StackAnswer`] of [`mergeable::InStackAnswer`].
+/// What to read of everything in its stack, for a [`StackAnswer`] of [`crate::mergeable::InStackAnswer`].
 pub(crate) fn whole_stack() -> String {
-    let stacked = format!("{} {}", brief_fields(), mergeable::STATE);
+    let stacked = format!("{} {STATE} {RULES}", brief_fields());
     format!("wholeStack: {}", stack_of(&stacked))
 }
 

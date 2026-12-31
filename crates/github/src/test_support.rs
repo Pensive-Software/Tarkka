@@ -1,6 +1,6 @@
 //! A GitHub that gives invented answers, so no test reaches the network.
 
-use std::fmt;
+use std::{fmt, time::Duration};
 
 use anyhow::Result;
 
@@ -30,6 +30,8 @@ impl<F: Fn(Request) -> Result<Reply> + Send + Sync> Transport for Answers<F> {
         assert_eq!(token.value, TOKEN);
         Ok((self.0)(request)?)
     }
+
+    fn pause(&self, _: Duration) {}
 }
 
 /// An API that `answer` answers, signed in through `GH_TOKEN`.

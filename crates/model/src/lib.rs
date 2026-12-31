@@ -78,11 +78,13 @@ pub use language_server::{
     ServerProvider, SessionFile, Stamped, Started, Starting,
 };
 pub use live_pull_request::{
-    Changing, DraftReply, DraftReview, EarlierTextArrived, KnownPullRequest, LivePullRequest,
-    NotSaved, OnPage, PendingComment, PendingId, ReviewSent, SAVE_AGAIN_AFTER,
+    Asked, Changing, DraftReply, DraftReview, EarlierTextArrived, KnownPullRequest,
+    LivePullRequest, NotSaved, OnPage, PendingComment, PendingId, ReviewSent, SAVE_AGAIN_AFTER,
 };
 pub use load::{Load, ReadError};
-pub use merging::{Block, Mergeable, MergedBy, UnderBlock, merging_before};
+pub use merging::{
+    Block, Merge, MergeMethod, MergePlan, Mergeable, MergedBy, UnderBlock, merging_before,
+};
 pub use notice::{Detail, Fix, FixStep, FixtureGap, Notice, Origin, Severity};
 pub use notices::{Held, Notices};
 pub use package_file::{PACKAGE_FILE, PackageFile, PackageManager};

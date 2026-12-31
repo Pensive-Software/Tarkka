@@ -4,6 +4,7 @@
 use std::{
     fmt,
     io::{self, Read},
+    thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -25,13 +26,21 @@ use crate::{
 /// documentation asks for.
 const BURST_WAIT: Duration = Duration::from_secs(60);
 
+/// The header that picks the REST API's version. The one GitHub takes without it can't merge a stack.
+const REST_VERSION: (&str, &str) = ("X-GitHub-Api-Version", "2026-03-10");
+
 pub(crate) enum Request {
     /// A GraphQL query or mutation, as the JSON to send.
     Query(String),
-    /// Who the token belongs to. It's counted apart from queries, so it still works once those have
-    /// run out.
-    Me,
+    /// Reads this path of the REST API.
+    Get(String),
+    /// Changes something at this path of the REST API, with the JSON to send.
+    Put(String, String),
 }
+
+/// Who the token belongs to, as a path of the REST API. That's counted apart from queries, so it
+/// still works once those have run out.
+const ME: &str = "user";
 
 /// What GitHub sent back, whatever its status.
 #[derive(Clone, Debug, Default)]
@@ -78,6 +87,11 @@ impl From<NoAnswer> for anyhow::Error {
 /// Carries a request to GitHub, or in a test to an invented answer.
 pub(crate) trait Transport: fmt::Debug + Send + Sync {
     fn send(&self, token: &Token, request: Request) -> Result<Reply, NoAnswer>;
+
+    /// Waits before asking the same again.
+    fn pause(&self, pause: Duration) {
+        thread::sleep(pause);
+    }
 }
 
 #[derive(Debug)]
@@ -152,16 +166,12 @@ impl ErrorAnswer {
     /// Why GitHub didn't make a change. When it can't say what kind of error it is, it broke down
     /// partway.
     fn kept_from_changing(&self, token: &Token) -> anyhow::Error {
-        let read_only = WriteProblem::ReadOnly {
-            token: token.source,
-        };
         match self.kind.as_deref() {
             None => perhaps_changed(&anyhow!("{}", self.message)),
             Some("NOT_FOUND") => WriteProblem::Gone.into(),
-            // A token made for some repositories or permissions is refused in these words, and
             // `FORBIDDEN` alone can also be about the person.
-            Some("FORBIDDEN") if self.message.contains("not accessible by") => read_only.into(),
-            Some("INSUFFICIENT_SCOPES") => read_only.into(),
+            Some("FORBIDDEN") if is_out_of_reach(&self.message) => read_only(token).into(),
+            Some("INSUFFICIENT_SCOPES") => read_only(token).into(),
             Some(_) if self.message.is_empty() => anyhow!("GitHub refused it without a reason"),
             Some(_) => anyhow!("GitHub refused it: {}", self.message),
         }
@@ -261,23 +271,9 @@ impl Api {
         variables: Value,
     ) -> Result<Answer<T>, NoAnswer> {
         let body = json!({ "query": query, "variables": variables }).to_string();
-        let reply = self.transport.send(token, Request::Query(body))?;
-        match reply.status {
-            200 => {}
-            401 => {
-                let token = token.source;
-                return Err(ForgeProblem::Refused { token }.into());
-            }
-            status => {
-                if let Some(problem) = self.limit(token, &reply) {
-                    return Err(problem.into());
-                }
-                let error = anyhow!("GitHub answered {status}{}", said(&reply.body));
-                return Err(match status {
-                    500.. => NoAnswer::Unclear(error),
-                    _ => NoAnswer::Refused(error),
-                });
-            }
+        let reply = self.send(token, Request::Query(body))?;
+        if reply.status != 200 {
+            return Err(NoAnswer::Refused(reply.error()));
         }
         let read = |body: &str| {
             let answer: Value = serde_json::from_str(body)?;
@@ -291,6 +287,40 @@ impl Api {
             return Err(problem.unwrap_or_else(|| wait(BURST_WAIT)).into());
         }
         Ok(answer)
+    }
+
+    /// What GitHub's REST API sends back, for what GraphQL can't do. It can still have refused.
+    pub(crate) fn rest(&self, request: Request) -> Result<Reply, NoAnswer> {
+        self.send(&self.tokens.token()?, request)
+    }
+
+    /// What GitHub sends back, unless it refuses the token, takes no more requests for now or broke
+    /// down.
+    fn send(&self, token: &Token, request: Request) -> Result<Reply, NoAnswer> {
+        let reply = self.transport.send(token, request)?;
+        match reply.status {
+            200..300 => Ok(reply),
+            401 => {
+                let token = token.source;
+                Err(ForgeProblem::Refused { token }.into())
+            }
+            500.. => Err(NoAnswer::Unclear(reply.error())),
+            // What any other answer says of a limit is about the next request.
+            403 | 429 => match self.limit(token, &reply) {
+                Some(problem) => Err(problem.into()),
+                None => Ok(reply),
+            },
+            _ => Ok(reply),
+        }
+    }
+
+    pub(crate) fn pause(&self, pause: Duration) {
+        self.transport.pause(pause);
+    }
+
+    /// The problem of a refusal that [`is_out_of_reach`].
+    pub(crate) fn read_only(&self) -> Result<WriteProblem> {
+        Ok(read_only(&self.tokens.token()?))
     }
 
     /// The limit `reply` says was reached, if it's about one.
@@ -309,7 +339,7 @@ impl Api {
     }
 
     fn me(&self, token: &Token) -> Option<String> {
-        let reply = self.transport.send(token, Request::Me).ok()?;
+        let reply = self.transport.send(token, Request::Get(ME.into())).ok()?;
         let me: UserAnswer = serde_json::from_str(&reply.body).ok()?;
         Some(me.login)
     }
@@ -329,17 +359,32 @@ fn wait(delay: Duration) -> ForgeProblem {
     }
 }
 
-/// The reason in an answer that isn't a query's, to follow its status.
-fn said(body: &str) -> String {
-    #[derive(Deserialize)]
-    struct RefusalAnswer {
-        message: String,
+/// Whether GitHub refused a change in the words it has for a token made for some repositories or
+/// permissions.
+pub(crate) fn is_out_of_reach(said: &str) -> bool {
+    said.contains("not accessible by")
+}
+
+fn read_only(token: &Token) -> WriteProblem {
+    WriteProblem::ReadOnly {
+        token: token.source,
     }
-    let said = serde_json::from_str(body);
-    said.map_or_else(
-        |_| String::new(),
-        |RefusalAnswer { message }| format!(": {message}"),
-    )
+}
+
+impl Reply {
+    /// Its status, with the reason if it has one.
+    fn error(&self) -> anyhow::Error {
+        #[derive(Deserialize)]
+        struct RefusalAnswer {
+            message: String,
+        }
+        let said = serde_json::from_str(&self.body);
+        let said = said.map_or_else(
+            |_| String::new(),
+            |RefusalAnswer { message }| format!(": {message}"),
+        );
+        anyhow!("GitHub answered {}{said}", self.status)
+    }
 }
 
 /// The real GitHub.
@@ -378,22 +423,30 @@ impl Transport for Http {
         let mut bearer = bearer.context("the token has characters no token can have")?;
         bearer.set_sensitive(true);
         let body = match &request {
-            Request::Query(body) => body.as_str(),
-            Request::Me => "",
+            Request::Query(body) | Request::Put(_, body) => body.as_str(),
+            Request::Get(_) => "",
         };
         let mut body = Outgoing {
             left: body.as_bytes(),
             sent: false,
         };
-        let response = match request {
-            Request::Query(_) => (self.agent.post(format!("{}/graphql", self.address)))
+        let address = |path: &str| format!("{}/{path}", self.address);
+        let write = match &request {
+            Request::Get(path) => Err(self.agent.get(address(path))),
+            Request::Query(_) => Ok(self.agent.post(address("graphql"))),
+            Request::Put(path, _) => Ok(self.agent.put(address(path))),
+        };
+        let response = match write {
+            Err(read) => read
                 .header(header::AUTHORIZATION, bearer)
+                .header(REST_VERSION.0, REST_VERSION.1)
+                .call(),
+            Ok(write) => write
+                .header(header::AUTHORIZATION, bearer)
+                .header(REST_VERSION.0, REST_VERSION.1)
                 .header(header::CONTENT_LENGTH, body.left.len())
                 .content_type("application/json")
                 .send(SendBody::from_reader(&mut body)),
-            Request::Me => (self.agent.get(format!("{}/user", self.address)))
-                .header(header::AUTHORIZATION, bearer)
-                .call(),
         };
         let no_answer = |error| match body.sent {
             true => NoAnswer::Unclear(unreachable(error)),

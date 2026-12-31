@@ -7,8 +7,8 @@ use anyhow::Result;
 use gpui::SharedString;
 
 use crate::{
-    DiffLine, ForgeId, NextPart, PullRequest, PullRequestPart, ReviewComment, ReviewThread,
-    StateChange, Verdict,
+    DiffLine, ForgeId, Merge, MergeMethod, MergePlan, NextPart, PullRequest, PullRequestPart,
+    ReviewComment, ReviewThread, StateChange, Verdict,
 };
 
 /// A repository on a forge.
@@ -93,6 +93,17 @@ pub trait ForgeBackend: Send + Sync + fmt::Debug {
     fn send_review(&self, pull: &ForgeId, commit: &str, review: &NewReview) -> Result<()>;
     /// Makes a change that's in [`PullRequest::can`].
     fn change_state(&self, pull: &ForgeId, change: StateChange) -> Result<()>;
+    /// Merges a pull request with every open one under it in its stack, or none of them, and waits
+    /// until that's done. Fails with [`WriteProblem::NewerCommits`] or [`WriteProblem::MergesOtherwise`]
+    /// when that isn't what `plan` says. Asking again is safe, whether it's still merging or has
+    /// merged. Gives the method it merged by, which is the earlier one's when it still was, or `None`
+    /// when the forge doesn't say.
+    fn merge(
+        &self,
+        repository: &ForgeRepository,
+        plan: &MergePlan,
+        merge: &Merge,
+    ) -> Result<Option<MergeMethod>>;
 }
 
 /// A comment to save.
@@ -160,6 +171,8 @@ pub enum WriteProblem {
     NoPlace,
     /// Commits were pushed after the one that the lines are of.
     NewerCommits,
+    /// It would end up on another branch than the person was told, or others would merge with it.
+    MergesOtherwise,
     /// The comment, thread or pull request was deleted.
     Gone,
 }
@@ -234,6 +247,7 @@ impl fmt::Display for WriteProblem {
             Self::ReadOnly { token } => write!(f, "{token} can read but not write"),
             Self::NoPlace => f.write_str("It takes no comment that far from a change"),
             Self::NewerCommits => f.write_str("Commits were pushed since, so the lines moved"),
+            Self::MergesOtherwise => f.write_str("Its base or its stack changed since"),
             Self::Gone => f.write_str("It was deleted there"),
         }
     }

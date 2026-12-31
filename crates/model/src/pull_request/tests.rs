@@ -117,3 +117,14 @@ fn new_commits_have_an_author_and_a_count_when_those_are_known() {
     // After a force push, the commit that was read isn't in the pull request anymore.
     assert_eq!(full.since("z"), new(None, None));
 }
+
+#[test]
+fn those_under_it_merge_with_it_at_once() {
+    let mut full = fixtures::pull_requests::discussed();
+    fixtures::pull_requests::stack(&mut full);
+    full.merge(fixtures::as_of());
+    let merged = full.stack.iter().take_while(|pull| pull.number != 421);
+    let mut states = merged.map(|pull| pull.state);
+    assert!(states.all(|state| state == PullRequestState::Merged));
+    assert_eq!(full.stack.last().unwrap().state, PullRequestState::Open);
+}

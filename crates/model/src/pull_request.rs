@@ -10,7 +10,7 @@ use std::{
 
 use gpui::SharedString;
 
-use crate::{Mergeable, MergedBy, Remark, ReviewThread, merging_before};
+use crate::{Merge, MergePlan, Mergeable, MergedBy, Remark, ReviewThread, merging_before};
 
 /// What a forge calls one of its things, such as a comment. Only its backend can read it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -267,6 +267,9 @@ pub struct PullRequest {
     pub can: Vec<StateChange>,
     /// `None` when it isn't up for review, or the person may not merge it.
     pub mergeable: Option<Mergeable>,
+    /// Each way its repository lets it merge, with the message its forge would write. The one the forge
+    /// offers first comes first.
+    pub ways: Vec<Merge>,
     /// `None` until it merges.
     pub merged: Option<MergedBy>,
 }
@@ -304,6 +307,35 @@ impl PullRequest {
     pub fn target(&self) -> &SharedString {
         let mut under = merging_before(&self.stack, self.pull.number);
         &under.next().unwrap_or(&self.pull).base
+    }
+
+    /// How it merges, for someone who saw `commit` as its newest.
+    pub fn merge_plan(&self, commit: String) -> MergePlan {
+        let number = self.pull.number;
+        MergePlan {
+            number,
+            commit,
+            target: self.target().clone(),
+            under: merging_before(&self.stack, number)
+                .map(|pull| pull.number)
+                .collect(),
+        }
+    }
+
+    /// Has it as it is once the person merged it, with everything under it.
+    pub(crate) fn merge(&mut self, at: SystemTime) {
+        let number = self.pull.number;
+        let last = self.stack.iter().position(|pull| pull.number == number);
+        let under = &mut self.stack[..last.map_or(0, |last| last + 1)];
+        for pull in under.iter_mut().chain([&mut self.pull]) {
+            pull.state = PullRequestState::Merged;
+        }
+        self.can.clear();
+        self.mergeable = None;
+        self.merged = Some(MergedBy {
+            name: self.me.clone(),
+            at,
+        });
     }
 
     /// The commits that were pushed after `commit`, or `None` when that's still the newest.
