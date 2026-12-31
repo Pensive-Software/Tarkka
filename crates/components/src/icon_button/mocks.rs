@@ -19,6 +19,13 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                     .map(|(label, icon)| (label, IconButton::new(label, icon).into_any_element())),
                 )
                 .section(
+                    "Turns something on and off",
+                    [("Off", false), ("On", true)].map(|(label, on)| {
+                        let button = IconButton::new(label, IconName::History).on(on);
+                        (label, button.into_any_element())
+                    }),
+                )
+                .section(
                     "Busy",
                     [(
                         "Fetching",
@@ -41,6 +48,6 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                 )
                 .into_any_element()
         })
-        .size(640., 360.),
+        .size(640., 450.),
     ]
 }

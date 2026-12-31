@@ -7,16 +7,16 @@ use super::{FakeWorktree, Recorded, worktree::old_path};
 use crate::{Blame, Blamed, FileChange, LineCommit, LineDiff, Version, fixtures::as_of};
 
 const HOUR: u64 = 60 * 60;
-const DAY: u64 = 24 * HOUR;
-/// Who wrote the commits, and how many hours ago, newest first. Older ones start over with who, and
-/// are a year older each time.
-const WRITTEN: &[(&str, &str, u64)] = &[
-    ("Sam Doe", "sam@example.com", 2),
-    ("Ines Vale", "ines@example.com", 3 * 24),
-    ("Theo Park", "theo@example.com", 3 * 7 * 24),
-    ("Noor Hale", "noor@example.com", 16 * 7 * 24),
-    ("Ada Moss", "ada@example.com", 2 * 53 * 7 * 24),
+/// Who wrote the commits, newest first, starting over after the last.
+const AUTHORS: &[(&str, &str)] = &[
+    ("Sam Doe", "sam@example.com"),
+    ("Ines Vale", "ines@example.com"),
+    ("Theo Park", "theo@example.com"),
+    ("Noor Hale", "noor@example.com"),
+    ("Ada Moss", "ada@example.com"),
 ];
+/// How many days ago, newest first. Those after the last are a year older each time.
+const DAYS_AGO: &[u64] = &[0, 1, 2, 4, 9, 22, 60, 130, 290];
 
 impl FakeWorktree {
     /// `None` when the commit or the file isn't here. `sample` is its text when no commit keeps it.
@@ -104,13 +104,14 @@ fn as_text(version: &Version) -> Option<&str> {
 }
 
 fn line_commit((index, Recorded { commit, .. }): (usize, &Recorded)) -> LineCommit {
-    let (author, email, hours) = WRITTEN[index % WRITTEN.len()];
-    let years = (index / WRITTEN.len()) as u64;
+    let (author, email) = AUTHORS[index % AUTHORS.len()];
+    let past = (index + 1).saturating_sub(DAYS_AGO.len()) as u64;
+    let days = DAYS_AGO[index.min(DAYS_AGO.len() - 1)] + past * 365;
     LineCommit {
         sha: commit.sha.clone(),
         title: commit.title.clone(),
         author: author.into(),
         email: email.into(),
-        written: as_of() - Duration::from_secs(hours * HOUR + years * 53 * 7 * DAY),
+        written: as_of() - Duration::from_secs((days * 24 + 2) * HOUR),
     }
 }

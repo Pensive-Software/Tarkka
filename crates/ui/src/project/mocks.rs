@@ -22,7 +22,7 @@ use super::{
     tab_options::{PATH_ROW, TABS, TabsMode},
 };
 use crate::{
-    editor::{Mode, SAVE, SaveMode},
+    editor::{Mode, SAVE, SaveMode, toggle_blame},
     mock_window,
     pull_requests::{Finder, Page},
     sign_in::{Ask, Step},
@@ -161,6 +161,16 @@ fn window_mocks() -> Vec<Mock> {
                 in_main_view(|main_view, _, cx| {
                     main_view.select_uncommitted_path("crates/ui/src/root.rs".as_ref(), cx)
                 }),
+                window,
+                cx,
+            )
+        }),
+        mock_window::mock("project", "blame", |window, cx| framed(blamed, window, cx)),
+        mock_window::mock("project", "blame_failed", |window, cx| {
+            framed_on(
+                fixtures::failing_projects(FailingRead::Blame),
+                TARKKA,
+                blamed,
                 window,
                 cx,
             )
@@ -570,4 +580,12 @@ pub(super) fn framed_on(
         .expect("the window opens on a project");
     view.update(cx, |view, cx| setup(view, window, cx));
     tarkka.into()
+}
+
+fn blamed(view: &mut ProjectView, _: &mut Window, cx: &mut Context<ProjectView>) {
+    toggle_blame(view.worktree.scope(), cx);
+    (view.main_view).update(cx, |main_view, cx| {
+        main_view.select_uncommitted_path("crates/ui/src/root.rs".as_ref(), cx)
+    });
+    view.set_editor_mode(Mode::File, cx);
 }

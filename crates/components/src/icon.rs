@@ -80,6 +80,7 @@ pub enum IconName {
     Globe,
     Hash,
     Heart,
+    History,
     Inbox,
     Layers,
     List,

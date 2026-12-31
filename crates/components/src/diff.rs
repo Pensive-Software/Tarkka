@@ -6,7 +6,7 @@ use gpui::{
 };
 use theme::{ActiveTheme, Dp, IconSize, ThemeColors, dp};
 
-use crate::{Icon, IconName};
+use crate::{BlameMark, Icon, IconName};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LineKind {
@@ -80,6 +80,7 @@ pub struct DiffRow {
     current: bool,
     picked: Option<Picked>,
     commentable: bool,
+    blame: Option<BlameMark>,
     content: AnyElement,
 }
 
@@ -103,6 +104,7 @@ impl DiffRow {
             current: false,
             picked: None,
             commentable: false,
+            blame: None,
             content: content.into_any_element(),
         }
     }
@@ -142,6 +144,12 @@ impl DiffRow {
     /// the lines whose numbers are clicked.
     pub fn commentable(mut self) -> Self {
         self.commentable = true;
+        self
+    }
+
+    /// Says before the number who last changed the line, where every row makes room for that.
+    pub fn blame(mut self, blame: Option<BlameMark>) -> Self {
+        self.blame = blame;
         self
     }
 }
@@ -197,6 +205,7 @@ impl RenderOnce for DiffRow {
             div().flex_1().child(marks)
         });
         let number = self.number;
+        let banded = self.blame.as_ref().is_some_and(|blame| blame.banded);
         div()
             .relative()
             .flex()
@@ -205,8 +214,10 @@ impl RenderOnce for DiffRow {
             .when(self.caret, |row| {
                 row.debug_selector(move || format!("caret-line:{}", number.unwrap_or_default()))
             })
+            .children(self.blame)
             .child(
                 number_column(self.narrow)
+                    .when(banded, |column| column.bg(colors.surface_band))
                     .flex()
                     .flex_col()
                     .text_color(hue.unwrap_or(colors.text_disabled))

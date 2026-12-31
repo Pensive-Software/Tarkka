@@ -4,7 +4,8 @@ use gpui::{App, ElementId, SharedString, Window, div, prelude::*};
 use theme::{ActiveTheme, ColorRole, Dp, IconSize, dp};
 
 use crate::{
-    Callback, Icon, IconName, OnClick as _, Spinner, Tone, callback, outcome, tooltip::text_tooltip,
+    Callback, Icon, IconName, OnClick as _, Spinner, Tone, callback, outcome,
+    tooltip::tooltip_with_keys,
 };
 
 #[derive(IntoElement)]
@@ -15,6 +16,8 @@ pub struct IconButton {
     color: ColorRole,
     hover_fill: ColorRole,
     tooltip: Option<SharedString>,
+    keys: Option<SharedString>,
+    on: bool,
     busy: bool,
     outcome: Tone,
     on_click: Option<Callback<()>>,
@@ -30,6 +33,8 @@ impl IconButton {
             color: |colors| colors.text_muted,
             hover_fill: |colors| colors.surface_hover,
             tooltip: None,
+            keys: None,
+            on: false,
             busy: false,
             outcome: Tone::Neutral,
             on_click: None,
@@ -66,6 +71,18 @@ impl IconButton {
         self
     }
 
+    /// The keys that press it, beside the tooltip's text.
+    pub fn keys(mut self, keys: Option<SharedString>) -> Self {
+        self.keys = keys;
+        self
+    }
+
+    /// Filled, for one that turns something on and off, while that's on.
+    pub fn on(mut self, on: bool) -> Self {
+        self.on = on;
+        self
+    }
+
     /// Running what it started: a spinner in place of its icon, and clicks ignored.
     pub fn busy(mut self, busy: bool) -> Self {
         self.busy = busy;
@@ -89,7 +106,11 @@ impl RenderOnce for IconButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let mark = outcome::mark(self.outcome, IconSize::Medium, cx);
         let hover = (self.hover_fill)(&cx.theme().colors);
-        let color = (self.color)(&cx.theme().colors);
+        let filled = self.on.then_some(cx.theme().colors.surface_selected);
+        let color = match self.on {
+            true => cx.theme().colors.text_strong,
+            false => (self.color)(&cx.theme().colors),
+        };
         let radius = cx.density().radius_md;
         let ring = outcome::ring(&self.id, radius, self.outcome, window, cx);
         div()
@@ -101,7 +122,8 @@ impl RenderOnce for IconButton {
             .justify_center()
             .size(self.size)
             .rounded(radius)
-            .hover(move |button| button.bg(hover))
+            .when_some(filled, |button, fill| button.bg(fill))
+            .hover(move |button| button.bg(filled.unwrap_or(hover)))
             .map(|button| {
                 if self.busy {
                     button.child(Spinner::new("busy").size(IconSize::Medium).color(color))
@@ -117,7 +139,7 @@ impl RenderOnce for IconButton {
             .when_some(self.tooltip, |button, text| {
                 button
                     .debug_selector(|| format!("icon-button:{text}"))
-                    .tooltip(text_tooltip(text))
+                    .tooltip(tooltip_with_keys(text, self.keys))
             })
             .child(ring)
             .when(!self.busy, |button| button.on_click_callback(self.on_click))

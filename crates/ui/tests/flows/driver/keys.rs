@@ -45,6 +45,8 @@ pub enum Key {
     Commit,
     /// In a project, copies the path of the file the pointer rests on.
     CopyPath,
+    /// In a project, turns blame on or off.
+    ToggleBlame,
     /// In a project, a row in the Files panel to name a new file in.
     NewFile,
     /// In the editor, the next conflict, in this file or the next conflicted one.
@@ -96,6 +98,7 @@ impl Key {
             Key::Undo => "secondary-z",
             Key::Commit => "secondary-enter",
             Key::CopyPath => "secondary-shift-c",
+            Key::ToggleBlame => "secondary-alt-b",
             Key::NewFile => "secondary-n",
             Key::NextConflict => "f7",
             Key::StepForward => "space",

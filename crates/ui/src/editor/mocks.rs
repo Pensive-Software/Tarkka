@@ -18,6 +18,7 @@ use theme::{ActiveTheme, DensityPreset, Theme, dp};
 
 use super::{
     Editor, Mode,
+    blame::BLAME,
     hover::word_at,
     keys::{FindPrevious, OpenFind},
     pane_render::{EMPTY_RESULT, EmptyResult},
@@ -77,6 +78,21 @@ pub(crate) fn mocks() -> Vec<Mock> {
             finding_back("final", window, cx)
         })
         .size(760., 390.),
+        // The whole file, since only its longer runs show the bands.
+        Mock::new("editor", "blame", |window, cx| {
+            blamed(Mode::File, window, cx)
+        })
+        .size(760., 620.),
+        Mock::new("editor", "blame_light", |window, cx| {
+            cx.set_global(Theme::tarkka_light());
+            blamed(Mode::File, window, cx)
+        })
+        .size(760., 620.),
+        // Folded and slim enough to wrap.
+        Mock::new("editor", "blame_wrapped", |window, cx| {
+            blamed(Mode::Changes, window, cx)
+        })
+        .size(380., 520.),
         // The server's colors over tree-sitter's, in a theme that gives parameters their own.
         Mock::new("editor", "language_colors_paper", |window, cx| {
             cx.set_global(Theme::tarkka_paper());
@@ -144,6 +160,19 @@ fn editor(window: &mut Window, cx: &mut App) -> AnyView {
         TARKKA_ROOT,
         SYNTAX_SAMPLE,
         Mode::Changes,
+        |_, _, _, _| {},
+        window,
+        cx,
+    )
+}
+
+fn blamed(mode: Mode, window: &mut Window, cx: &mut App) -> AnyView {
+    crate::declare_settings(cx);
+    BLAME.set(true, cx);
+    open(
+        TARKKA_ROOT,
+        SYNTAX_SAMPLE,
+        mode,
         |_, _, _, _| {},
         window,
         cx,
@@ -279,6 +308,7 @@ fn open(
     crate::declare_settings(cx);
     let projects = cx.new(|cx| {
         let mut projects = fixtures::trusting(Arc::default());
+        projects.as_of = Some(fixtures::as_of());
         projects.set_language_servers(Arc::new(FakeLanguageServers), cx);
         projects
     });
@@ -289,6 +319,7 @@ fn open(
     let open = projects.update(cx, |projects, cx| {
         projects.open_document(root.into(), key.clone(), cx)
     });
+    let source = projects.clone();
     let editor = cx.new(|cx| {
         cx.spawn_in(window, async move |editor, cx| {
             let document = open.await.document().cloned();
@@ -302,7 +333,7 @@ fn open(
                 .ok();
         })
         .detach();
-        Editor::new(Scope::Everywhere, window, cx)
+        Editor::new(Scope::Everywhere, window, cx).blames(source, root.into(), cx)
     });
     cx.new(|_| Frame(editor)).into()
 }

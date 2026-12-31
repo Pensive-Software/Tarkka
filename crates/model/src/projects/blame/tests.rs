@@ -202,3 +202,21 @@ async fn blame_that_counts_other_lines_isnt_shown(cx: &mut TestAppContext) {
     let blame = opened.blame(DocumentSide::Base, cx);
     assert!(matches!(blame, Some(Load::Failed(_))));
 }
+
+#[gpui::test]
+async fn typing_leaves_the_other_lines_their_commits(cx: &mut TestAppContext) {
+    let opened = open_with_blame(Source::Uncommitted, cx).await;
+    let commits = |cx: &TestAppContext| {
+        opened.document.read_with(cx, |document, _| {
+            let commit = |line| document.line_commit(DocumentSide::New, line).cloned();
+            (0..document.line_count()).map(commit).collect::<Vec<_>>()
+        })
+    };
+    let before = commits(cx);
+    assert!(before[0].is_some());
+    (opened.document).update(cx, |document, cx| document.edit(0..0, "// Typed.\n", cx));
+    cx.run_until_parked();
+    let after = commits(cx);
+    assert_eq!(after[0], None);
+    assert_eq!(after[1..], before);
+}

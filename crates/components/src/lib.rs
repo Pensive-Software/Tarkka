@@ -7,6 +7,7 @@ mod animate;
 mod answer_buttons;
 mod avatar;
 mod back_button;
+mod blame_mark;
 mod breadcrumb;
 mod button;
 mod button_group;
@@ -119,6 +120,7 @@ pub use animate::{Animate, Animated, each_frame};
 pub use answer_buttons::{Answer, AnswerButtons};
 pub use avatar::{Avatar, Pictures};
 pub use back_button::BackButton;
+pub use blame_mark::{BlameMark, Changed, Recency};
 pub use breadcrumb::Breadcrumb;
 pub use button::{Button, ButtonStyle};
 pub use button_group::ButtonGroup;
@@ -273,6 +275,7 @@ pub fn mocks() -> Vec<mock::Mock> {
         file_icon::mocks(),
         file_preview::mocks(),
         avatar::mocks(),
+        blame_mark::mocks(),
         back_button::mocks(),
         kbd::mocks(),
         key_list::mocks(),

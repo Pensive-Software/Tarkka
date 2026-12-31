@@ -7,7 +7,7 @@ use gpui::Context;
 use text::SourceStamp;
 
 use super::{Document, DocumentSide};
-use crate::{Blame, Blamed, FileOrigin, Load};
+use crate::{Blame, Blamed, FileOrigin, LineCommit, Load};
 
 #[derive(Default)]
 pub(super) struct DocumentBlame {
@@ -44,6 +44,19 @@ impl Document {
         };
         let asked = asked.as_ref()?;
         (asked.text == self.side_stamp(side)).then_some(&asked.blame)
+    }
+
+    /// The commit the line at `index` of `side` is from. `None` when it's in no commit, or none is
+    /// known.
+    pub fn line_commit(&self, side: DocumentSide, index: usize) -> Option<&LineCommit> {
+        let from = |side, index| self.blame(side)?.ready()?.line(index);
+        match side {
+            DocumentSide::Base => from(side, index),
+            DocumentSide::New => match self.diff().trace(index) {
+                Some(index) => from(DocumentSide::Base, index),
+                None => from(side, index),
+            },
+        }
     }
 
     pub(crate) fn wants_blame(&self) -> bool {

@@ -47,14 +47,20 @@ use self::{
     shown_worktree::ShownWorktree,
 };
 use crate::{
-    control_notice::ControlNotice, editor::Editor, key_binding, rail_gear::GearClicked,
+    control_notice::ControlNotice,
+    editor::{Editor, toggle_blame},
+    key_binding,
+    rail_gear::GearClicked,
     read_error::RunFix,
 };
 
 #[cfg(feature = "mocks")]
 pub(crate) use mocks::mocks;
 
-actions!(project, [CopyPath, CommitStaged, FilterFiles, Disarm]);
+actions!(
+    project,
+    [CopyPath, CommitStaged, FilterFiles, ToggleBlame, Disarm]
+);
 
 pub(crate) use changes_panel::{DiscardVerb, StashVerb, merge_commits, part_of};
 pub(crate) use trust_wanted::TrustWanted;
@@ -66,6 +72,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
         key_binding("secondary-shift-c", CopyPath, Some(CONTEXT), cx),
         key_binding("secondary-enter", CommitStaged, Some(CONTEXT), cx),
         key_binding("secondary-p", FilterFiles, Some(CONTEXT), cx),
+        key_binding("secondary-alt-b", ToggleBlame, Some(CONTEXT), cx),
         key_binding("escape", Disarm, Some(CONTEXT), cx),
     ]);
     files_panel::new_file::bind_keys(cx);
@@ -599,6 +606,9 @@ impl Render for ProjectView {
             .on_action(cx.listener(Self::copy_path))
             .on_action(cx.listener(Self::commit_staged))
             .on_action(cx.listener(Self::filter_files))
+            .on_action(
+                cx.listener(|this, _: &ToggleBlame, _, cx| toggle_blame(this.worktree.scope(), cx)),
+            )
             .on_action(cx.listener(Self::on_new_file))
             .on_action(cx.listener(Self::disarm))
             .on_action(cx.listener(Self::run_fix))

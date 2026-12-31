@@ -24,6 +24,8 @@ pub struct ThemeColors {
     pub surface_hover: Hsla,
     /// What's selected or open, and what's under the pointer on a raised surface.
     pub surface_selected: Hsla,
+    /// Every other one of the runs of lines or rows that belong together.
+    pub surface_band: Hsla,
     /// The drop shadow under floating surfaces. Each `Shadow` size scales its alpha.
     pub shadow: Hsla,
     /// The shadow around the window, where Tarkka draws the window's frame.
@@ -72,6 +74,13 @@ pub struct ThemeColors {
     pub diff_removed: Hsla,
     /// File status M, moved lines and warnings.
     pub diff_modified: Hsla,
+    /// What changed in the last week, over `control_outline`. What changed today is
+    /// `diff_modified`, and what's over a year old is `control_outline` alone.
+    pub age_week: Hsla,
+    /// What changed in the last month, over `control_outline`.
+    pub age_month: Hsla,
+    /// What changed in the last year, over `control_outline`.
+    pub age_year: Hsla,
     /// The fill behind an added line.
     pub diff_added_line: Hsla,
     /// The fill behind a removed line.
@@ -184,6 +193,7 @@ impl ThemeColors {
             role("Surfaces", "surface_raised", self.surface_raised),
             role("Surfaces", "surface_hover", self.surface_hover),
             role("Surfaces", "surface_selected", self.surface_selected),
+            role("Surfaces", "surface_band", self.surface_band),
             role("Surfaces", "shadow", self.shadow),
             role("Surfaces", "window_shadow", self.window_shadow),
             role("Surfaces", "scrim", self.scrim),
@@ -205,6 +215,9 @@ impl ThemeColors {
             role("Diff", "diff_added", self.diff_added),
             role("Diff", "diff_removed", self.diff_removed),
             role("Diff", "diff_modified", self.diff_modified),
+            role("Diff", "age_week", self.age_week),
+            role("Diff", "age_month", self.age_month),
+            role("Diff", "age_year", self.age_year),
             role("Diff", "diff_added_line", self.diff_added_line),
             role("Diff", "diff_removed_line", self.diff_removed_line),
             role("Diff", "diff_added_word", self.diff_added_word),

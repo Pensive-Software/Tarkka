@@ -1,6 +1,7 @@
 //! A code editor over a document. It shows the document's diff in one of three modes, settles a
 //! conflicted file's conflicts side by side, and saves as the save setting says.
 
+mod blame;
 mod closed_panes;
 mod conflicts;
 mod definition;
@@ -35,6 +36,8 @@ mod wrap;
 
 use std::ops::Range;
 
+use blame::BlameColumn;
+pub(crate) use blame::{shows_blame, toggle_blame};
 use components::{SmoothScroll, draw_again};
 use conflicts::Conflicts;
 use given::Given;
@@ -133,6 +136,7 @@ pub struct Editor {
     unshown: Option<Row>,
     layouts: Layouts,
     find: Option<find::Find>,
+    blame: BlameColumn,
     hover: Option<HoverState>,
     /// The word under the pointer while Ctrl is held, which a click goes to the definition of.
     link: Option<Range<usize>>,
@@ -181,6 +185,7 @@ impl Editor {
             unshown: None,
             layouts: Layouts::default(),
             find: None,
+            blame: BlameColumn::default(),
             hover: None,
             link: None,
             definition: None,
@@ -223,6 +228,7 @@ impl Editor {
                     this.update_rows(cx);
                     this.follow_layout(was, cx);
                 } else {
+                    this.update_blame(cx);
                     cx.notify();
                 }
             });
@@ -247,6 +253,7 @@ impl Editor {
             .as_ref()
             .map(|document| document.read(cx).key().clone());
         self.document = document;
+        self.read_blame(cx);
         let start = key.and_then(|key| self.take_pending_definition(&key, cx));
         self.syntax_viewport = SyntaxViewport::default();
         self.selection = Selection::at(start.unwrap_or(first_change));
@@ -393,7 +400,9 @@ impl Editor {
 
     /// Tells the list only which rows changed height.
     fn update_rows(&mut self, cx: &mut Context<Self>) {
-        self.rows_from = self.lines_stamp(cx);
+        let from = self.lines_stamp(cx);
+        let other_lines = self.rows_from != from;
+        self.rows_from = from;
         self.find_conflicts(cx);
         self.find_unchanged(cx);
         self.panes.remember_names(self.conflicts.framed());
@@ -432,7 +441,14 @@ impl Editor {
         } else {
             splice_changed(&self.list, &self.rows, &rows, Row::as_tall_as);
         }
+        let other_rows = self.rows != rows;
         self.rows = rows;
+        // Moving the cursor comes here too, and seldom changes either.
+        if other_lines || other_rows {
+            self.find_blame(cx);
+        } else {
+            self.update_blame(cx);
+        }
         // Which removed lines show, and so which of their matches count, follows the rows.
         self.search_removed(cx);
         cx.notify();

@@ -26,6 +26,7 @@ purple = "#a626a4"
 
 [colors]
 surface_hover = "#e7e7e7"
+surface_band = "surface_panel"
 shadow = "#00000038"
 diff_added = "#197c4a"
 diff_removed = "#cd2f2b"

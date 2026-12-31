@@ -3,6 +3,7 @@
 
 use std::time::{Duration, SystemTime};
 
+use components::Recency;
 use gpui::SharedString;
 
 /// How long before `now` something happened, as the palette and the notice list print it:
@@ -40,6 +41,18 @@ pub(crate) fn ago(now: SystemTime, time: SystemTime) -> String {
     match gone < Duration::from_secs(60) {
         true => "just now".into(),
         false => format!("{} ago", age(now, time)),
+    }
+}
+
+/// Roughly how long before `now` something happened.
+pub(crate) fn recency(now: SystemTime, time: SystemTime) -> Recency {
+    const DAY: u64 = 24 * 60 * 60;
+    match now.duration_since(time).unwrap_or_default().as_secs() / DAY {
+        0 => Recency::Day,
+        1..7 => Recency::Week,
+        7..30 => Recency::Month,
+        30..365 => Recency::Year,
+        _ => Recency::Older,
     }
 }
 

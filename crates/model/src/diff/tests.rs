@@ -33,6 +33,13 @@ fn a_new_file_is_all_added_and_identical_text_has_no_changes() {
 }
 
 #[test]
+fn a_new_line_traces_back_to_where_it_was() {
+    let diff = LineDiff::new("a\nb\nc\nd\n", "new\na\nc\nD\nD\n");
+    let traced: Vec<_> = (0..5).map(|line| diff.trace(line)).collect();
+    assert_eq!(traced, [None, Some(0), Some(2), None, None]);
+}
+
+#[test]
 fn paired_lines_mark_only_the_words_that_changed() {
     let (old, new) = ("    .h(px(28.))", "    .h(density.row_height)");
     let (old_words, new_words) = changed_words(old, new);

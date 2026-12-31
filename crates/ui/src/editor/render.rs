@@ -78,6 +78,7 @@ impl Editor {
             return div().into_any_element();
         };
         let document = document.read(cx);
+        let blame = self.blame_mark(index, cx);
         let colors = &cx.theme().colors;
         let panes = self.shows_panes();
         // The three panes mark the result whatever the mode, since the sides say what changed.
@@ -158,6 +159,7 @@ impl Editor {
                 .caret(cursor.is_some())
                 .picked(stepped_to.then_some(Picked::Next))
                 .narrow(panes)
+                .blame(blame.clone())
                 .marks(self.marks_rows());
             let Some((x, row_below, card)) = self.hover_card(line, cx) else {
                 return row.into_any_element();
@@ -253,7 +255,7 @@ impl Editor {
                         let number = self.conflicts.whole().and(shown.of(side, side));
                         let number = number.map(|line| line + 1);
                         let row = DiffRow::new(kind, number, div().children(content));
-                        read_only(row.marks(self.marks_rows()))
+                        read_only(row.blame(blame).marks(self.marks_rows()))
                     }
                 }
             }
@@ -290,7 +292,8 @@ impl Editor {
                     wrap: self.wrap_indent(),
                     interaction: None,
                 };
-                read_only(DiffRow::new(LineKind::Removed, None, element).marks(self.marks_rows()))
+                let row = DiffRow::new(LineKind::Removed, None, element).blame(blame);
+                read_only(row.marks(self.marks_rows()))
             }
             Row::Fold { lines, down, up } => self.render_fold(lines, down, up, this),
         }
@@ -482,6 +485,7 @@ pub(super) fn hints(
 impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.follow_wrap(cx);
+        self.follow_blame(cx);
         self.follow_empty_result(cx);
         let heads = self.render_pane_heads(window, cx);
         // Lines record where they're painted this frame.

@@ -33,6 +33,15 @@ pub struct LineCommit {
     pub written: SystemTime,
 }
 
+impl LineCommit {
+    /// Who wrote it on GitHub, when they used the address GitHub gives out to keep their own
+    /// private.
+    pub fn login(&self) -> Option<&str> {
+        let name = self.email.strip_suffix("@users.noreply.github.com")?;
+        Some(name.split_once('+').map_or(name, |(_, login)| login))
+    }
+}
+
 impl Blame {
     /// `lines` has each line's place in `commits`.
     pub fn new(commits: Vec<LineCommit>, lines: Vec<Option<usize>>) -> Self {

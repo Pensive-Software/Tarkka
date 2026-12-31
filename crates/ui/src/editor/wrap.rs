@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use settings::{AnySetting, Choice, Control, Page, Scope, Setting, Settings};
 use theme::WindowTheme;
 
-use super::{CATEGORY, Editor, display_line::DisplayLine, line, render};
+use super::{CATEGORY, Editor, blame::BLAME, display_line::DisplayLine, line, render};
 
 /// Columns past the line's indentation that a hanging continuation row starts.
 const HANG: f32 = 4.;
@@ -75,7 +75,7 @@ pub(crate) static WRAP_GUTTER: Setting<WrapGutter> = Setting {
 };
 
 pub(crate) fn declare_settings(cx: &mut App) {
-    let settings: [&'static dyn AnySetting; 3] = [&SOFT_WRAP, &WRAP_INDENT, &WRAP_GUTTER];
+    let settings: [&'static dyn AnySetting; 4] = [&SOFT_WRAP, &WRAP_INDENT, &WRAP_GUTTER, &BLAME];
     Settings::declare(Page::new(&CATEGORY, "Display"), settings, cx);
 }
 

@@ -12,7 +12,7 @@ use theme::{ActiveTheme, Dp, ThemeColors, dp};
 /// How many cells the pattern has on each side.
 const CELLS: usize = 5;
 
-/// Finds a person's picture by their name. Every [`Avatar`] calls this function each time the avatar is
+/// Finds a person's picture by their login. Every [`Avatar`] calls this function each time the avatar is
 /// drawn. A function that returns `None` because the picture is still loading has to have the window
 /// drawn again once the picture has loaded.
 #[derive(Clone, Copy)]
@@ -23,6 +23,8 @@ impl Global for Pictures {}
 #[derive(IntoElement)]
 pub struct Avatar {
     name: SharedString,
+    /// Who `Pictures` is asked for.
+    login: Option<SharedString>,
     size: Dp,
 }
 
@@ -31,10 +33,18 @@ impl Avatar {
 
     /// 20 px across, in every density.
     pub fn new(name: impl Into<SharedString>) -> Self {
+        let name = name.into();
         Self {
-            name: name.into(),
+            login: Some(name.clone()),
+            name,
             size: Self::SIZE,
         }
+    }
+
+    /// For someone named otherwise than where their picture is. Without a `login` they have none.
+    pub fn login(mut self, login: Option<SharedString>) -> Self {
+        self.login = login;
+        self
     }
 
     /// 16 px across, for a menu's rows.
@@ -73,7 +83,8 @@ fn filled(hash: u32, row: usize, column: usize) -> bool {
 impl RenderOnce for Avatar {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let pictures = cx.try_global::<Pictures>().copied();
-        let picture = pictures.and_then(|Pictures(find)| find(&self.name, cx));
+        let picture =
+            (pictures.zip(self.login)).and_then(|(Pictures(find), login)| find(&login, cx));
         let colors = &cx.theme().colors;
         let hash = hash(&self.name);
         let color = color(hash, colors);

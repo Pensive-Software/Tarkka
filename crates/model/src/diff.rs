@@ -123,6 +123,20 @@ impl LineDiff {
             }),
         }
     }
+
+    /// Where a new line was in the old text. `None` when it wasn't there.
+    pub fn trace(&self, line: usize) -> Option<usize> {
+        let next = self
+            .changes
+            .partition_point(|change| change.new.end <= line);
+        if (self.changes.get(next)).is_some_and(|change| change.new.contains(&line)) {
+            return None;
+        }
+        Some(match self.changes[..next].last() {
+            Some(change) => change.old.end + (line - change.new.end),
+            None => line,
+        })
+    }
 }
 
 /// The byte range of each line of `text`, without its line ending.

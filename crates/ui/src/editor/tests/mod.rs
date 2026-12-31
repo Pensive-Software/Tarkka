@@ -1,3 +1,4 @@
+mod blame;
 mod conflicts;
 mod definition;
 mod editing;
@@ -65,7 +66,9 @@ async fn editor_with<'a>(
         projects.open_document(root.into(), key.clone(), cx)
     });
     let document = open.await.document().cloned();
-    let (editor, cx) = cx.add_window_view(|window, cx| Editor::new(Scope::Everywhere, window, cx));
+    let (editor, cx) = cx.add_window_view(|window, cx| {
+        Editor::new(Scope::Everywhere, window, cx).blames(projects, root.into(), cx)
+    });
     editor.update_in(cx, |editor, window, cx| {
         editor.set_document(document, cx);
         editor.move_cursor(0, false, window, cx);

@@ -126,7 +126,7 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let half = Half::new(worktree.scope(), window, cx);
+        let half = Half::new(&worktree, window, cx);
         let _subscriptions = [
             cx.observe(&worktree.state, |this, _, cx| this.follow_worktree(cx)),
             cx.observe(&worktree.projects, |this, _, cx| this.follow_worktree(cx)),

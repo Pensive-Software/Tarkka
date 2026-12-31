@@ -40,7 +40,7 @@ impl MainView {
         if self.halves.split().is_some() || self.halves.used().tabs.len() < 2 {
             return;
         }
-        let half = Half::new(self.worktree.scope(), window, cx);
+        let half = Half::new(&self.worktree, window, cx);
         self.halves.split_with(half, side);
         self.move_to_other_half(at, None, window, cx);
         self.show_mode(cx);
