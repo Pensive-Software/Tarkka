@@ -2,7 +2,7 @@
 //! own, through the operating system's pseudo-terminal, which is ConPTY on Windows.
 
 use std::{
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     io::{self, ErrorKind, Read, Write},
     path::Path,
     sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc as std_mpsc},
@@ -42,26 +42,30 @@ impl PtyBackend for Shells {
     }
 
     fn run(&self, folder: &Path, command: &str, size: GridSize) -> Result<Pty> {
+        let user_shell = CommandBuilder::new_default_prog().get_shell();
         let mut argv = match &self.command {
             Some(shell) => shell.clone(),
-            // A login shell, as the terminal starts, so the command finds what the user's PATH
-            // has.
-            None if cfg!(windows) => vec![CommandBuilder::new_default_prog().get_shell().into()],
-            None => vec![
-                CommandBuilder::new_default_prog().get_shell().into(),
-                "-l".into(),
-            ],
+            None => vec![user_shell.clone().into()],
         };
-        if !cfg!(windows) {
-            argv.extend(["-c".into(), command.into()]);
-            return start(CommandBuilder::from_argv(argv), folder, size);
+        if cfg!(windows) {
+            // portable-pty quotes each argument for a C program, with `\"` for a quote, but cmd
+            // reads its command line itself and would keep the backslashes. It expands a variable
+            // before it reads the line, so the command reaches it as written.
+            argv.extend(["/c".into(), format!("%{COMMAND_VARIABLE}%").into()]);
+        } else {
+            let line = run_line(&argv);
+            argv.extend(["-l", "-i", "-c", line].map(Into::into));
         }
-        // portable-pty quotes each argument for a C program, with `\"` for a quote, but cmd reads
-        // its command line itself and would keep the backslashes. It expands a variable before it
-        // reads the line, so the command reaches it as written.
-        argv.extend(["/c".into(), format!("%{COMMAND_VARIABLE}%").into()]);
         let mut builder = CommandBuilder::from_argv(argv);
         builder.env(COMMAND_VARIABLE, command);
+        if !cfg!(windows) {
+            builder.env("SHELL", user_shell);
+            builder.env("TARKKA_FOLDER", folder);
+            // Startup files that open tmux, zellij or screen don't when they're already in it.
+            for inside in ["TMUX", "ZELLIJ", "STY"] {
+                builder.env(inside, "tarkka");
+            }
+        }
         start(builder, folder, size)
     }
 
@@ -73,8 +77,35 @@ impl PtyBackend for Shells {
     }
 }
 
-/// Where cmd finds the command a run gives it.
+/// Where the shell finds the command a run gives it.
 const COMMAND_VARIABLE: &str = "TARKKA_RUN";
+
+/// What an interactive login shell, the last of `argv`, runs once it has read the user's startup
+/// files. Many of them, such as Ubuntu's `.bashrc`, set up nothing unless the shell is interactive.
+/// They can also change the folder, so each line sets it again.
+///
+/// The command runs in that same shell where it can, since a new one wouldn't have the functions and
+/// aliases a terminal has.
+fn run_line(argv: &[OsString]) -> &'static str {
+    let shell = argv.last().and_then(|shell| Path::new(shell).file_name());
+    match shell.and_then(OsStr::to_str) {
+        // Without `set +m`, a background job would outlive the run and keep it from ending. The
+        // first trap keeps Ctrl C from opening a prompt, and the second waits for the program it
+        // stopped and exits as that did. The subshell isn't interactive, so it prints nothing about
+        // jobs.
+        Some("bash" | "dash" | "ksh" | "mksh" | "sh" | "zsh") => {
+            r#"unset TMUX ZELLIJ STY; trap : INT; set +m; cd "$TARKKA_FOLDER" && (trap "exit \$?" INT; eval "$TARKKA_RUN")"#
+        }
+        // Without a handler, fish exits with 130 on Ctrl C, however the program did.
+        Some("fish") => {
+            r#"set -e TMUX ZELLIJ STY; function __tarkka_interrupted --on-signal INT; end; cd "$TARKKA_FOLDER"; and eval "$TARKKA_RUN""#
+        }
+        // The syntax of any other shell is unknown, so a new one gets the command.
+        _ => {
+            r#"exec /bin/sh -c 'unset TMUX ZELLIJ STY; cd "$TARKKA_FOLDER" && exec "$SHELL" -c "$TARKKA_RUN"'"#
+        }
+    }
+}
 
 fn start(mut command: CommandBuilder, folder: &Path, size: GridSize) -> Result<Pty> {
     // portable-pty would start it in the home folder instead.
