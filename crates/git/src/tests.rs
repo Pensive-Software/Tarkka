@@ -2515,7 +2515,7 @@ fn a_revert_never_goes_over_an_ignored_folder() {
     repo.write("deps/mine", "mine\n");
     let revert = || git.revert(&path, Trust::Trusted, &sha);
     let refused = revert().unwrap_err().to_string();
-    assert!(refused.contains("deps is in the way"), "{refused}");
+    assert!(refused.contains("deps/mine is in the way"), "{refused}");
     assert!(path.join("deps/mine").exists());
     assert!(repo.changes().uncommitted.is_empty());
     fs::remove_file(path.join("deps/mine")).unwrap();
@@ -2562,6 +2562,39 @@ fn reverting_a_file_that_became_a_folder_is_undone() {
     git.undo_revert(&path, Trust::Trusted, &reverted).unwrap();
     assert!(path.join("deps/one").is_file());
     assert!(repo.changes().uncommitted.is_empty());
+}
+
+/// Git takes the whole folder away once its tracked files go.
+#[test]
+fn a_revert_and_its_undo_never_take_an_ignored_file_with_its_folder() {
+    let repo = Repo::new();
+    repo.write(".gitignore", "*.log\n");
+    repo.write("deps", "file\n");
+    repo.commit_all("base");
+    let (git, path) = (GitCli::from_env(), repo.path());
+    let mine = path.join("deps/mine.log");
+
+    repo.run(&["rm", "-q", "deps"]);
+    repo.write("deps/one", "one\n");
+    repo.commit_all("make a folder");
+    let folder = repo.changes().head.unwrap();
+    repo.write("deps/mine.log", "mine\n");
+    assert!(git.revert(&path, Trust::Trusted, &folder).is_err());
+    assert!(mine.exists() && repo.changes().uncommitted.is_empty());
+
+    fs::remove_file(&mine).unwrap();
+    repo.run(&["rm", "-q", "-r", "deps"]);
+    repo.write("deps", "file\n");
+    repo.commit_all("make a file");
+    let file = repo.changes().head.unwrap();
+    let reverted = git.revert(&path, Trust::Trusted, &file).unwrap();
+    repo.write("deps/mine.log", "mine\n");
+    let undo = || git.undo_revert(&path, Trust::Trusted, &reverted);
+    assert!(undo().is_err());
+    assert!(mine.exists() && path.join("deps/one").exists());
+    fs::remove_file(&mine).unwrap();
+    undo().unwrap();
+    assert!(path.join("deps").is_file());
 }
 
 /// Git leaves a submodule's folder as it is through all of it.

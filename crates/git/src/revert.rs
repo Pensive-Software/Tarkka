@@ -2,7 +2,7 @@
 
 use std::{
     collections::HashSet,
-    fs,
+    ffi::OsStr,
     path::{Path, PathBuf},
 };
 
@@ -91,34 +91,48 @@ pub(crate) fn undo(cli: &Runner<'_>, reverted: &Reverted) -> Result<()> {
     forget(cli)
 }
 
-/// What's in the way of putting back `paths`, other than what's in `tree`: something at the path,
-/// or a file where one of its folders would be. Git writes over it when it's ignored.
+/// What's in the way of putting back `paths` and isn't in `tree`: something at the path, or a file
+/// where one of its folders would be. Git writes over it when it's ignored.
 fn in_the_way<'a>(
     cli: &Runner<'_>,
     paths: impl IntoIterator<Item = &'a PathBuf>,
     tree: &str,
 ) -> Result<Option<PathBuf>> {
     let tracked = files_of(cli, tree)?;
-    let is_tracked =
-        |at: &Path| (tracked.iter()).any(|file| file.starts_with(at) || at.starts_with(file));
-    let is_there = |at: &Path| {
-        cli.dir()
-            .join(at)
-            .symlink_metadata()
-            .is_ok_and(|it| !it.is_dir())
+    let is_file = |at: &Path| {
+        let found = cli.dir().join(at).symlink_metadata();
+        found.is_ok_and(|it| !it.is_dir())
     };
-    let blocking = |path: &'a PathBuf| {
-        let file = path.ancestors().filter(|at| is_there(at)).last();
-        file.or_else(|| holds_files(&cli.dir().join(path)).then_some(path))
-    };
-    let mut blocking = paths.into_iter().filter_map(blocking);
-    Ok(blocking.find(|at| !is_tracked(at)).map(Path::to_owned))
+    for path in paths {
+        let there = match path.ancestors().filter(|at| is_file(at)).last() {
+            Some(file) => HashSet::from([file.to_owned()]),
+            None => files_in(cli, path)?,
+        };
+        let untracked = |file: &PathBuf| !file.ancestors().any(|at| tracked.contains(at));
+        if let Some(file) = there.into_iter().find(untracked) {
+            return Ok(Some(file));
+        }
+    }
+    Ok(None)
 }
 
-/// Whether the folder has anything in it, unless it's a submodule's, which Git leaves alone.
-fn holds_files(folder: &Path) -> bool {
-    let mut files = fs::read_dir(folder).into_iter().flatten();
-    files.next().is_some() && !folder.join(".git").exists()
+/// Every file in the folder at `path`, ignored ones too. None for a submodule's, which Git leaves
+/// alone.
+fn files_in(cli: &Runner<'_>, path: &Path) -> Result<HashSet<PathBuf>> {
+    let folder = cli.dir().join(path);
+    if !folder.is_dir() || folder.join(".git").exists() {
+        return Ok(HashSet::new());
+    }
+    let list = [
+        "--literal-pathspecs",
+        "ls-files",
+        "-z",
+        "--cached",
+        "--others",
+        "--",
+    ];
+    let list = list.iter().map(OsStr::new).chain([path.as_os_str()]);
+    listed(cli, &list.collect::<Vec<_>>())
 }
 
 /// The first of `paths`, which the revert changed, that's not on disk as the revert left it, apart
@@ -180,7 +194,7 @@ fn forget(cli: &Runner<'_>) -> Result<()> {
     cli.git(&["revert", "--quit"]).map(drop)
 }
 
-fn listed(cli: &Runner<'_>, names: &[&str]) -> Result<HashSet<PathBuf>> {
+fn listed(cli: &Runner<'_>, names: &[impl AsRef<OsStr>]) -> Result<HashSet<PathBuf>> {
     let listed = cli.git(names)?;
     let paths = listed.split(|&byte| byte == 0).filter(|it| !it.is_empty());
     Ok(paths.map(|path| parse::os_string(path).into()).collect())
