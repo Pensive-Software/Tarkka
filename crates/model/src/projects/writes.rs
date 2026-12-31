@@ -14,7 +14,7 @@ use gpui::{AsyncApp, Context, SharedString, Task, WeakEntity};
 use super::{GitWork, Operation, ProjectId, Projects, Trust, WorktreeState, operations::Says};
 use crate::{
     Changes, Checkout, ConflictSide, Document, Failure, FileChange, GitBackend, Load, Merged,
-    Notice, Origin, Prompts, Reconcile, Severity, Version, list_order,
+    Notice, Notices, Origin, Prompts, Reconcile, Severity, Version, list_order,
 };
 
 /// How long a fetch in the background waits after the last one.
@@ -111,7 +111,7 @@ impl Projects {
     }
 
     /// Deletes the file or folder at `path`. Open files there are saved first, so none has edits
-    /// left that a later save would bring it back with.
+    /// left that a later save would bring it back with, and nothing is deleted if one can't be.
     pub fn delete(
         &mut self,
         worktree: &Path,
@@ -124,10 +124,18 @@ impl Projects {
             .filter(|unsaved| unsaved.starts_with(path))
             .collect();
         let saved = self.save_as_staged(worktree, unsaved, cx);
-        let failure = Failure::from(format!("Couldn't delete {}", path.display()));
+        let title = SharedString::from(format!("Couldn't delete {}", path.display()));
+        let failure = Failure::from(title.clone());
         let path = path.to_path_buf();
         self.write_after(
-            saved,
+            async move |this, cx| {
+                let saved = saved(this, cx).await;
+                if let Err(unsaved) = &saved {
+                    let notice = Notice::failed(title, Origin::Git, unsaved);
+                    cx.update(|cx| Notices::post(notice, cx));
+                }
+                saved
+            },
             worktree,
             failure,
             Touches::Files,

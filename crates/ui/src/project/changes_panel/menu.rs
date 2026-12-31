@@ -27,7 +27,7 @@ enum MenuOn {
         /// What discarding the file does, unless Git won't set it aside now, as in a merge.
         discard: Option<DiscardVerb>,
         open_in_file_manager: Option<SharedString>,
-        /// Not offered for a new file, which discarding deletes.
+        /// Not offered for a new file, which `discard` deletes when it's offered.
         delete: bool,
     },
     /// The More button, for every uncommitted file.

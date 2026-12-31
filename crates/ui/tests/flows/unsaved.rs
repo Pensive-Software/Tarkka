@@ -243,6 +243,16 @@ fn under_auto_saving_a_file_changed_on_disk_doesnt_hold_up_a_stash(cx: &mut Test
 }
 
 #[gpui::test]
+fn a_file_whose_edits_cant_be_saved_isnt_deleted(cx: &mut TestAppContext) {
+    let (mut app, mut window) = typed_in("auto", &[UNSTAGED], cx);
+    change_outside(&mut app, UNSTAGED);
+    window.pick_in_menu(&format!("row:{}", name(UNSTAGED)), "Delete");
+    assert!(window.shows(&format!("toast:Couldn't delete {UNSTAGED}")));
+    assert_eq!(app.file(TARKKA_ROOT, UNSTAGED), "elsewhere");
+    assert!(window.shows(&format!("tab:{}", name(UNSTAGED))));
+}
+
+#[gpui::test]
 fn save_and_stash_takes_every_files_edits(cx: &mut TestAppContext) {
     let ways: [fn(&mut Window); 2] = [
         |window| window.pick_in_palette("stash changes"),
