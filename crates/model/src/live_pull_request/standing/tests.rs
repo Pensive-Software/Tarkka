@@ -4,7 +4,7 @@ use gpui::{Entity, SharedString, TestAppContext};
 
 use super::*;
 use crate::{
-    Detail, DropReason, PullRequestState, WriteProblem,
+    Detail, DropReason, PullRequestState, Severity, WriteProblem,
     fixtures::{FakeForge, FakeGit, reading::everyday_on_forge},
 };
 
@@ -145,12 +145,12 @@ fn is_queued(pull: &Entity<LivePullRequest>, cx: &mut TestAppContext) -> bool {
     })
 }
 
-/// The title of each toast, and what it says of it.
-fn toasts(cx: &mut TestAppContext) -> Vec<(SharedString, Option<Detail>)> {
+/// The severity and the title of each toast, and what it says of it.
+fn toasts(cx: &mut TestAppContext) -> Vec<(Severity, SharedString, Option<Detail>)> {
     let notices = cx.update(Notices::global);
     notices.read_with(cx, |notices, _| {
         let toasts = notices.toasts().iter();
-        let toasts = toasts.map(|(_, it)| (it.title.clone(), it.detail.clone()));
+        let toasts = toasts.map(|(_, it)| (it.severity, it.title.clone(), it.detail.clone()));
         toasts.collect()
     })
 }
@@ -171,40 +171,11 @@ fn one_the_person_queued_says_once_that_it_was_dropped(cx: &mut TestAppContext) 
     read_again(&pull, cx);
     let title = format!("#{number} was dropped from the merge queue");
     let told = (
+        Severity::Error,
         title.into(),
         DropReason::ChecksFailed.words().map(Into::into),
     );
     assert_eq!(toasts(cx), [told]);
-}
-
-/// The severity of the toast that says it was dropped because of `why`.
-fn told_of(
-    why: DropReason,
-    forge: &FakeForge,
-    pull: &Entity<LivePullRequest>,
-    cx: &mut TestAppContext,
-) -> Severity {
-    enqueue(pull, cx);
-    let before = toasts(cx).len();
-    let number = pull.read_with(cx, |pull, _| pull.known().pull().number);
-    forge.drop_from_queue(number, why);
-    read_again(pull, cx);
-    assert_eq!(toasts(cx).len(), before + 1);
-    let notices = cx.update(Notices::global);
-    notices.read_with(cx, |notices, _| notices.toasts()[before].1.severity)
-}
-
-#[gpui::test]
-fn a_drop_that_someone_meant_is_no_failure(cx: &mut TestAppContext) {
-    let (forge, pull) = read_with_queue(cx);
-    for (why, severity) in [
-        (DropReason::Closed, Severity::Warning),
-        (DropReason::TakenOut("noor".into()), Severity::Warning),
-        (DropReason::ChecksFailed, Severity::Error),
-        (DropReason::Under, Severity::Error),
-    ] {
-        assert_eq!(told_of(why, &forge, &pull, cx), severity);
-    }
 }
 
 fn make_draft_elsewhere(forge: &FakeForge, pull: &Entity<LivePullRequest>, cx: &TestAppContext) {
@@ -451,7 +422,8 @@ fn one_that_someone_else_closed_tells_that_it_was_dropped(cx: &mut TestAppContex
     forge.change_state(&id, StateChange::Close).unwrap();
     read_again(&pull, cx);
     assert!(!is_queued(&pull, cx));
-    assert_eq!(toasts(cx).len(), 1);
+    let severities: Vec<_> = toasts(cx).iter().map(|(severity, ..)| *severity).collect();
+    assert_eq!(severities, [Severity::Warning]);
 }
 
 #[gpui::test]

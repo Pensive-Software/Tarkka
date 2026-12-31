@@ -8,9 +8,9 @@ use web_time::Instant;
 
 use super::{KnownPullRequest, LivePullRequest};
 use crate::{
-    DropReason, Dropped, ForgeBackend, ForgeProblem, Merge, MergeMethod, MergePlan, Notice,
-    Notices, Origin, PullRequest, PullRequestState, PullRequestSummary, QueuePlace, Severity,
-    StateChange, WriteProblem, clock,
+    Dropped, ForgeBackend, ForgeProblem, Merge, MergeMethod, MergePlan, Notice, Notices, Origin,
+    PullRequest, PullRequestState, PullRequestSummary, QueuePlace, StateChange, WriteProblem,
+    clock,
 };
 
 /// Something the person asks of the whole pull request.
@@ -227,11 +227,7 @@ impl LivePullRequest {
             && let Some(dropped) = self.dropped_since(full)
         {
             let notice = Notice {
-                severity: match dropped.why {
-                    // Someone meant it to leave.
-                    DropReason::Closed | DropReason::TakenOut(_) => Severity::Warning,
-                    _ => Severity::Error,
-                },
+                severity: dropped.why.severity(),
                 origin: Origin::Forge,
                 title: format!("#{} was dropped from the merge queue", full.pull.number).into(),
                 detail: dropped.why.words().map(Into::into),

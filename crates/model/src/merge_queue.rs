@@ -5,6 +5,8 @@ use std::time::{Duration, SystemTime};
 
 use gpui::SharedString;
 
+use crate::Severity;
+
 /// The queue a pull request goes through to merge.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MergeQueue {
@@ -65,4 +67,15 @@ impl DropReason {
             Self::Other => None,
         }
     }
+
+    /// It's only a failure when nobody meant it to leave.
+    pub fn severity(&self) -> Severity {
+        match self {
+            Self::Closed | Self::TakenOut(_) => Severity::Warning,
+            _ => Severity::Error,
+        }
+    }
 }
+
+#[cfg(test)]
+mod tests;
