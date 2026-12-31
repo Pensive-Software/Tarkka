@@ -172,12 +172,12 @@ fn a_drop_for_failed_checks_shows_one_error_toast(cx: &mut TestAppContext) {
     read_again(&pull, cx);
     read_again(&pull, cx);
     let title = format!("#{number} was dropped from the merge queue");
-    let told = (
+    let expected = (
         Severity::Error,
         title.into(),
         DropReason::ChecksFailed.words().map(Into::into),
     );
-    assert_eq!(toasts(cx), [told]);
+    assert_eq!(toasts(cx), [expected]);
 }
 
 fn make_draft_elsewhere(forge: &FakeForge, pull: &Entity<LivePullRequest>, cx: &TestAppContext) {
@@ -371,7 +371,7 @@ fn a_drop_shows_a_toast_when_the_read_after_enqueueing_failed(cx: &mut TestAppCo
 }
 
 #[gpui::test]
-fn a_place_that_shows_late_counts_from_the_start_until_the_drop(cx: &mut TestAppContext) {
+fn a_late_place_shows_as_queued_meanwhile_and_its_drop_shows_a_toast(cx: &mut TestAppContext) {
     for late in [1, 4] {
         let (forge, pull) = read_pull_request_with_queue(cx);
         let before = toasts(cx).len();
@@ -460,12 +460,12 @@ fn a_drop_because_it_merged_shows_no_toast(cx: &mut TestAppContext) {
         at: clock::now(),
         why: DropReason::Other,
     });
-    pull.update(cx, |pull, cx| pull.tell_of_drop(&merged, cx));
+    pull.update(cx, |pull, cx| pull.toast_drop(&merged, cx));
     assert_eq!(toasts(cx), []);
 }
 
 #[gpui::test]
-fn a_change_that_someone_else_made_unnecessary_counts_as_done(cx: &mut TestAppContext) {
+fn a_change_that_no_longer_applies_counts_as_done(cx: &mut TestAppContext) {
     let (forge, pull) = read_pull_request_with_queue(cx);
     let summary = pull.read_with(cx, |pull, _| pull.known().pull().clone());
     enqueue_and_check(&pull, cx);
@@ -522,8 +522,8 @@ fn leaving_the_queue_stays_failed_until_the_drop_shows(cx: &mut TestAppContext) 
     assert_eq!(toasts(cx).len(), 1);
 }
 
-/// How many toasts a drop shows when the answer to adding it got lost. Its place shows after `late`
-/// reads, and the drop comes `after` those waits, in seconds.
+/// How many toasts a drop shows when the answer to enqueueing got lost. The place in the queue shows
+/// after `late` reads, and the drop comes `after` those waits, in seconds.
 fn drop_toasts_after_an_unanswered_enqueue(
     late: usize,
     after: &[u64],
@@ -551,7 +551,7 @@ fn drop_toasts_after_an_unanswered_enqueue(
 }
 
 #[gpui::test]
-fn an_unanswered_enqueue_is_found_later_and_its_drop_shows_a_toast(cx: &mut TestAppContext) {
+fn a_drop_after_an_unanswered_enqueue_shows_one_toast(cx: &mut TestAppContext) {
     assert_eq!(drop_toasts_after_an_unanswered_enqueue(1, &[3], cx), 1);
     assert_eq!(
         drop_toasts_after_an_unanswered_enqueue(4, &[3, 3, 3, 51], cx),
@@ -592,7 +592,7 @@ fn an_extra_read_keeps_waiting_for_a_late_place(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn leaving_the_queue_stays_failed_ten_seconds_after_enqueueing(cx: &mut TestAppContext) {
+fn leaving_the_queue_long_after_enqueueing_fails_when_the_request_is_lost(cx: &mut TestAppContext) {
     let (forge, pull) = read_pull_request_with_queue(cx);
     forge.show_queue_late(5);
     enqueue_and_check(&pull, cx);

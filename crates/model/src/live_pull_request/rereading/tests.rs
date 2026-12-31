@@ -10,7 +10,7 @@ use crate::{
 };
 
 /// Whether a change that someone else made is found after `rereads` that found nothing. The page closes
-/// before that change, unless it `page_stays`.
+/// before that change, unless `page_stays`.
 fn finds_a_change_after(rereads: usize, page_stays: bool, cx: &mut TestAppContext) -> bool {
     let git = FakeGit::default();
     let (summary, forge, pull) = cx.update(|cx| {
@@ -68,13 +68,14 @@ fn wait_for_queue_reread(cx: &mut TestAppContext) {
     cx.run_until_parked();
 }
 
-fn has_left_queue(pull: &Entity<LivePullRequest>, cx: &mut TestAppContext) -> bool {
+fn is_queued(pull: &Entity<LivePullRequest>, cx: &mut TestAppContext) -> bool {
     pull.read_with(cx, |pull, _| {
-        pull.known().full().unwrap().queued().is_none()
+        pull.known().full().unwrap().queued().is_some()
     })
 }
 
-/// Whether a read finds that it left the merge queue, after one that failed. The person added it when it's `mine`.
+/// Whether a read finds that it left the merge queue, after one that failed. The person added it when
+/// it's `mine`. The page closes before both reads, unless `page_stays`.
 fn finds_that_it_left_the_queue(mine: bool, page_stays: bool, cx: &mut TestAppContext) -> bool {
     let (summary, forge, pull) = queued_pull_request(mine, cx);
     let page = pull.update(cx, |pull, _| pull.page_opened());
@@ -87,7 +88,7 @@ fn finds_that_it_left_the_queue(mine: bool, page_stays: bool, cx: &mut TestAppCo
     let leave = StateChange::LeaveQueue;
     forge.change_state(&summary.id, leave).unwrap();
     wait_for_queue_reread(cx);
-    has_left_queue(&pull, cx)
+    !is_queued(&pull, cx)
 }
 
 #[gpui::test]
@@ -128,7 +129,7 @@ fn rereading_waits_until_the_rate_limit_ends(cx: &mut TestAppContext) {
     forge.change_state(&summary.id, leave).unwrap();
     cx.executor().advance_clock(hour);
     cx.run_until_parked();
-    assert!(has_left_queue(&pull, cx));
+    assert!(!is_queued(&pull, cx));
 }
 
 #[gpui::test]
@@ -140,7 +141,7 @@ fn rereading_stops_when_the_token_is_refused(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn rereading_continues_after_an_unreadable_answer(cx: &mut TestAppContext) {
+fn rereading_continues_after_an_unexpected_error(cx: &mut TestAppContext) {
     let (summary, forge, pull) = queued_pull_request(true, cx);
     pull.update(cx, |pull, cx| pull.read(cx)).detach();
     cx.run_until_parked();
@@ -157,7 +158,7 @@ fn rereading_continues_after_an_unreadable_answer(cx: &mut TestAppContext) {
     let leave = StateChange::LeaveQueue;
     forge.change_state(&summary.id, leave).unwrap();
     wait_for_queue_reread(cx);
-    assert!(has_left_queue(&pull, cx));
+    assert!(!is_queued(&pull, cx));
 }
 
 #[gpui::test]
@@ -166,25 +167,33 @@ fn a_failure_gives_one_notice_until_a_read_works_or_fails_differently(cx: &mut T
     pull.update(cx, |pull, cx| pull.read(cx)).detach();
     cx.run_until_parked();
     let notices = cx.update(Notices::global);
-    let told = |cx: &mut TestAppContext| {
+    let reread_and_count_notices = |cx: &mut TestAppContext| {
         wait_for_queue_reread(cx);
-        let told = notices.read_with(cx, |notices, _| notices.held().len());
+        let count = notices.read_with(cx, |notices, _| notices.held().len());
         notices.update(cx, |notices, cx| notices.clear(cx));
-        told
+        count
     };
     forge.fail_reads(Some(ForgeProblem::Offline));
-    assert_eq!([told(cx), told(cx), told(cx)], [1, 0, 0]);
+    assert_eq!(
+        [
+            reread_and_count_notices(cx),
+            reread_and_count_notices(cx),
+            reread_and_count_notices(cx)
+        ],
+        [1, 0, 0]
+    );
     forge.fail_reads(None);
-    assert_eq!(told(cx), 0);
+    assert_eq!(reread_and_count_notices(cx), 0);
     forge.fail_reads(Some(ForgeProblem::Offline));
-    assert_eq!(told(cx), 1);
+    assert_eq!(reread_and_count_notices(cx), 1);
     // It isn't read again after this one.
     let token = TokenSource::Cli;
     forge.fail_reads(Some(ForgeProblem::Refused { token }));
-    assert_eq!(told(cx), 1);
+    assert_eq!(reread_and_count_notices(cx), 1);
 }
 
-/// Read on a page, while the forge works out whether it conflicts.
+/// Read on a page, while the forge works out whether it conflicts. It isn't in the merge queue that its
+/// branch has.
 fn read_with_unknown_mergeable(
     cx: &mut TestAppContext,
 ) -> (Arc<FakeForge>, Entity<LivePullRequest>, OpenPage) {
@@ -212,7 +221,7 @@ fn leaving_the_queue_restarts_rereading_for_an_unknown_mergeable(cx: &mut TestAp
         pull.enqueue(plan.merge_plan(pull.head().to_owned()), cx)
     });
     cx.run_until_parked();
-    assert!(!has_left_queue(&pull, cx));
+    assert!(is_queued(&pull, cx));
     // What it reads right after it left doesn't arrive.
     forge.fail_reads(Some(ForgeProblem::Offline));
     let leave = StateChange::LeaveQueue;
@@ -226,7 +235,7 @@ fn leaving_the_queue_restarts_rereading_for_an_unknown_mergeable(cx: &mut TestAp
 }
 
 #[gpui::test]
-fn a_reread_planned_before_enqueueing_still_waits_for_the_place(cx: &mut TestAppContext) {
+fn a_reread_planned_before_enqueueing_still_runs_after_the_page_closes(cx: &mut TestAppContext) {
     let (_, pull, page) = read_with_unknown_mergeable(cx);
     pull.update(cx, |pull, cx| {
         let now = cx.background_executor().now();
@@ -235,5 +244,5 @@ fn a_reread_planned_before_enqueueing_still_waits_for_the_place(cx: &mut TestApp
     drop(page);
     cx.executor().advance_clock(REREAD_AFTER);
     cx.run_until_parked();
-    assert!(!has_left_queue(&pull, cx));
+    assert!(is_queued(&pull, cx));
 }

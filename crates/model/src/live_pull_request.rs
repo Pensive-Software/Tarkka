@@ -504,7 +504,7 @@ impl LivePullRequest {
     /// each one that has nothing left to save.
     fn take(&mut self, mut full: PullRequest, cx: &mut Context<Self>) {
         self.find_review(&full, cx);
-        self.tell_of_drop(&full, cx);
+        self.toast_drop(&full, cx);
         self.keep_queued(&mut full, cx.background_executor().now());
         self.find_change(&full, cx);
         let is_pending = |thread: &_| There::of(thread).is_some_and(|there| there.pending);

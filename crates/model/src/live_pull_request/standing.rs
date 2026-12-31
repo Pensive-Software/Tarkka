@@ -211,9 +211,9 @@ impl LivePullRequest {
         is_done(asked, self.known.pull(), queued)
     }
 
-    /// Call it with everything that's read, before that's known. Tells the person that what they added
-    /// to the merge queue left it, wherever they are by now.
-    pub(super) fn tell_of_drop(&self, full: &PullRequest, cx: &mut Context<Self>) {
+    /// Call it with everything that's read, before that's known. Shows a toast when what the person
+    /// added to the merge queue was dropped from it, wherever they are by now.
+    pub(super) fn toast_drop(&self, full: &PullRequest, cx: &mut Context<Self>) {
         let queued = self.known.full().and_then(|known| known.queued());
         let is_mine = queued.is_some_and(|place| place.mine) || self.rereading.expects_place();
         let closes_it = |it: &Changing| it.asked == Asked::Change(StateChange::Close);
@@ -246,10 +246,10 @@ impl LivePullRequest {
     /// Has `full` in the queue for the first few reads after the person added it, though the forge
     /// doesn't show it there yet.
     pub(super) fn keep_queued(&mut self, full: &mut PullRequest, now: Instant) {
-        let without = full.queue.as_ref().is_some_and(|it| it.place.is_none())
+        let place_missing = full.queue.as_ref().is_some_and(|it| it.place.is_none())
             && full.pull.state == PullRequestState::Open
             && self.dropped_since(full).is_none();
-        if self.rereading.is_only_late(without, now) {
+        if self.rereading.keep_late_place(place_missing, now) {
             full.enqueue();
         }
     }

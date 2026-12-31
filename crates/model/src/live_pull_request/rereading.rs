@@ -26,7 +26,8 @@ const PLACE_LIKELY_WITHIN: Duration = Duration::from_secs(9);
 
 #[derive(Default)]
 pub(super) struct Rereading {
-    /// How often it was read again since the forge last knew, or a page last opened.
+    /// How often it was read again since the forge last knew whether it conflicts, or a page
+    /// last opened.
     rereads: usize,
     /// Set while its place in the queue may still show.
     place: Option<ExpectedPlace>,
@@ -62,11 +63,12 @@ impl Rereading {
         self.place.is_some()
     }
 
-    /// Call it for each read. `without` is whether it shows no place, though it could still get one.
-    /// Gives whether it's in the queue all the same.
-    pub fn is_only_late(&mut self, without: bool, now: Instant) -> bool {
+    /// Call it for each read. `place_missing` is whether that shows no place, though it could still get
+    /// one. Stops expecting the place once it shows or is too late. Gives whether it's in the queue
+    /// though its place is missing.
+    pub fn keep_late_place(&mut self, place_missing: bool, now: Instant) -> bool {
         self.place
-            .take_if(|place| !without || now - place.since >= PLACE_SHOWS_WITHIN);
+            .take_if(|place| !place_missing || now - place.since >= PLACE_SHOWS_WITHIN);
         self.place.as_ref().is_some_and(|place| place.added)
     }
 
@@ -82,9 +84,9 @@ impl Rereading {
 pub struct OpenPage(Rc<()>);
 
 impl LivePullRequest {
-    /// Keep what this gives for as long as the page shows the pull request. Once no page is left, it
-    /// stops being read again, unless the person added it to the merge queue. Each page that opens
-    /// resets how often it may be.
+    /// Keep what this gives for as long as the page shows the pull request. Once every page is closed,
+    /// rereading stops, unless the person added the pull request to the merge queue. Opening a page
+    /// starts the count of rereads over.
     pub fn page_opened(&mut self) -> OpenPage {
         self.rereading.rereads = 0;
         self.pages.clone()
