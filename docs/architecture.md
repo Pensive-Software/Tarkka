@@ -48,3 +48,5 @@ Clippy enforces many of these, and its message says what to use instead. When on
 ## The browser build
 
 `tarkka` also builds for the browser, which has no Git, config folder, language servers or shell. It opens the sample projects on fakes instead, and it's always a demo, never a release. It has no Tree-sitter grammars either, so it highlights only Java.
+
+`script/website-demo` builds the one [the website](https://pensivesoftware.net/tarkka) runs. That one highlights the sample projects' languages too, and has no way to the mock browser. The website opens it on the `website/*` mocks, so changing their names or their sample project changes the site.

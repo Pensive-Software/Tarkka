@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Builds the demo the website runs into target/website-demo: `tarkka.js`, and `tarkka.bin`, which is
+# the gzipped wasm, since the website's host takes no file over 25 MiB. Both go in the website's
+# `public/demo`. It needs Trunk, and Clang to compile the grammars. Apple's Clang can't build for
+# browsers, so on macOS set CC_wasm32_unknown_unknown to Homebrew's.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+out=$PWD/target/website-demo
+rustup target add wasm32-unknown-unknown
+
+# Tree-sitter's C code needs a few standard headers. A browser has none, so it gets the ones the
+# grammars come with.
+sysroot=$(cargo metadata --locked --format-version 1 --filter-platform wasm32-unknown-unknown \
+  --features tarkka/web-grammars,tarkka/demo |
+  grep -o '"manifest_path":"[^"]*arborium-sysroot-[^"]*Cargo.toml"' | cut -d '"' -f 4)
+export CFLAGS_wasm32_unknown_unknown="-I$(dirname "$sysroot")/wasm-sysroot"
+
+# Leaves out the mock browser.
+export TARKKA_SHOWCASE=1
+
+trunk build --config crates/tarkka/Trunk.toml --locked --cargo-profile website \
+  --features demo,web-grammars --filehash=false --dist "$out/build"
+
+cp "$out/build/tarkka.js" "$out/tarkka.js"
+gzip -9 -n -c "$out/build/tarkka_bg.wasm" >"$out/tarkka.bin"
+ls -l "$out"
