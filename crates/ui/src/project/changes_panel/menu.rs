@@ -3,9 +3,9 @@
 
 use std::path::{Path, PathBuf};
 
-use components::{ContextMenu, IconButton, IconName, MenuAction};
+use components::{IconButton, IconName, MenuAction};
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, Pixels, Point, SharedString, Window, div, prelude::*,
+    AnyElement, App, ClipboardItem, Context, IntoElement, Pixels, Point, SharedString, Window,
 };
 
 use super::{ChangesEvent, ChangesPanel, DiscardVerb, hovered::PathTip};
@@ -13,7 +13,7 @@ use crate::{
     popover::{self, Popover, PopoverHost},
     project::{Control, SearchCommits},
     shortcut::shortcut,
-    view_callback, view_callback_with,
+    view_callback,
 };
 
 pub(crate) struct ChangesMenu {
@@ -245,15 +245,13 @@ impl ChangesPanel {
     pub(super) fn changes_menu(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let (menu, opened) = self.menu.shown()?;
         let items = menu.items(cx).into_iter().map(|(action, _)| action);
-        let menu = ContextMenu::new(items)
-            .position(menu.position)
-            .opened(opened)
-            .on_pick(view_callback_with(cx, Self::pick_changes_menu))
-            .on_close(popover::dismiss::<ChangesMenu, _>(cx));
-        let menu = div()
-            .on_action(popover::close_on_escape::<ChangesMenu, _>(cx))
-            .child(menu);
-        Some(menu.into_any_element())
+        Some(popover::context_menu::<ChangesMenu, _>(
+            items,
+            menu.position,
+            opened,
+            Self::pick_changes_menu,
+            cx,
+        ))
     }
 
     /// A stash's notices show on it, the palette's too.

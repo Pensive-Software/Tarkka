@@ -1,19 +1,14 @@
 //! A tab's right-click menu.
 
-use components::{ContextMenu, IconName, MenuAction};
-use gpui::{
-    AnyElement, App, ClipboardItem, Context, Pixels, Point, SharedString, Window, div, prelude::*,
-};
+use components::{IconName, MenuAction};
+use gpui::{AnyElement, App, ClipboardItem, Context, Pixels, Point, SharedString, Window};
 
 use super::{
     MainView,
     split::Side,
     tabs::{Tab, TabId},
 };
-use crate::{
-    popover::{self, Popover, PopoverHost},
-    view_callback_with,
-};
+use crate::popover::{self, Popover, PopoverHost};
 
 pub(crate) struct TabMenu {
     /// Relative to the window.
@@ -167,15 +162,13 @@ impl MainView {
     pub(in crate::project) fn tab_menu(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let (menu, opened) = self.tab_menu.shown()?;
         let actions = menu.items().into_iter().map(|(action, _)| action);
-        let menu = ContextMenu::new(actions)
-            .position(menu.position)
-            .opened(opened)
-            .on_pick(view_callback_with(cx, Self::pick_tab_item))
-            .on_close(popover::dismiss::<TabMenu, _>(cx));
-        let menu = div()
-            .on_action(popover::close_on_escape::<TabMenu, _>(cx))
-            .child(menu);
-        Some(menu.into_any_element())
+        Some(popover::context_menu::<TabMenu, _>(
+            actions,
+            menu.position,
+            opened,
+            Self::pick_tab_item,
+            cx,
+        ))
     }
 }
 

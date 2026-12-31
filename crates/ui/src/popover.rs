@@ -1,13 +1,15 @@
 //! A popover a view shows, such as a menu or a dialog, with its focus and the ways it closes.
 
-use components::{MENU_CONTEXT, Opened};
+use components::{ContextMenu, MENU_CONTEXT, MenuAction, Opened};
 use gpui::{
-    AnyElement, App, Context, FocusHandle, Focusable, MouseButton, Point, ScrollEvent,
+    AnyElement, App, Context, FocusHandle, Focusable, MouseButton, Pixels, Point, ScrollEvent,
     Subscription, Window, actions, anchored, deferred, div, prelude::*,
 };
 use settings::Scope;
 
-use crate::{focus_back::FocusBack, key_binding, palette::scrim, view_callback};
+use crate::{
+    focus_back::FocusBack, key_binding, palette::scrim, view_callback, view_callback_with,
+};
 
 actions!(popover, [ClosePopover]);
 
@@ -110,6 +112,26 @@ pub(crate) fn dismiss<K: 'static, V: PopoverHost<K>>(
     cx: &Context<V>,
 ) -> impl Fn(&mut Window, &mut App) + 'static {
     view_callback(cx, <V as PopoverHost<K>>::close_popover)
+}
+
+/// The menu of what was right-clicked at `position` in the window. `on_pick` gets the index of the
+/// action picked, and closes it.
+pub(crate) fn context_menu<K: 'static, V: PopoverHost<K>>(
+    actions: impl IntoIterator<Item = MenuAction>,
+    position: Point<Pixels>,
+    opened: Opened,
+    on_pick: fn(&mut V, usize, &mut Window, &mut Context<V>),
+    cx: &Context<V>,
+) -> AnyElement {
+    let menu = ContextMenu::new(actions)
+        .position(position)
+        .opened(opened)
+        .on_pick(view_callback_with(cx, on_pick))
+        .on_close(dismiss::<K, V>(cx));
+    div()
+        .on_action(close_on_escape::<K, V>(cx))
+        .child(menu)
+        .into_any_element()
 }
 
 /// Draws `dialog` over the whole window, on the scrim. Escape or a click beside the dialog closes

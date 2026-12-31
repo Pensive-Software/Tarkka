@@ -4,16 +4,11 @@
 
 use std::path::{Path, PathBuf};
 
-use components::{ContextMenu, IconName, MenuAction};
-use gpui::{
-    AnyElement, ClipboardItem, Context, Pixels, Point, SharedString, Window, div, prelude::*,
-};
+use components::{IconName, MenuAction};
+use gpui::{AnyElement, ClipboardItem, Context, Pixels, Point, SharedString, Window};
 
 use super::{FilesEvent, FilesPanel};
-use crate::{
-    popover::{self, Popover, PopoverHost},
-    view_callback_with,
-};
+use crate::popover::{self, Popover, PopoverHost};
 
 pub(crate) struct TreeMenu {
     /// Relative to the window.
@@ -132,14 +127,12 @@ impl FilesPanel {
                 _ => action,
             }
         });
-        let menu = ContextMenu::new(items)
-            .position(menu.position)
-            .opened(opened)
-            .on_pick(view_callback_with(cx, Self::pick))
-            .on_close(popover::dismiss::<TreeMenu, _>(cx));
-        let menu = div()
-            .on_action(popover::close_on_escape::<TreeMenu, _>(cx))
-            .child(menu);
-        Some(menu.into_any_element())
+        Some(popover::context_menu::<TreeMenu, _>(
+            items,
+            menu.position,
+            opened,
+            Self::pick,
+            cx,
+        ))
     }
 }
