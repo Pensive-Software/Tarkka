@@ -634,7 +634,12 @@ impl RenderOnce for LiftedTab {
             &Handlers::default(),
             cx,
         );
-        div().flex().typeset(cx.density().small).child(tab)
+        // It's drawn apart from the window, so it has none of the window's text style.
+        div()
+            .flex()
+            .font_family(cx.theme().fonts.ui.clone())
+            .typeset(cx.density().small)
+            .child(tab)
     }
 }
 
