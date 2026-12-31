@@ -181,6 +181,8 @@ impl ReadingView {
             .max_w_full()
             .child(
                 div()
+                    .debug_selector(|| "stands-word".into())
+                    .max_w_full()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(colors.text_strong)
                     .child(state),

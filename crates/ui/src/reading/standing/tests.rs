@@ -1,4 +1,6 @@
-use gpui::{TestAppContext, size};
+use std::time::Duration;
+
+use gpui::{Modifiers, SharedString, TestAppContext, size};
 use model::{
     Block, ForgeBackend as _, ForgeProblem, MergeQueue, Mergeable, MergedBy, PullRequest,
     PullRequestState, QueuePlace, StateChange,
@@ -71,18 +73,54 @@ fn what_s_in_the_way_never_goes_behind_the_button(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_merged_one_shows_who_merged_it_beside_the_word(cx: &mut TestAppContext) {
-    let merged = |full: &mut PullRequest| {
-        full.pull.state = PullRequestState::Merged;
-        full.mergeable = None;
-        full.merged = Some(MergedBy {
-            name: "ragna".into(),
-            at: as_of(),
+fn a_long_word_wraps_before_it_reaches_the_button(cx: &mut TestAppContext) {
+    let queued = |full: &mut PullRequest| {
+        full.queue = Some(MergeQueue {
+            place: Some(QueuePlace::default()),
+            ..MergeQueue::default()
         });
+        full.can = vec![StateChange::LeaveQueue];
+        full.mergeable = None;
     };
-    let mut page = Shown::with(merged, cx);
-    assert!(page.has("stands:Merged") && page.has("merged-by:ragna"));
-    assert!(!page.has("stands-note"));
+    let page = Shown::with(queued, cx);
+    page.cx.simulate_resize(size(px(360.), px(480.)));
+    settle(page.cx);
+    let word = page.cx.debug_bounds("stands-word").unwrap();
+    let button = page.cx.debug_bounds("button:Leave the queue").unwrap();
+    assert!(word.right() + px(12.) <= button.left());
+}
+
+fn merge(full: &mut PullRequest, by: SharedString) {
+    full.pull.state = PullRequestState::Merged;
+    full.mergeable = None;
+    full.merged = Some(MergedBy {
+        name: by,
+        at: as_of(),
+    });
+}
+
+#[gpui::test]
+fn a_merged_one_shows_who_merged_it_beside_the_word(cx: &mut TestAppContext) {
+    let by_ragna = |full: &mut PullRequest| merge(full, "ragna".into());
+    let by_you = |full: &mut PullRequest| merge(full, full.me.clone());
+    let shown: [(fn(&mut PullRequest), _, _); 2] = [
+        (by_ragna, "merged-by:ragna", "tooltip:Merged by ragna"),
+        (by_you, "merged-by:vera", "tooltip:Merged by you"),
+    ];
+    for (merged, by, tooltip) in shown {
+        let mut page = Shown::with(merged, cx);
+        assert!(!page.has("stands-note"));
+        let word = page.cx.debug_bounds("stands-word").unwrap();
+        let by = page.cx.debug_bounds(by).unwrap();
+        assert!(word.right() < by.left());
+        assert!(word.top() < by.center().y && by.center().y < word.bottom());
+
+        page.cx
+            .simulate_mouse_move(by.center(), None, Modifiers::none());
+        page.cx.executor().advance_clock(Duration::from_secs(1));
+        settle(page.cx);
+        assert!(page.has(tooltip));
+    }
 }
 
 #[gpui::test]

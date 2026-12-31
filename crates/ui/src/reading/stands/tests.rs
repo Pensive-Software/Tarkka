@@ -87,12 +87,14 @@ fn a_merged_one_says_by_whom_and_when() {
 }
 
 #[test]
-fn a_draft_and_one_you_may_not_merge_say_nothing_of_merging() {
+fn a_draft_a_closed_one_and_one_you_may_not_merge_only_have_their_word() {
     let mut full = discussed();
     full.mergeable = None;
     assert_eq!(stands(&full, as_of()), ("Open", None));
     full.change(StateChange::ConvertToDraft);
     assert_eq!(stands(&full, as_of()), ("Draft", None));
+    full.change(StateChange::Close);
+    assert_eq!(stands(&full, as_of()), ("Closed", None));
 }
 
 #[test]
