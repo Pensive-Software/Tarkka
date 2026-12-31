@@ -44,6 +44,7 @@ impl Subject {
             Subject::PullRequest { number, title, .. } => {
                 format!("pull request #{number}, {title}")
             }
+            Subject::Commit { sha, title } if title.is_empty() => format!("commit {sha}"),
             Subject::Commit { sha, title } => format!("commit {sha}, {title}"),
             Subject::Uncommitted => "the uncommitted changes".into(),
         }

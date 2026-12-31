@@ -1,5 +1,5 @@
-//! What a commit changes, read from Git by itself when the changes don't list it, and kept so its
-//! files open.
+//! What a commit changes, read from Git by itself and kept, so its files open whether or not the
+//! changes list it.
 
 use std::path::Path;
 

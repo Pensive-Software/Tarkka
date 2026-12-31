@@ -128,7 +128,7 @@ fn log(
 
 pub(crate) fn commit_changes(cli: &Runner<'_>, sha: &str) -> Result<CommitChanges> {
     // Otherwise sorting by date walks the whole history first in a clone with no commit graph.
-    let picked = ["--no-walk", sha].map(String::from);
+    let picked = ["--no-walk", "--end-of-options", sha].map(String::from);
     let logged = cli.git(&parse::log_args(1, picked))?;
     let commit = parse::log(&logged).pop();
     let commit = commit.with_context(|| format!("Git lists no commit {sha}"))?;

@@ -87,60 +87,110 @@ async fn a_tab_shows_its_file_where_the_editor_left_it(cx: &mut TestAppContext) 
     assert_eq!(place(cx), left);
 }
 
-/// Opens the page of a commit that's since been amended, so the changes don't list it, and whose
-/// files Git can't read while `failing`.
-async fn unlisted_page(
+/// The page of a commit that another program has amended, so the changes no longer list it.
+struct AmendedPage<'a> {
+    view: Entity<ProjectView>,
+    page: Entity<ReadingView>,
+    /// As it was.
+    commit: Commit,
+    git: Arc<FakeGit>,
+    cx: &'a mut VisualTestContext,
+}
+
+#[derive(PartialEq)]
+enum PageOpened {
+    BeforeAmend,
+    AfterAmend,
+}
+
+/// Git can't read the commit's files while `failing`, from the amend on.
+async fn amended_page(
+    opened: PageOpened,
     failing: Option<FailingRead>,
     cx: &mut TestAppContext,
-) -> (
-    Entity<ProjectView>,
-    Entity<ReadingView>,
-    Commit,
-    Arc<FakeGit>,
-    &mut VisualTestContext,
-) {
+) -> AmendedPage<'_> {
     allow_whole_window();
     let (view, projects, git, cx) = project_window(cx).await;
     let root = Path::new(TARKKA_ROOT);
-    let replaced = view.read_with(cx, |view, cx| view.worktree.changes(cx).commits[0].clone());
+    let commit = view.read_with(cx, |view, cx| view.worktree.changes(cx).commits[0].clone());
+    let main_view = view.read_with(cx, |view, _| view.main_view.clone());
+    let source = Source::Commit(commit.sha.clone());
+    let open = |cx: &mut VisualTestContext| {
+        let page = main_view.update(cx, |main_view, cx| main_view.open_page(&source, cx));
+        cx.run_until_parked();
+        page.unwrap()
+    };
+    let before = (opened == PageOpened::BeforeAmend).then(|| open(cx));
     git.amend(root, Trust::Trusted, "Amended elsewhere")
         .unwrap();
     let read = projects.update(cx, |projects, cx| projects.read_changes(root.into(), cx));
     read.await.unwrap();
     git.fail(failing);
-    let main_view = view.read_with(cx, |view, _| view.main_view.clone());
-    let source = Source::Commit(replaced.sha.clone());
-    let page = main_view.update(cx, |main_view, cx| main_view.open_page(&source, cx));
-    cx.run_until_parked();
-    (view, page.unwrap(), replaced, git, cx)
+    AmendedPage {
+        page: before.unwrap_or_else(|| open(cx)),
+        view,
+        commit,
+        git,
+        cx,
+    }
 }
 
 /// Stays inline: nothing a person can click opens a commit that isn't listed yet.
 #[gpui::test]
 async fn a_commit_the_changes_dont_list_opens_with_its_files(cx: &mut TestAppContext) {
-    let (view, page, replaced, _, cx) = unlisted_page(None, cx).await;
-    let first = &replaced.files[0];
+    let AmendedPage {
+        page, commit, cx, ..
+    } = amended_page(PageOpened::AfterAmend, None, cx).await;
     let reading = page.read_with(cx, |page, _| page.reading().map(Path::to_path_buf));
-    assert_eq!(reading.as_ref(), Some(&first.path));
-    let key = FileKey {
-        source: Source::Commit(replaced.sha.clone()),
-        path: first.path.clone(),
-    };
-    let file = view.read_with(cx, |view, cx| view.worktree.file(&key, cx));
-    let file = file.expect("the editor's header needs it");
-    assert_eq!((file.added, file.removed), (first.added, first.removed));
+    assert_eq!(reading.as_ref(), Some(&commit.files[0].path));
 }
 
-/// Stays inline, as the one above does.
+/// Stays inline: the page has no button for it on a commit's files yet.
+#[gpui::test]
+async fn a_file_opens_from_a_commits_page_once_the_changes_dont_list_it(cx: &mut TestAppContext) {
+    for opened in [PageOpened::BeforeAmend, PageOpened::AfterAmend] {
+        let AmendedPage {
+            view,
+            page,
+            commit,
+            cx,
+            ..
+        } = amended_page(opened, None, cx).await;
+        let first = &commit.files[0];
+        let key = FileKey {
+            source: Source::Commit(commit.sha.clone()),
+            path: first.path.clone(),
+        };
+        page.update(cx, |_, cx| cx.emit(ReadingEvent::Open(key.path.clone())));
+        cx.run_until_parked();
+        view.read_with(cx, |view, cx| {
+            let main_view = view.main_view.read(cx);
+            assert_eq!(main_view.selected(), Some(&key));
+            let document = main_view.editor().read(cx).document();
+            assert_eq!(document.expect("it's read").read(cx).key(), &key);
+            let file = view.worktree.file(&key, cx);
+            let file = file.expect("the editor's header needs it");
+            assert_eq!((file.added, file.removed), (first.added, first.removed));
+        });
+    }
+}
+
+/// Stays inline, as the first one does.
 #[gpui::test]
 async fn a_commit_that_couldnt_be_read_can_be_read_again(cx: &mut TestAppContext) {
-    let (_, page, replaced, git, cx) = unlisted_page(Some(FailingRead::Commit), cx).await;
+    let AmendedPage {
+        page,
+        commit,
+        git,
+        cx,
+        ..
+    } = amended_page(PageOpened::AfterAmend, Some(FailingRead::Commit), cx).await;
     assert!(page.read_with(cx, |page, _| page.unread().is_some()));
     git.fail(None);
     page.update(cx, |_, cx| cx.emit(ReadingEvent::ReadAgain));
     cx.run_until_parked();
     page.read_with(cx, |page, _| {
         assert!(page.unread().is_none());
-        assert_eq!(page.reading(), Some(&*replaced.files[0].path));
+        assert_eq!(page.reading(), Some(&*commit.files[0].path));
     });
 }

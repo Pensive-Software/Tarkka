@@ -89,7 +89,7 @@ pub(super) fn a_base_the_repository_lacks_is_reported_and_guessed(
 
 /// An amend leaves the commit it replaced on no branch, so the changes no longer list it.
 pub(super) fn a_commit_is_read_by_itself_listed_or_not(backend: &dyn GitBackend, worktree: &Path) {
-    let lines = |files: &[FileChange]| -> Vec<_> {
+    let summaries = |files: &[FileChange]| -> Vec<_> {
         let file = |it: &FileChange| {
             let from = it.renamed_from.clone();
             (it.path.clone(), from, it.index, it.added, it.removed)
@@ -100,18 +100,25 @@ pub(super) fn a_commit_is_read_by_itself_listed_or_not(backend: &dyn GitBackend,
         let read = backend.commit_changes(worktree, Trusted, &commit.sha);
         let read = read.unwrap();
         assert_eq!(read.title, commit.title);
-        assert_eq!(lines(&read.files), lines(&commit.files), "{}", commit.title);
-        read
+        let (read_files, listed) = (summaries(&read.files), summaries(&commit.files));
+        assert_eq!(read_files, listed, "{}", commit.title);
     };
     let earlier = Earlier::up_to(usize::MAX);
     let listed = backend.changes(worktree, Trusted, earlier, None).unwrap();
     for commit in listed.commits.iter().chain(&listed.earlier) {
         check(commit);
     }
-    let missing = "0123456789".repeat(4);
-    let missing = backend.commit_changes(worktree, Trusted, &missing);
-    assert!(missing.is_err(), "it read a commit that isn't there");
+    for missing in ["0123456789".repeat(4).as_str(), "--all"] {
+        let read = backend.commit_changes(worktree, Trusted, missing);
+        assert!(read.is_err(), "it read a commit for {missing}");
+    }
 
+    let parents = |commit: &Commit| -> Vec<_> {
+        let source = Source::Commit(commit.sha.clone());
+        let read = checked_versions(backend, worktree, source, &commit.files);
+        read.into_iter().map(|it| it.old_source.origin).collect()
+    };
+    let before = listed.commits.first().map(parents);
     let amended = backend.amend(worktree, Trusted, "Amended by the contract");
     if !as_ruled(amended, listed.can_rewrite(), "amending") {
         return;
@@ -119,7 +126,13 @@ pub(super) fn a_commit_is_read_by_itself_listed_or_not(backend: &dyn GitBackend,
     let replaced = &listed.commits[0];
     let now = changes(backend, worktree);
     assert!(now.commit(&replaced.sha).is_none(), "it's still listed");
-    let read = check(replaced);
-    let source = Source::Commit(replaced.sha.clone());
-    checked_versions(backend, worktree, source, &read.files);
+    check(replaced);
+
+    let path = Path::new("committed-after-the-amend.txt");
+    backend.create_file(worktree, path).unwrap();
+    backend
+        .set_staged(worktree, Trusted, &[path.into()], true)
+        .unwrap();
+    backend.commit(worktree, Trusted, "One more").unwrap();
+    assert_eq!(Some(parents(replaced)), before);
 }

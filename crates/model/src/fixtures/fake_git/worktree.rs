@@ -45,8 +45,7 @@ pub(crate) struct FakeWorktree {
     /// The commits the rebase left to finish hasn't got to.
     pub replaying: VecDeque<Replay>,
     pub before_rebase: Option<BeforeRebase>,
-    /// The commit the last amend replaced, and HEAD's files as they were with it.
-    pub replaced: Option<(Recorded, Tree)>,
+    pub replaced: Option<Replaced>,
     /// Folders `.gitignore` leaves out whole.
     pub ignored_folders: Vec<PathBuf>,
     /// Line counts for files whose versions are the ones they describe.
@@ -68,6 +67,15 @@ pub(crate) struct ConflictStages {
 pub(crate) struct Recorded {
     pub commit: Commit,
     pub versions: Vec<(Version, Version)>,
+}
+
+/// The commit the last amend replaced.
+#[derive(Debug)]
+pub(crate) struct Replaced {
+    pub recorded: Recorded,
+    pub parent: Option<SharedString>,
+    /// HEAD's files as they were with it.
+    pub head: Tree,
 }
 
 /// A change's line counts, which a file shows while its versions are `old` and `new`.
@@ -226,7 +234,7 @@ impl FakeWorktree {
 
     /// The branch's own commits, then the one the last amend replaced.
     fn recorded(&self) -> impl Iterator<Item = &Recorded> {
-        let replaced = self.replaced.iter().map(|(recorded, _)| recorded);
+        let replaced = self.replaced.iter().map(|it| &it.recorded);
         self.commits.iter().chain(replaced)
     }
 
@@ -268,23 +276,33 @@ impl FakeWorktree {
 
     /// Where `source`'s old and new versions are read from, if it's this worktree's.
     pub fn origins(&self, source: &Source) -> Option<(FileOrigin, FileOrigin)> {
-        let sha = |recorded: &Recorded| recorded.commit.sha.to_string();
         match source {
             Source::Uncommitted => Some((
-                FileOrigin::Commit(self.commits.first().map(sha)),
+                FileOrigin::Commit(self.sha_at(0).map(Into::into)),
                 FileOrigin::Worktree,
             )),
             Source::Commit(made) => {
-                let replaced = self.replaced.iter().map(|(it, _)| it);
-                let at = (self.commits.iter().position(|it| it.commit.sha == *made))
-                    .or_else(|| replaced.map(|it| &it.commit.sha).position(|it| it == made))?;
+                let listed = self.commits.iter().position(|it| it.commit.sha == *made);
+                let parent = match listed {
+                    Some(at) => self.sha_at(at + 1),
+                    None => {
+                        let replaced = self.replaced.as_ref();
+                        let replaced = replaced.filter(|it| it.recorded.commit.sha == *made)?;
+                        replaced.parent.clone()
+                    }
+                };
                 Some((
-                    FileOrigin::Commit(self.commits.get(at + 1).map(sha)),
+                    FileOrigin::Commit(parent.map(Into::into)),
                     FileOrigin::Commit(Some(made.to_string())),
                 ))
             }
             Source::Between { .. } => None,
         }
+    }
+
+    /// The sha of the branch's own commit at `index`, counted from the newest.
+    fn sha_at(&self, index: usize) -> Option<SharedString> {
+        Some(self.commits.get(index)?.commit.sha.clone())
     }
 
     /// Makes an empty file at `path`, unless a file or folder is there or a file is where a
@@ -406,19 +424,22 @@ impl FakeWorktree {
         };
         let mut amended = self.record(&parent, sha, message)?;
         amended.commit.merge = self.commits[0].commit.merge;
-        let replaced = std::mem::replace(&mut self.commits[0], amended);
-        let sha = replaced.commit.sha.clone();
-        let head = std::mem::replace(&mut self.head, self.index.clone());
-        self.replaced = Some((replaced, head));
+        let recorded = std::mem::replace(&mut self.commits[0], amended);
+        let sha = recorded.commit.sha.clone();
+        self.replaced = Some(Replaced {
+            recorded,
+            parent: self.sha_at(1),
+            head: std::mem::replace(&mut self.head, self.index.clone()),
+        });
         Ok(sha)
     }
 
     /// Puts back the commit at `sha` that the last amend replaced. The index stays as it is.
     pub fn undo_amend(&mut self, sha: &str) -> Result<()> {
         match self.replaced.take() {
-            Some((replaced, head)) if replaced.commit.sha == sha && !self.commits.is_empty() => {
-                self.commits[0] = replaced;
-                self.head = head;
+            Some(replaced) if replaced.recorded.commit.sha == sha && !self.commits.is_empty() => {
+                self.commits[0] = replaced.recorded;
+                self.head = replaced.head;
                 Ok(())
             }
             other => {

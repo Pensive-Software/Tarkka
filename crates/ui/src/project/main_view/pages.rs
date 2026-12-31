@@ -31,7 +31,7 @@ impl MainView {
     }
 
     /// Shows the page as it was left if it has a tab. A source that changes nothing has no page to
-    /// open. A commit the changes don't list is read from Git by its full SHA.
+    /// open. A commit goes by its full SHA, and the changes needn't list it.
     pub(in crate::project) fn open_page(
         &mut self,
         source: &Source,
@@ -96,14 +96,11 @@ impl MainView {
         Some(page)
     }
 
+    /// Reads a commit from Git even when the changes list it, so its files still open once they
+    /// don't.
     fn read_page(&mut self, source: &Source, page: &Entity<ReadingView>, cx: &mut Context<Self>) {
-        let changes = self.worktree.changes(cx);
-        if *source == Source::Uncommitted {
-            self.followed = changes.clone();
-        }
         let (projects, worktree) = (self.worktree.projects.clone(), self.worktree.path.clone());
-        let unlisted = source.commit().filter(|sha| changes.commit(sha).is_none());
-        let commit = unlisted.cloned().map(|sha| {
+        let commit = source.commit().cloned().map(|sha| {
             projects.update(cx, |projects, cx| projects.read_commit(&worktree, sha, cx))
         });
         let of = source.clone();
@@ -113,14 +110,14 @@ impl MainView {
                 projects.open_files(&worktree, &of, paths, cx)
             })
         };
-        page.update(cx, |page, cx| match commit {
-            Some(commit) => page.read_commit(commit, open, cx),
-            None => {
-                let files = changes.files(source);
-                let openings = open(files, cx);
-                page.read(files.iter().cloned().zip(openings).collect(), cx)
-            }
-        });
+        if let Some(commit) = commit {
+            return page.update(cx, |page, cx| page.read_commit(commit, open, cx));
+        }
+        self.followed = self.worktree.changes(cx);
+        let files = &self.followed.uncommitted;
+        let openings = open(files, cx);
+        let files = files.iter().cloned().zip(openings).collect();
+        page.update(cx, |page, cx| page.read(files, cx));
     }
 
     fn follow_page(

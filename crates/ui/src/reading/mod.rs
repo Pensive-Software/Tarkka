@@ -191,7 +191,8 @@ pub(crate) enum ReadingEvent {
     Open(PathBuf),
     /// Goes to the conflict screen, at the file.
     ResolvePicked(PathBuf),
-    /// Some or all of the files failed. Answer it with [`ReadingView::read`].
+    /// Some or all of the files failed. Answer it with [`ReadingView::read`] or
+    /// [`ReadingView::read_commit`].
     ReadAgain,
     /// Another file is the one being read.
     Moved,
