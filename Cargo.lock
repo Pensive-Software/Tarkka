@@ -4009,6 +4009,7 @@ dependencies = [
  "arborium-styx",
  "arborium-svelte",
  "arborium-swift",
+ "arborium-sysroot",
  "arborium-textproto",
  "arborium-thrift",
  "arborium-tlaplus",

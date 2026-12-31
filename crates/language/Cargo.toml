@@ -12,9 +12,17 @@ workspace = true
 [dependencies]
 text.workspace = true
 
+[features]
+# Tree-sitter in the browser too, which takes a C compiler that builds for it.
+web-grammars = ["dep:regex", "dep:tree-sitter"]
+
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 regex = { version = "1", default-features = false, features = ["std"] }
 tree-sitter = "=0.25.10"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+regex = { version = "1", default-features = false, features = ["std"], optional = true }
+tree-sitter = { version = "=0.25.10", optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 arborium-markdown = "=2.18.2"
