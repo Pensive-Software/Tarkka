@@ -13,7 +13,7 @@ The user talks to you to start work and settle questions, and watches the board 
 - The user merges every PR. Never merge one.
 - Threads open draft PRs and never mark one ready. You do that once you approve it, so the PRs out of draft are the ones waiting on the user.
 - A thread owns its design. You manage what it produces, not how it decides.
-- When a thread asks the user something, only the user answers. Put the question on the board with your pick and wait. They answer here by number or in the thread. Pass on an answer they give here in their own words.
+- When a thread asks the user something, only the user answers, in its thread or here. Pass on an answer they give here in their own words. Nothing tells you about one they give in the thread, so run `board show` before you list open questions.
 - The user also talks to threads directly. Read a thread's latest messages before you send it anything, and never repeat or override what the user told it.
 - File a follow-up ticket only when the user says to.
 
@@ -36,9 +36,12 @@ Each brief has:
 - the ticket, and the user's own words if they asked for the work
 - the branch to cut from, and what comes after it in the lane
 - the files other lanes own
+- to make the smallest change that does the job
 - when to stop and ask the user
 - to fix other problems of the same kind it finds, and to name the rest in its message
 - to run the audits below before it opens a PR
+- to follow "Pictures" in CONTRIBUTING.md in each PR's description
+- this file's path, and to keep its own rows on the board as "The board" below says. Its link is yours with its own thread id
 - your thread's id, and to send it one line when it opens a PR, stops with a question, or finishes
 - the last line to end on: PR link, head commit, check state
 
@@ -53,11 +56,11 @@ Before it opens a PR, a thread runs both of these on what its branch changes, an
 
 Watch each PR from the moment it exists until it merges. Act on watches and thread messages, never on a timer.
 
-Have a new sub-agent review each PR, so the diff stays out of your context. Tell it the PR, the ticket, what the thread claims and any earlier findings. It reads the diff, the changed mocks and CI, tries to reproduce anything it calls a bug, and returns the commit it read, a verdict, and each finding with its file, line and evidence.
+Have a new sub-agent review each PR, so the diff stays out of your context. Tell it the PR, the ticket, what the thread claims and any earlier findings. It reads the diff, the changed mocks and CI, tries to reproduce anything it calls a bug, and returns the commit it read, a verdict, and each finding with its file, line, evidence, how likely it is in real use and what the fix costs.
 
-Check each finding yourself before you pass it on, because a reviewer can be wrong and sound certain. Read the main parts of a large or risky PR yourself too. Anything you'd point out to the user as a flaw goes back to the thread first.
+Check each finding yourself before you pass it on, because a reviewer can be wrong and sound certain. Weigh how likely it is against what the fix costs, because fixes for rare cases can make a small PR too big to read. Read the main parts of a large or risky PR yourself too. Anything you'd point out to the user as a flaw goes back to the thread first.
 
-Mark a PR ready when its current head has been reviewed, you want no changes and its checks pass. Have a later push reviewed again, and put the PR back in draft if you want a change.
+Mark a PR ready when its current head has been reviewed, you want no changes, its checks pass, and its description follows "Pictures". Have a later push reviewed again, and put the PR back in draft if you want a change.
 
 ## After a merge
 
@@ -72,20 +75,16 @@ Mark a PR ready when its current head has been reviewed, you want no changes and
 
 `.agents/skills/orchestrate-threads/scripts/board` keeps the board, and `--help` lists its commands. When a session starts, run `board show` and drop what's no longer true. Then run `board start` and open its address in a preview tab, or give the user the address if you can't.
 
-After every message, sort what came in, then run `board sorted`. Read what a thread wrote and decide which it is, since threads ask questions in plain text and T3 Code shows those as finished:
+Each thread keeps its own **needs** and **working** rows, so its questions don't wait for you. You keep the rest, and your review agents' rows. After every message, sort what came in, then run `board sorted`. If a thread asked something in plain text and didn't list it, tell it to.
 
-- **needs**: it can't go on, or shouldn't, until the user answers. Write the question so they can answer it without opening the thread. A write-up that ends in a question belongs here. A thread with several questions gets an entry for each.
+- **needs**: it can't go on, or shouldn't, until the user answers. Write the question so they can answer it without opening the thread. A write-up that ends in a question belongs here. Several questions get an entry each. Drop one as soon as the user has answered it, before acting on the answer, and never for another reason.
 - **stack**: what a stack is for, in words that make sense to someone who hasn't read its PRs. Write it when a thread opens the first PR of a stack, since the board refuses a stacked PR without it. The PRs, their order and their state come from GitHub. Name PRs still to come with `--next`, and run it again without the ones that have opened.
-- **ready**: a PR you've marked ready. In a stack, list them from the bottom up, since merging one merges those under it. The page shows it under its stack if it has one.
+- **ready**: a PR you've marked ready. In a stack, list them from the bottom up, since merging one merges those under it.
 - **read**: a write-up worth the user's time that asks nothing. The user takes it off with its Seen button.
-- **working**: a thread or a review agent that's busy. The page shows only what it's doing, so write that to make sense alone, like "Building the merge form". Drop it once its PR is ready and it has nothing else to do.
+- **working**: a thread or a review agent that's busy. The page shows only what it's doing, so write that to make sense alone, like "Building the merge form". Drop it when it has nothing left to do.
 - **queue**: a task waiting for a slot.
 
-Clicking an entry opens what the user would act on: the PR if it has one, or else the thread. The icon at its end always opens the thread.
-
 On Linux, the switch at the top keeps half of the processor free of the agents, and `board half-cpu` does the same. It's the user's, so turn it on or off only when they ask.
-
-Drop a question only when the user has answered it, never because it's old or you'd decide it yourself.
 
 The board is the report, so don't repeat it in chat. Reply with what the user asked, or in a line or two with what changed. Link mockups and screenshots, and never show them inline.
 
@@ -93,7 +92,7 @@ The board is the report, so don't repeat it in chat. Reply with what the user as
 
 Two hooks keep you from forgetting the board. They run in every Claude Code session in this checkout, but do nothing outside the one that last ran `board start`.
 
-- **UserPromptSubmit** runs `board arrived`, which counts a message as not sorted yet. The page shows that count.
+- **UserPromptSubmit** runs `board arrived`, which counts a message as not sorted yet.
 - **Stop** runs `board check`. If you end a turn with messages not sorted, it sends you back once to sort them.
 
 They go in `.claude/settings.local.json`, which Git ignores, because hooks in a skill's frontmatter are lost when a session resumes. If they're missing, `board start` prints them. Ask the user before you add them, and keep what's already in the file. Until they've run, the page says "Hooks haven't run yet".

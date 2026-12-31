@@ -110,3 +110,33 @@ CI checks dependencies for security advisories on pull requests that change them
 Adding or removing a label reruns CI with the new set of platforms.
 
 Windows runs only the unit tests. Its CI runner can't render mocks yet (PEN-24), and the flows are skipped with them, so try a change to what the app does on a Windows machine if you can.
+
+### Pictures
+
+A pull request that changes the UI shows it in its description. Keep to the few pictures that explain the change, cropped to what changed, with a before and an after side by side in a table. One that changes nothing on screen says so in its first lines, so nobody takes its pictures for forgotten, and in a stack it says which pull request has them.
+
+The repository is public, so only use sample data, such as what `cargo mocks` renders, never a real project or your screen.
+
+Pictures live on the `pr-assets/shared` branch, which is never merged, in a folder per pull request. Adding them takes write access. This leaves your working tree and branch alone:
+
+```bash
+pr=342 images=(before.png after.png)
+export GIT_INDEX_FILE=$(mktemp -u)
+git fetch -q origin pr-assets/shared && base=$(git rev-parse FETCH_HEAD)
+git read-tree "$base"
+for image in "${images[@]}"; do
+  git update-index --add --cacheinfo "100644,$(git hash-object -w "$image"),$pr/$(basename "$image")"
+done
+commit=$(git commit-tree "$(git write-tree)" -p "$base" -m "Images for #$pr")
+unset GIT_INDEX_FILE
+git push origin "$commit:refs/heads/pr-assets/shared"
+echo "$commit"
+```
+
+If the push is rejected, someone else pushed first, so run it all again. Never force it, which would drop their pictures.
+
+Link by commit, so that a later picture doesn't change what a description shows:
+
+```markdown
+![Before: the first click deletes](https://raw.githubusercontent.com/Pensive-Software/Tarkka/<commit>/342/before.png)
+```
