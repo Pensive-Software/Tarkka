@@ -1,5 +1,5 @@
-//! What a commit changes, read from Git the first time it's asked for and kept from then on, since a
-//! commit never changes.
+//! Reads a branch's commits, and what one changes. That's kept from the first read on, since a commit
+//! never changes.
 
 use std::{
     collections::HashSet,
@@ -12,7 +12,7 @@ use futures::{FutureExt as _, future::Shared};
 use gpui::{Context, SharedString, Task};
 
 use super::{Projects, WorktreeState};
-use crate::{CommitChanges, Failure, FileChange, Load, list_order};
+use crate::{CommitChanges, Failure, FileChange, History, Load, list_order};
 
 /// What [`Projects::read_commit`] gives each caller: what the commit changes, once it's read.
 pub type CommitRead = Shared<Task<Load<CommitChanges>>>;
@@ -84,6 +84,16 @@ impl Projects {
             state.commits.insert(sha, Entry::Reading(reading.clone()))
         });
         reading
+    }
+
+    /// Reads every commit of the worktree's branch.
+    pub fn read_history(&self, worktree: &Path, cx: &mut Context<Self>) -> Task<Result<History>> {
+        self.call_git(
+            worktree,
+            "Couldn't read every commit",
+            |git, worktree, trust| git.history(worktree, trust).map(History::new),
+            cx,
+        )
     }
 
     /// The files that any of `commits` changes, none of which is a merge. A failure is held for the

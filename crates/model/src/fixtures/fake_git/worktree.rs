@@ -105,7 +105,9 @@ impl FakeWorktree {
             base: self.base.clone(),
             unknown_base: None,
             upstream: self.upstream.clone(),
+            head: self.sha_at(0),
             uncommitted: self.uncommitted(),
+            cut_off: false,
             commits: self.commits.iter().map(|it| it.commit.clone()).collect(),
             earlier: (self.earlier.iter().filter(listed))
                 .take(earlier.count)

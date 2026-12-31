@@ -19,6 +19,7 @@ mod forge;
 mod generation;
 mod git;
 mod git_problem;
+mod history;
 mod language_server;
 mod live_pull_request;
 mod load;
@@ -75,6 +76,7 @@ pub use git::{
     remote_key,
 };
 pub use git_problem::{GitProblem, GitVersion, Platform};
+pub use history::History;
 pub use language::{Comment, LanguageHint, TokenRole, TokenSpan, highlight};
 pub use language_server::{
     Definition, Diagnostic, DiagnosticSeverity, FileEvent, Hover, InlayHint, InlayHintKind,

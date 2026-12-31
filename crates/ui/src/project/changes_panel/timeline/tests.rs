@@ -13,6 +13,8 @@ fn hidden_merges_leave_the_timeline_and_origin_stays_where_pushed_work_starts() 
     let mut merge = changes.commits[2].clone();
     (merge.sha, merge.merge) = ("9c4e1a7".into(), true);
     changes.commits.insert(2, merge);
+    let every = changes.commits.iter().chain(&changes.earlier).cloned();
+    let history = Arc::new(History::new(every.collect()));
     let changes = Arc::new(changes);
     let rows = |merges| -> Vec<SharedString> {
         let inputs = TimelineInputs {
@@ -25,7 +27,7 @@ fn hidden_merges_leave_the_timeline_and_origin_stays_where_pushed_work_starts() 
             reading: None,
             toggled: HashMap::new(),
             uncommitted_open: false,
-            earlier_expanded: true,
+            history: Some(history.clone()),
             open_commit: None,
         };
         let items = timeline_items(&changes, &inputs);

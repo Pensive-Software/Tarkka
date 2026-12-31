@@ -24,7 +24,7 @@ use gpui::SharedString;
 use super::states::State;
 use super::{BranchCommit, changes};
 use crate::{
-    Base, Blame, Blamed, Branch, ChangedFile, Changes, Checkout, CommitChanges, Comparison,
+    Base, Blame, Blamed, Branch, ChangedFile, Changes, Checkout, Commit, CommitChanges, Comparison,
     ConflictSide, ConflictSides, Earlier, FileSource, FileVersions, FixtureGap, FolderContents,
     GitBackend, GitProblem, Head, InProgress, LeftBy, Loss, Merged, Popped, Prompts,
     PullRequestCommits, Rebasing, Reconcile, RemoteBranch, Repository, Restore, Restored, Source,
@@ -141,6 +141,8 @@ pub enum FailingRead {
     ChangedPaths,
     /// Which commit each line of every file is from.
     Blame,
+    /// Every commit up to HEAD.
+    History,
     /// All of them, since there's no Git to ask.
     NoGit,
 }
@@ -796,6 +798,19 @@ impl GitBackend for FakeGit {
         Ok(read
             .map(|file| self.file_versions(worktree, trust, source, file))
             .collect())
+    }
+
+    fn history(&self, worktree: &Path, trust: Trust) -> Result<Vec<Commit>> {
+        self.note_trust("history", worktree, trust)?;
+        self.refuse(FailingRead::History, worktree, "log HEAD")?;
+        self.in_worktree(worktree, |state| {
+            let all = state.commits.iter().chain(&state.earlier);
+            let pushed = all.map(|it| Commit {
+                pushed: true,
+                ..it.commit.clone()
+            });
+            Ok(pushed.collect())
+        })
     }
 
     fn commit_changes(&self, worktree: &Path, trust: Trust, sha: &str) -> Result<CommitChanges> {

@@ -30,10 +30,11 @@ use std::{
 
 use anyhow::{Context as _, Result};
 use model::{
-    Blame, Blamed, Branch, ChangedFile, Changes, Checkout, CommitChanges, Comparison, ConflictSide,
-    ConflictSides, Earlier, FileVersions, FolderContents, GitBackend, GitProblem, Head, Identity,
-    Loss, Merged, Popped, Prompts, PullRequestCommits, Reconcile, RemoteBranch, Repository,
-    Restore, Restored, Source, TomlFile, Trust, Unmerged, Version, Worktree, WorktreeFiles,
+    Blame, Blamed, Branch, ChangedFile, Changes, Checkout, Commit, CommitChanges, Comparison,
+    ConflictSide, ConflictSides, Earlier, FileVersions, FolderContents, GitBackend, GitProblem,
+    Head, Identity, Loss, Merged, Popped, Prompts, PullRequestCommits, Reconcile, RemoteBranch,
+    Repository, Restore, Restored, Source, TomlFile, Trust, Unmerged, Version, Worktree,
+    WorktreeFiles,
 };
 
 /// The key in a repository's Git config that holds its project id.
@@ -157,6 +158,10 @@ impl GitBackend for GitCli {
         base: Option<&str>,
     ) -> Result<Changes> {
         changes::changes(&self.at(worktree, trust)?, earlier, base)
+    }
+
+    fn history(&self, worktree: &Path, trust: Trust) -> Result<Vec<Commit>> {
+        changes::history(&self.at(worktree, trust)?)
     }
 
     fn versions(

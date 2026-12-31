@@ -11,7 +11,12 @@ use model::{
     Base, Changes, Commit, CommitChanges, Earlier, FileChange, FileStatus, Upstream, Version,
 };
 
-use crate::{command::Runner, merge, parse, stash};
+use crate::{
+    command::Runner,
+    merge,
+    parse::{self, LoggedCommit},
+    stash,
+};
 
 /// The most commits listed from the branch, or from the base where the branch started, so a
 /// long-lived branch still reads quickly.
@@ -60,9 +65,10 @@ pub(crate) fn changes(
         None => None,
     };
     let excluded = base.iter().flat_map(|(_, references)| references);
-    let commits = log(
+    let mut commits = log(
         cli,
-        Earlier::up_to(MAX_COMMITS),
+        // One more, to tell whether there are more.
+        Earlier::up_to(MAX_COMMITS + 1),
         &std::iter::once(head.clone())
             .chain(excluded.map(|reference| format!("^{reference}")))
             .collect::<Vec<_>>(),
@@ -72,6 +78,8 @@ pub(crate) fn changes(
                 .is_some_and(|unpushed| !unpushed.contains(sha))
         },
     )?;
+    let cut_off = commits.len() > MAX_COMMITS;
+    commits.truncate(MAX_COMMITS);
     let earlier = match &base {
         Some((_, references)) if earlier.count > 0 => {
             let mut merge_base = vec!["merge-base", head.as_str()];
@@ -107,8 +115,10 @@ pub(crate) fn changes(
             behind: tracking.behind,
         }),
         unknown_base,
+        head: Some(head.into()),
         uncommitted,
         commits,
+        cut_off,
         earlier,
         in_progress,
         stashes: stash::list(cli)?,
@@ -126,7 +136,7 @@ fn log(
     // Git can't leave out the merges, or a commit could be listed above one built on it through a
     // merge.
     let listed = loop {
-        let mut listed = parse::log(&cli.git(&parse::log_args(asked, picked))?);
+        let mut listed = parse::log(&cli.git(&parse::log_args(Some(asked), picked))?);
         let whole = listed.len() < asked;
         listed.retain(|commit| wanted.merges || !commit.is_merge());
         if whole || listed.len() >= wanted.count {
@@ -137,14 +147,27 @@ fn log(
     Ok(listed
         .into_iter()
         .take(wanted.count)
-        .map(|logged| Commit {
-            pushed: pushed(&logged.sha),
-            merge: logged.is_merge(),
-            sha: logged.sha.into(),
-            title: logged.title.into(),
-            description: logged.description.map(Into::into),
+        .map(|logged| {
+            let pushed = pushed(&logged.sha);
+            listed_commit(logged, pushed)
         })
         .collect())
+}
+
+fn listed_commit(logged: LoggedCommit, pushed: bool) -> Commit {
+    Commit {
+        pushed,
+        merge: logged.is_merge(),
+        sha: logged.sha.into(),
+        title: logged.title.into(),
+        description: logged.description.map(Into::into),
+    }
+}
+
+pub(crate) fn history(cli: &Runner<'_>) -> Result<Vec<Commit>> {
+    let logged = parse::log(&cli.git(&parse::log_args(None, &["HEAD".into()]))?);
+    let commits = logged.into_iter().map(|it| listed_commit(it, true));
+    Ok(commits.collect())
 }
 
 pub(crate) fn commit_changes(cli: &Runner<'_>, sha: &str) -> Result<CommitChanges> {

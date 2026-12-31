@@ -4,15 +4,15 @@
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use components::{
-    Button, ButtonStyle, FadeText, Icon, IconName, SmoothScroll, StatusRing, TimelineLine,
-    TimelineNode, TimelineRow, on_line, text_tooltip,
+    FadeText, Icon, IconName, SmoothScroll, StatusRing, TimelineLine, TimelineNode, TimelineRow,
+    on_line, text_tooltip,
 };
 use gpui::{
     AnyElement, App, Context, ListAlignment, ListOffset, ListState, MouseButton, MouseDownEvent,
     Pixels, SharedString, Window, div, list, prelude::*, px,
 };
 use model::{
-    Amended, Changes, Commit, Discarded, FileChange, FileKey, Source, Staging, short_sha,
+    Amended, Changes, Commit, Discarded, FileChange, FileKey, History, Source, Staging, short_sha,
     skipped_conflicted,
 };
 use theme::{ActiveTheme, Dp, IconSize, Typeset, dp};
@@ -43,30 +43,14 @@ const EARLIER_FOLDED: usize = 4;
 const FOLLOW: Duration = Duration::from_millis(150);
 const REVEALED: f32 = 0.35;
 
-/// How many of the base's commits Git lists: all of them when `expanded`, or else one more than
-/// shows, to tell whether there are more to expand.
-pub(super) fn earlier_to_read(expanded: bool) -> usize {
-    if expanded {
-        usize::MAX
-    } else {
-        EARLIER_FOLDED + 1
-    }
-}
+/// How many of the base's commits come with the changes: one more than shows, to tell whether there
+/// are more to expand.
+pub(super) const EARLIER_READ: usize = EARLIER_FOLDED + 1;
 
 impl ChangesPanel {
     pub fn set_uncommitted_open(&mut self, open: bool, cx: &mut Context<Self>) {
         self.uncommitted_open = open;
         self.opening = None;
-        cx.notify();
-    }
-
-    pub fn set_earlier_expanded(&mut self, expanded: bool, cx: &mut Context<Self>) {
-        self.earlier_expanded = expanded;
-        let count = earlier_to_read(expanded);
-        let worktree = self.worktree.path.clone();
-        self.worktree
-            .projects
-            .update(cx, |projects, cx| projects.set_earlier(worktree, count, cx));
         cx.notify();
     }
 
@@ -147,7 +131,7 @@ impl ChangesPanel {
                 .filter(|_| layout == FileLayout::Tree),
             toggled: self.toggled.clone(),
             uncommitted_open: self.uncommitted_open,
-            earlier_expanded: self.earlier_expanded,
+            history: self.history().cloned(),
             open_commit: self.open_commit.clone().map(|sha| OpenCommit {
                 files: state.commit_files(&sha).cloned(),
                 sha,
@@ -267,10 +251,12 @@ impl ChangesPanel {
                     .map(|upstream| upstream.remote.clone());
                 marker(remote.unwrap_or_default(), TimelineLine::Solid, cx).into_any_element()
             }
-            Item::Commit { sha, era, .. } => match changes.commit(&sha) {
-                Some(commit) => self.commit_row(commit, era, cx),
-                None => div().into_any_element(),
-            },
+            Item::Commit { sha, era, .. } => {
+                match (changes.commit(&sha)).or_else(|| self.history()?.commit(&sha)) {
+                    Some(commit) => self.commit_row(commit, era, cx),
+                    None => div().into_any_element(),
+                }
+            }
             Item::CommitFile { sha, era, row } => {
                 let files = self.worktree.state.read(cx).commit_files(&sha).cloned();
                 let files = files.unwrap_or_default();
@@ -297,7 +283,7 @@ impl ChangesPanel {
                 .above(TimelineLine::Fade)
                 .node_y(dp(24.))
                 .into_any_element(),
-            Item::EarlierToggle => self.earlier_toggle(cx),
+            Item::ExpandToggle => self.expand_toggle(cx),
         }
     }
 
@@ -408,24 +394,6 @@ impl ChangesPanel {
             )
             .children(self.more_button(changes.offers_stash(), cx))
             .child(FileLayout::shown_in(scope, cx).switch(scope))
-    }
-
-    fn earlier_toggle(&self, cx: &mut Context<Self>) -> AnyElement {
-        let expanded = self.earlier_expanded;
-        TimelineRow::new()
-            .pt_1()
-            .pb_2()
-            .child(
-                div().ml_1().child(
-                    Button::new("earlier", if expanded { "Collapse" } else { "Expand" })
-                        .style(ButtonStyle::Outline)
-                        .small()
-                        .on_click(view_callback(cx, move |this: &mut Self, _, cx| {
-                            this.set_earlier_expanded(!expanded, cx)
-                        })),
-                ),
-            )
-            .into_any_element()
     }
 
     fn commit_row(&self, commit: &Commit, era: Era, cx: &mut Context<Self>) -> AnyElement {
@@ -589,28 +557,30 @@ fn timeline_items(changes: &Changes, inputs: &TimelineInputs) -> Vec<Item> {
         }
     }
     let earlier: Vec<_> = changes.earlier.iter().filter(listed).collect();
-    let folded = !inputs.earlier_expanded;
-    let more = earlier.len() > EARLIER_FOLDED;
-    let shown = if folded {
-        EARLIER_FOLDED
-    } else {
-        earlier.len()
-    };
-    for (index, commit) in earlier.into_iter().take(shown).enumerate() {
-        let era = if folded && more && index + 1 == shown {
+    let (first, more) = earlier.split_at(EARLIER_FOLDED.min(earlier.len()));
+    let fades = !more.is_empty() && inputs.history.is_none();
+    for (index, commit) in first.iter().enumerate() {
+        let era = if fades && index + 1 == first.len() {
             Era::Fading
         } else {
             Era::Earlier
         };
         commit_items(commit, era, inputs, &mut items);
     }
-    // A fading commit already ends the line.
-    if !(folded && more) {
-        items.push(Item::End);
+    // The button stays in one place, since Collapse would be out of reach under every commit.
+    let toggle = (!more.is_empty() || changes.cut_off).then_some(Item::ExpandToggle);
+    let Some(history) = &inputs.history else {
+        // A fading commit already ends the line.
+        items.extend((!fades).then_some(Item::End));
+        items.extend(toggle);
+        return items;
+    };
+    items.extend(toggle);
+    let unlisted = history.unlisted(changes).filter(listed);
+    for commit in more.iter().copied().chain(unlisted) {
+        commit_items(commit, Era::Earlier, inputs, &mut items);
     }
-    if more {
-        items.push(Item::EarlierToggle);
-    }
+    items.push(Item::End);
     items
 }
 
@@ -671,7 +641,7 @@ enum Item {
         era: Era,
     },
     End,
-    EarlierToggle,
+    ExpandToggle,
 }
 
 pub(super) struct Timeline {
@@ -731,7 +701,8 @@ struct TimelineInputs {
     reading: Option<FileKey>,
     toggled: HashMap<Source, Toggled>,
     uncommitted_open: bool,
-    earlier_expanded: bool,
+    /// Every commit, when the list is expanded.
+    history: Option<Arc<History>>,
     open_commit: Option<OpenCommit>,
 }
 
@@ -760,7 +731,7 @@ impl PartialEq for TimelineInputs {
             && self.reading == other.reading
             && self.toggled == other.toggled
             && self.uncommitted_open == other.uncommitted_open
-            && self.earlier_expanded == other.earlier_expanded
+            && self.history.as_ref().map(Arc::as_ptr) == other.history.as_ref().map(Arc::as_ptr)
             && self.open_commit == other.open_commit
     }
 }

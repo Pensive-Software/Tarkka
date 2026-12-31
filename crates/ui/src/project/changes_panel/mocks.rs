@@ -130,11 +130,7 @@ pub(in crate::project) fn mocks() -> Vec<Mock> {
             panel(fixtures::projects(cx), TARKKA, NARROWEST, open, window, cx)
         }),
         mock("earlier_expanded", |window, cx| {
-            sample(
-                |panel, _, cx| panel.set_earlier_expanded(true, cx),
-                window,
-                cx,
-            )
+            sample(|panel, _, cx| panel.set_expanded(true, cx), window, cx)
         }),
         mock("tree_layout", |window, cx| {
             FileLayout::Tree.show_in(Scope::Everywhere, cx);

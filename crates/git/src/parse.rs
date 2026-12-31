@@ -275,13 +275,13 @@ const RECORD: u8 = 0x1e;
 /// Separates a commit's fields.
 const FIELD: u8 = 0x1f;
 
-/// Lists up to `count` of the commits in the range that `picked` names. The
-/// commits a merge brought in are listed as well as the merge. [`log`] puts them in order, since
-/// `--date-order` reads the whole history first when the repository has no commit graph.
-pub(crate) fn log_args(count: usize, picked: &[String]) -> Vec<String> {
+/// Lists the commits in the range that `picked` names, or only `count` of them. The commits a merge
+/// brought in are listed as well as the merge. [`log`] puts them in order, since `--date-order` reads
+/// the whole history first when the repository has no commit graph.
+pub(crate) fn log_args(count: Option<usize>, picked: &[String]) -> Vec<String> {
     let options = ["--format=%x1e%H%x1f%P%x1f%s%x1f%b"];
     let mut args: Vec<String> = LOG.iter().chain(&options).map(|&arg| arg.into()).collect();
-    args.push(format!("--max-count={count}"));
+    args.extend(count.map(|count| format!("--max-count={count}")));
     args.extend_from_slice(picked);
     args.push("--".into());
     args

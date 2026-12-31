@@ -191,3 +191,21 @@ pub(super) fn each_line_is_from_the_commit_that_last_changed_it(
     };
     assert!(backend.blame(worktree, Trusted, &missing).is_err());
 }
+
+pub(super) fn the_history_has_every_commit_the_changes_list(
+    backend: &dyn GitBackend,
+    worktree: &Path,
+) {
+    let earlier = Earlier::up_to(usize::MAX);
+    let listed = backend.changes(worktree, Trusted, earlier, None).unwrap();
+    let history = backend.history(worktree, Trusted).unwrap();
+    assert_eq!(history.first().map(|it| &it.sha), listed.head.as_ref());
+    for commit in listed.commits.iter().chain(&listed.earlier) {
+        let found = history.iter().find(|it| it.sha == commit.sha);
+        let found = found.unwrap_or_else(|| panic!("it has no {}", commit.title));
+        assert_eq!(
+            (&found.title, &found.description, found.merge),
+            (&commit.title, &commit.description, commit.merge)
+        );
+    }
+}

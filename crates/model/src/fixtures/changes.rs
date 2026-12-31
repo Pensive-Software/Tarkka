@@ -119,13 +119,17 @@ impl WorktreeSamples {
         };
         let commits =
             |samples: Vec<SampleCommit>| samples.into_iter().map(|it| it.commit).collect();
+        let (own, earlier): (Vec<Commit>, Vec<Commit>) =
+            (commits(self.commits), commits(self.earlier));
         Changes {
             base: self.base,
             unknown_base: None,
             upstream: self.upstream,
+            head: own.first().or(earlier.first()).map(|it| it.sha.clone()),
             uncommitted: changes(self.uncommitted),
-            commits: commits(self.commits),
-            earlier: commits(self.earlier),
+            commits: own,
+            cut_off: false,
+            earlier,
             in_progress: merging.map(InProgress::Merge),
             stashes: Vec::new(),
         }

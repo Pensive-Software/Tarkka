@@ -7,6 +7,7 @@ mod controls;
 mod discarded;
 mod files;
 mod header;
+mod history;
 mod hovered;
 mod in_progress;
 mod in_progress_card;
@@ -33,8 +34,8 @@ use theme::ActiveTheme;
 pub(super) use self::files::status_color;
 pub(crate) use self::{amend::Rewrite, discarded::DiscardVerb, files::part_of, stash::StashVerb};
 use self::{
-    files::index_in, header::PullMenu, hovered::HoveredRow, menu::ChangesMenu, timeline::Timeline,
-    unsaved::Taking,
+    files::index_in, header::PullMenu, history::Expanded, hovered::HoveredRow, menu::ChangesMenu,
+    timeline::Timeline, unsaved::Taking,
 };
 use super::{
     Control, TrustWanted,
@@ -89,8 +90,8 @@ pub(crate) struct ChangesPanel {
     toggled: HashMap<Source, Toggled>,
 
     uncommitted_open: bool,
-    /// Shows every earlier commit read, rather than the first few.
-    earlier_expanded: bool,
+    /// Shows every commit, rather than the first few of the base's.
+    expanded: Option<Expanded>,
     open_commit: Option<SharedString>,
     /// Waits for the files of the commit to open next, for its rows to come all at once.
     opening: Option<Task<()>>,
@@ -136,12 +137,11 @@ impl ChangesPanel {
             input.set_placeholder("Commit message", cx);
             input
         });
-        let earlier = timeline::earlier_to_read(false);
         let ShownWorktree {
             projects, state, ..
         } = &worktree;
         projects.update(cx, |projects, cx| {
-            projects.set_earlier(worktree.path.clone(), earlier, cx)
+            projects.set_earlier(worktree.path.clone(), timeline::EARLIER_READ, cx)
         });
         let _subscriptions = [
             cx.observe(state, |this, _, cx| this.follow_changes(cx)),
@@ -158,7 +158,7 @@ impl ChangesPanel {
             selected_file,
             toggled: HashMap::new(),
             uncommitted_open: true,
-            earlier_expanded: false,
+            expanded: None,
             open_commit: None,
             opening: None,
             timeline: Timeline::new(),
@@ -180,6 +180,7 @@ impl ChangesPanel {
         if self.aborting != self.worktree.changes(cx).stopped() {
             self.aborting = None;
         }
+        self.follow_head(cx);
         cx.notify();
     }
 

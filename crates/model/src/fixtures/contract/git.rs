@@ -85,6 +85,7 @@ macro_rules! git_contract {
                 a_commit_is_read_by_itself_listed_or_not,
                 changed_paths_are_those_of_every_commit_asked_for,
                 each_line_is_from_the_commit_that_last_changed_it,
+                the_history_has_every_commit_the_changes_list,
             },
             commits::{
                 committing_takes_what_is_staged,

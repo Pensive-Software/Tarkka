@@ -458,9 +458,13 @@ pub struct Changes {
     /// `base` is a guess instead.
     pub unknown_base: Option<SharedString>,
     pub upstream: Option<Upstream>,
+    /// The commit that's checked out, which `earlier` leaves out if it's a hidden merge.
+    pub head: Option<SharedString>,
     pub uncommitted: Vec<FileChange>,
     /// The branch's own commits since its base, newest first.
     pub commits: Vec<Commit>,
+    /// Whether the branch has more of its own than `commits` lists.
+    pub cut_off: bool,
     /// The base's commits from where the branch started, newest first, as many as were asked
     /// for.
     pub earlier: Vec<Commit>,

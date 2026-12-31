@@ -6,8 +6,8 @@ use std::{
 };
 
 use model::{
-    Commit, FileChange, FileKey, FileOrigin, FileStatus, InProgress, LeftBy, Source, Staging,
-    Tracking, Version,
+    Commit, FileChange, FileKey, FileOrigin, FileStatus, History, InProgress, LeftBy, Source,
+    Staging, Tracking, Version,
     fixtures::{
         contract::git as contract,
         states::{State, Step},
@@ -94,6 +94,29 @@ impl Repo {
         let path = self.path().join(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, contents).unwrap();
+    }
+
+    /// Adds `count` empty commits to main at once. `parents` lists what each merges, if anything.
+    fn add_commits(&self, count: usize, parents: &str) {
+        let mut commits = String::new();
+        for mark in 1..=count {
+            let from = match mark {
+                1 => "refs/heads/main^0".to_owned(),
+                _ => format!(":{}", mark - 1),
+            };
+            commits += &format!(
+                "commit refs/heads/main\nmark :{mark}\ncommitter Tarkka <tarkka@example.com> \
+                 4000000000 +0000\ndata 5\nadded\nfrom {from}\n{parents}\n"
+            );
+        }
+        let stream = self.dir.path().join("commits");
+        fs::write(&stream, commits).unwrap();
+        let stream = fs::File::open(stream).unwrap();
+        check(
+            (self.command())
+                .args(["fast-import", "--quiet"])
+                .stdin(stream),
+        );
     }
 
     fn commit_all(&self, message: &str) {
@@ -1013,31 +1036,32 @@ fn commits_below_many_hidden_merges_are_listed() {
     let repo = Repo::new();
     repo.commit_all_empty("first");
     repo.commit_all_empty("second");
-    let mut history = String::new();
-    for merge in 1..=120 {
-        let from = match merge {
-            1 => "refs/heads/main^0".to_owned(),
-            _ => format!(":{}", merge - 1),
-        };
-        history += &format!(
-            "commit refs/heads/main\nmark :{merge}\ncommitter Tarkka <tarkka@example.com> 4000000000 \
-             +0000\ndata 5\nmerge\nfrom {from}\nmerge refs/heads/main~1\n\n"
-        );
-    }
-    let stream = repo.dir.path().join("history");
-    fs::write(&stream, history).unwrap();
-    let stream = fs::File::open(stream).unwrap();
-    check(
-        (repo.command())
-            .args(["fast-import", "--quiet"])
-            .stdin(stream),
-    );
+    repo.add_commits(120, "merge refs/heads/main~1\n");
     repo.run(&["checkout", "-q", "-b", "feat"]);
     let wanted = Earlier {
         count: 2,
         merges: false,
     };
     assert_eq!(earlier_titles(&repo, wanted), ["second", "first"]);
+}
+
+#[test]
+fn the_history_goes_on_where_the_branchs_own_commits_are_cut_off() {
+    let repo = Repo::new();
+    repo.commit_all_empty("first");
+    repo.add_commits(99, "");
+    let read = |repo: &Repo| {
+        let changes = repo.changes();
+        (changes.commits.len(), changes.cut_off)
+    };
+    assert_eq!(read(&repo), (100, false));
+    repo.add_commits(60, "");
+    assert_eq!(read(&repo), (100, true));
+    let history = GitCli::from_env().history(&repo.path(), Trust::Trusted);
+    let history = History::new(history.unwrap());
+    let unlisted: Vec<_> = history.unlisted(&repo.changes()).collect();
+    assert_eq!(unlisted.len(), 60);
+    assert_eq!(unlisted[59].title, "first");
 }
 
 #[test]

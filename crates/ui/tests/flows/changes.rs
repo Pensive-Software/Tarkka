@@ -288,3 +288,41 @@ fn the_list_follows_the_file_being_read_in_a_short_window(cx: &mut TestAppContex
     }
     assert!(in_view(&mut window, "row-selected:palette.rs"));
 }
+
+#[gpui::test]
+fn expand_lists_every_commit_and_collapse_the_first_few(cx: &mut TestAppContext) {
+    let mut window = App::new(cx).open_changes(TARKKA);
+    let history = FakeGit::default().history(Path::new(TARKKA_ROOT), Trust::Trusted);
+    let last = format!("commit:{}", history.unwrap().last().unwrap().title);
+    assert!(!window.shows(&last));
+    window.click("button:Expand");
+    assert!(window.shows(&last));
+    window.click("button:Collapse");
+    assert!(!window.shows(&last));
+}
+
+#[gpui::test]
+fn expanded_commits_are_read_again_only_once_the_branch_moves(cx: &mut TestAppContext) {
+    let mut app = App::new(cx);
+    let mut window = app.open_changes(TARKKA);
+    window.click("button:Expand");
+    app.outside_tarkka(|git| git.fail(Some(FailingRead::History)));
+    window.click("ring:stage-all");
+    assert!(!window.shows("toast"));
+    window.click("input:Commit message");
+    window.type_text("Take everything");
+    window.press(Key::Commit);
+    assert!(window.shows("toast:Couldn't read every commit"));
+    assert!(window.shows("button:Collapse"), "the ones read before went");
+}
+
+#[gpui::test]
+fn the_list_stays_folded_when_its_commits_cant_be_read(cx: &mut TestAppContext) {
+    let mut app = App::on_git(FakeGit::failing(FailingRead::History), cx);
+    let mut window = app.open_changes(TARKKA);
+    window.click("button:Expand");
+    assert!(window.shows("toast:Couldn't read every commit"));
+    app.outside_tarkka(|git| git.fail(None));
+    window.click("button:Expand");
+    assert!(window.shows("button:Collapse"));
+}

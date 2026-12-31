@@ -11,7 +11,7 @@ use anyhow::Result;
 use gpui::SharedString;
 
 use crate::{
-    Blame, Blamed, Branch, Changes, ConflictSide, FileChange, FileVersions, FolderContents,
+    Blame, Blamed, Branch, Changes, Commit, ConflictSide, FileChange, FileVersions, FolderContents,
     ForgeRepository, GitProblem, Loss, PullRequestSummary, RemoteBranch, Source, TomlFile, Trust,
     Unmerged, Version, Worktree, WorktreeFiles,
 };
@@ -50,6 +50,10 @@ pub trait GitBackend: Send + Sync + Debug {
         earlier: Earlier,
         base: Option<&str>,
     ) -> Result<Changes>;
+
+    /// Lists every commit up to HEAD, newest first but never one before its children. Each says it's
+    /// pushed, whether or not it is. Fails before the first commit.
+    fn history(&self, worktree: &Path, trust: Trust) -> Result<Vec<Commit>>;
 
     /// Reads both versions of each of `files` in `source`, in their order, with one result each,
     /// so a file that can't be read doesn't fail the others. Fails when nothing in `source` can be
