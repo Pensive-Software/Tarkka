@@ -193,6 +193,15 @@ impl FakeGit {
             .expect("a sample worktree");
     }
 
+    /// Leaves out the folder at `path` from now on, as a line added to `.gitignore` does.
+    pub fn ignore_folder(&self, root: &Path, path: &str) {
+        self.in_worktree(root, |state| {
+            state.ignored_folders.push(path.into());
+            Ok(())
+        })
+        .expect("a sample worktree");
+    }
+
     /// Changes an image in the worktree at `root`, which has no lines to show.
     pub fn change_image(&self, root: &Path) {
         self.in_worktree(root, |state| {

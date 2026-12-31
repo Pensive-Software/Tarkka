@@ -496,13 +496,17 @@ impl Projects {
         })
     }
 
-    /// Reads what's in the ignored folder at `folder`.
+    /// Reads what's in the ignored folder at `folder`, which counts as opened from now on.
     pub fn open_ignored_folder(
         &mut self,
         worktree: PathBuf,
         folder: PathBuf,
         cx: &mut Context<Self>,
     ) {
+        self.update_worktree(&worktree, cx, |state, _| {
+            let opened = Arc::make_mut(&mut state.opened_folders);
+            opened.entry(folder.clone()).or_default();
+        });
         let title = format!("Couldn't open {}", folder.display());
         let read = self.git.call(
             title,

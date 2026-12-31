@@ -435,6 +435,19 @@ fn a_folder_opened_through_a_symlink_is_in_the_worktree_it_leads_to() {
     }
 }
 
+/// Windows needs a privilege to make a symlink.
+#[cfg(unix)]
+#[test]
+fn a_link_to_a_folder_reads_the_same_from_the_disk_as_from_a_commit() {
+    let repo = Repo::new();
+    repo.write("folder/file", "text\n");
+    std::os::unix::fs::symlink("folder", repo.path().join("link")).unwrap();
+    repo.commit_all("first");
+    let versions = repo.versions(&uncommitted("link"), None);
+    assert_eq!(versions.old, Version::Text("folder".into()));
+    assert_eq!(versions.new, versions.old);
+}
+
 #[test]
 fn a_merge_marks_the_files_it_brought_in_and_no_others() {
     let repo = Repo::new();

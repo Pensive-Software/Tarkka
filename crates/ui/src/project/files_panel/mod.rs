@@ -97,7 +97,10 @@ impl FilesPanel {
             input
         });
         let _subscriptions = [
-            cx.observe(&worktree.state, |_, _, cx| cx.notify()),
+            cx.observe(&worktree.state, |this, _, cx| {
+                this.close_unread_folders(cx);
+                cx.notify()
+            }),
             cx.observe(&selected_file, |_, _, cx| cx.notify()),
             cx.observe(&notice, |_, _, cx| cx.notify()),
             cx.subscribe(&filter, |_, _, _: &Changed, cx| cx.notify()),
@@ -182,6 +185,15 @@ impl FilesPanel {
                 });
             }
         }
+    }
+
+    /// Closes the ignored folders that were open before they were ignored, as nothing has read
+    /// what's in them.
+    fn close_unread_folders(&mut self, cx: &App) {
+        let files = self.worktree.files(cx).unwrap_or_default();
+        let read = self.worktree.opened_folders(cx);
+        self.open
+            .retain(|folder| read.contains_key(folder) || !files.in_ignored_folder(folder));
     }
 
     /// Opens every folder when none is open.

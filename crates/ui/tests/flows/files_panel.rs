@@ -110,6 +110,24 @@ fn an_open_ignored_folder_stays_open_while_a_build_makes_it_again(cx: &mut TestA
     assert!(window.shows("row:new.log"));
 }
 
+#[gpui::test]
+fn an_open_folder_that_becomes_ignored_opens_on_one_click(cx: &mut TestAppContext) {
+    let root = Path::new(TARKKA_ROOT);
+    let mut app = App::new(cx);
+    app.outside_tarkka(|git| git.create_file(root, Path::new("dist/app.js")).unwrap());
+    let mut window = app.open_editor(TARKKA, "README.md");
+    window.click("rail:Files");
+    window.click("row:dist");
+    assert!(window.shows("row:app.js"));
+
+    window.deactivate();
+    app.outside_tarkka(|git| git.ignore_folder(root, "dist"));
+    window.activate();
+    assert!(!window.shows("row:app.js"));
+    window.click("row:dist");
+    assert!(window.shows("row:app.js"));
+}
+
 /// colors.rs, in crates/theme/src, shows in the Files panel once it's been opened.
 fn files_panel_at_colors(window: &mut Window) {
     window.click("row:colors.rs");

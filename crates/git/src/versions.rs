@@ -65,12 +65,16 @@ pub(crate) fn versions(
     Ok(versions.collect())
 }
 
-/// The file at `path` in the worktree. A submodule or nested repository is a folder, with no text
-/// of its own, so it's missing.
+/// The file at `path` in the worktree. A link to a folder has the path it leads to as its text, as
+/// it does in a commit. A submodule or nested repository is a folder, with no text of its own, so
+/// it's missing.
 pub(crate) fn read_file(worktree: &Path, path: &Path) -> Result<Version> {
     let full = worktree.join(path);
     if full.is_dir() {
-        return Ok(Version::Missing);
+        return Ok(match fs::read_link(&full) {
+            Ok(target) => Version::Text(target.to_string_lossy().into_owned()),
+            Err(_) => Version::Missing,
+        });
     }
     match fs::read(full) {
         Ok(bytes) => Ok(Version::from_bytes(bytes)),
