@@ -2,10 +2,10 @@
 
 use std::path::Path;
 
-use crate::{Changes, Earlier, FileStatus, GitBackend, Source, Trust};
+use crate::{Changes, Commit, Earlier, FileChange, FileStatus, GitBackend, Source, Trust};
 use Trust::Trusted;
 
-use super::support::{changes, checked_versions, find};
+use super::support::{as_ruled, changes, checked_versions, find};
 
 pub(super) fn commit_versions_match_the_changes(backend: &dyn GitBackend, worktree: &Path) {
     let commits = changes(backend, worktree).commits;
@@ -85,4 +85,41 @@ pub(super) fn a_base_the_repository_lacks_is_reported_and_guessed(
             .collect()
     };
     assert_eq!(shas(&named), shas(&guessed));
+}
+
+/// An amend leaves the commit it replaced on no branch, so the changes no longer list it.
+pub(super) fn a_commit_is_read_by_itself_listed_or_not(backend: &dyn GitBackend, worktree: &Path) {
+    let lines = |files: &[FileChange]| -> Vec<_> {
+        let file = |it: &FileChange| {
+            let from = it.renamed_from.clone();
+            (it.path.clone(), from, it.index, it.added, it.removed)
+        };
+        files.iter().map(file).collect()
+    };
+    let check = |commit: &Commit| {
+        let read = backend.commit_changes(worktree, Trusted, &commit.sha);
+        let read = read.unwrap();
+        assert_eq!(read.title, commit.title);
+        assert_eq!(lines(&read.files), lines(&commit.files), "{}", commit.title);
+        read
+    };
+    let earlier = Earlier::up_to(usize::MAX);
+    let listed = backend.changes(worktree, Trusted, earlier, None).unwrap();
+    for commit in listed.commits.iter().chain(&listed.earlier) {
+        check(commit);
+    }
+    let missing = "0123456789".repeat(4);
+    let missing = backend.commit_changes(worktree, Trusted, &missing);
+    assert!(missing.is_err(), "it read a commit that isn't there");
+
+    let amended = backend.amend(worktree, Trusted, "Amended by the contract");
+    if !as_ruled(amended, listed.can_rewrite(), "amending") {
+        return;
+    }
+    let replaced = &listed.commits[0];
+    let now = changes(backend, worktree);
+    assert!(now.commit(&replaced.sha).is_none(), "it's still listed");
+    let read = check(replaced);
+    let source = Source::Commit(replaced.sha.clone());
+    checked_versions(backend, worktree, source, &read.files);
 }

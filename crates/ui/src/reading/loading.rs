@@ -1,8 +1,11 @@
 //! The page before its files are read, and in place of them when none could be.
 
+use anyhow::{Error, Result};
 use components::{LoadingLine, PanelMessage, Problem};
-use gpui::{AnyElement, App, Context, Div, Entity, IntoElement, Styled, Window, div, prelude::*};
-use model::{FileChange, Load, Opened, Projects, Unread};
+use gpui::{
+    AnyElement, App, Context, Div, Entity, IntoElement, Styled, Task, Window, div, prelude::*,
+};
+use model::{CommitChanges, FileChange, Load, Opened, Projects, Unread};
 use theme::{ActiveTheme, Typeset};
 
 use super::{ReadFile, ReadingEvent, ReadingView, Subject, noted_bounds};
@@ -77,6 +80,41 @@ impl ReadingView {
             })
             .ok();
         }));
+    }
+
+    /// Waits for Git to say what the commit changes and is called, then for its files, which `open`
+    /// opens. The files on the page stay until then.
+    pub fn read_commit<O: Future<Output = Load<Opened>> + 'static>(
+        &mut self,
+        commit: Task<Result<CommitChanges>>,
+        open: impl FnOnce(&[FileChange], &mut App) -> Vec<O> + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.wait_again(cx);
+        self.incoming = Some(cx.spawn(async move |this, cx| {
+            let commit = commit.await;
+            this.update(cx, |this, cx| {
+                let CommitChanges { title, files } = match commit {
+                    Ok(commit) => commit,
+                    Err(error) => return this.failed(error, cx),
+                };
+                if let Subject::Commit { title: known, .. } = &mut this.subject {
+                    *known = title.to_string();
+                }
+                let openings = open(&files, cx);
+                this.read(files.into_iter().zip(openings).collect(), cx);
+            })
+            .ok();
+        }));
+    }
+
+    pub(super) fn failed(&mut self, error: Error, cx: &mut Context<Self>) {
+        self.tried_again(true, cx);
+        // Files that are on the page stay.
+        if !matches!(self.loading, Loading::Done { .. }) {
+            self.loading = Loading::Failed(error.into());
+        }
+        cx.notify();
     }
 
     /// Says why instead when none of the first files could be read.

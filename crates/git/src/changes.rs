@@ -2,8 +2,10 @@
 
 use std::{collections::HashSet, fs, path::Path};
 
-use anyhow::Result;
-use model::{Base, Changes, Commit, Earlier, FileChange, FileStatus, Upstream, Version};
+use anyhow::{Context as _, Result};
+use model::{
+    Base, Changes, Commit, CommitChanges, Earlier, FileChange, FileStatus, Upstream, Version,
+};
 
 use crate::{command::Runner, merge, parse, stash};
 
@@ -122,6 +124,18 @@ fn log(
             files: logged.files.into(),
         })
         .collect())
+}
+
+pub(crate) fn commit_changes(cli: &Runner<'_>, sha: &str) -> Result<CommitChanges> {
+    // Otherwise sorting by date walks the whole history first in a clone with no commit graph.
+    let picked = ["--no-walk", sha].map(String::from);
+    let logged = cli.git(&parse::log_args(1, picked))?;
+    let commit = parse::log(&logged).pop();
+    let commit = commit.with_context(|| format!("Git lists no commit {sha}"))?;
+    Ok(CommitChanges {
+        title: commit.title.into(),
+        files: commit.files,
+    })
 }
 
 fn uncommitted(cli: &Runner<'_>, has_head: bool) -> Result<Vec<FileChange>> {

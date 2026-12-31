@@ -97,7 +97,8 @@ impl ShownWorktree {
     /// An uncommitted file with no changes, opened from the Files panel, has an empty one.
     pub fn file(&self, key: &FileKey, cx: &App) -> Option<FileChange> {
         let state = self.state.read(cx);
-        if let Some(change) = state.changes().and_then(|changes| changes.find(key)) {
+        let mut changed = state.changed_files(&key.source).iter();
+        if let Some(change) = changed.find(|file| file.path == key.path) {
             return Some(change.clone());
         }
         let listed = (state.files()).is_some_and(|files| files.files.contains(&key.path));

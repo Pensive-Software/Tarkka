@@ -61,6 +61,10 @@ pub trait GitBackend: Send + Sync + Debug {
         files: &[ChangedFile],
     ) -> Result<Vec<Result<FileVersions>>>;
 
+    /// Reads what the commit at `sha`, in full, changes from the first commit before it, whether or
+    /// not the changes list it. Fails when the repository lacks it.
+    fn commit_changes(&self, worktree: &Path, trust: Trust, sha: &str) -> Result<CommitChanges>;
+
     /// Lists what a pull request changes, from where its branch left the base to its head, and
     /// downloads its commits first when the repository lacks them. Only the download needs a
     /// trusted repository, and Git may ask for a password for it.
@@ -311,6 +315,14 @@ impl From<&FileChange> for ChangedFile {
             renamed_from: change.renamed_from.clone(),
         }
     }
+}
+
+/// What a commit changes, and what it's called.
+#[derive(Clone, Debug)]
+pub struct CommitChanges {
+    pub title: SharedString,
+    /// As [`Commit::files`](crate::Commit::files) has them.
+    pub files: Vec<FileChange>,
 }
 
 /// The commits a pull request's changes are between, and where to download them.

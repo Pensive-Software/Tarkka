@@ -425,3 +425,24 @@ fn page_keys_go_the_right_way_in_the_smallest_window_at_200_percent(cx: &mut Tes
         );
     }
 }
+
+/// The caller may know only its SHA, and a prompt about its comments names it by its title.
+#[gpui::test]
+fn a_commit_takes_its_title_once_it_s_read(cx: &mut TestAppContext) {
+    let subject = Subject::Commit {
+        sha: "8f2c1ad".into(),
+        title: String::new(),
+    };
+    let (view, _, cx) = page(subject, cx);
+    let commit = Task::ready(Ok(CommitChanges {
+        title: "Hold boats".into(),
+        files: Vec::new(),
+    }));
+    let open = |_: &[FileChange], _: &mut App| Vec::<Task<Load<Opened>>>::new();
+    view.update(cx, |view, cx| view.read_commit(commit, open, cx));
+    cx.run_until_parked();
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.subject.title(), "8f2c1ad Hold boats");
+        assert!(matches!(view.loading, Loading::Done { .. }));
+    });
+}

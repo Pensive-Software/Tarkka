@@ -191,15 +191,6 @@ impl ReadingView {
         });
     }
 
-    fn failed(&mut self, error: anyhow::Error, cx: &mut Context<Self>) {
-        self.tried_again(true, cx);
-        // Files that are on the page stay.
-        if !matches!(self.loading, Loading::Done { .. }) {
-            self.loading = Loading::Failed(error.into());
-        }
-        cx.notify();
-    }
-
     /// Why it couldn't be read, while nothing but what the list knows of it is here.
     pub fn unread(&self) -> Option<&Unread> {
         match &self.loading {

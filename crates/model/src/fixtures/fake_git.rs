@@ -23,11 +23,11 @@ use gpui::SharedString;
 use super::states::State;
 use super::{BranchCommit, changes};
 use crate::{
-    Base, Branch, ChangedFile, Changes, Checkout, Comparison, ConflictSide, ConflictSides, Earlier,
-    FileSource, FileVersions, FixtureGap, GitBackend, GitProblem, Head, InProgress, LeftBy, Loss,
-    Merged, Popped, Prompts, PullRequestCommits, Rebasing, Reconcile, RemoteBranch, Repository,
-    Restore, Restored, Source, Stash, TomlFile, Tracking, Trust, Unmerged, Upstream, Version,
-    Worktree, WorktreeFiles, clock, git_order,
+    Base, Branch, ChangedFile, Changes, Checkout, CommitChanges, Comparison, ConflictSide,
+    ConflictSides, Earlier, FileSource, FileVersions, FixtureGap, GitBackend, GitProblem, Head,
+    InProgress, LeftBy, Loss, Merged, Popped, Prompts, PullRequestCommits, Rebasing, Reconcile,
+    RemoteBranch, Repository, Restore, Restored, Source, Stash, TomlFile, Tracking, Trust,
+    Unmerged, Upstream, Version, Worktree, WorktreeFiles, clock, git_order,
 };
 pub(super) use rebase::BeforeRebase;
 pub(super) use worktree::{ConflictStages, Described, FakeWorktree, Recorded, SetAside, Tree, set};
@@ -133,6 +133,8 @@ pub enum FailingRead {
     Changes,
     /// Both versions of every file.
     Versions,
+    /// Every commit that's read by itself.
+    Commit,
     /// Either, since there's no Git to ask.
     NoGit,
 }
@@ -779,6 +781,19 @@ impl GitBackend for FakeGit {
         Ok(read
             .map(|file| self.file_versions(worktree, trust, source, file))
             .collect())
+    }
+
+    fn commit_changes(&self, worktree: &Path, trust: Trust, sha: &str) -> Result<CommitChanges> {
+        self.note_trust("commit_changes", worktree, trust)?;
+        self.refuse(FailingRead::Commit, worktree, &format!("log {sha}"))?;
+        self.in_worktree(worktree, |state| {
+            let commit = state.known_commit(sha);
+            let commit = commit.with_context(|| format!("bad object {sha}"))?;
+            Ok(CommitChanges {
+                title: commit.title.clone(),
+                files: commit.files.to_vec(),
+            })
+        })
     }
 
     fn pull_request_changes(

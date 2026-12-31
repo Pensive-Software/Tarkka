@@ -2,6 +2,7 @@
 
 mod amend;
 mod changes;
+mod commit;
 mod conflicts;
 mod create;
 mod discard;
@@ -48,6 +49,7 @@ use crate::{
     Popped, RecentProject, Repository, RunConfig, Source, TomlFile, Unmerged, Version,
     WorktreeFiles, clock,
     generation::{Generation, Ticket},
+    list_order,
     queue::Queue,
 };
 
@@ -242,7 +244,7 @@ pub struct WorktreeState {
     earlier: usize,
     files: Option<Arc<WorktreeFiles>>,
     file_reads: Generation<FilesRead>,
-    /// What each pull request read here changes.
+    /// What each pull request read here changes, and each commit read by itself.
     compared: HashMap<Source, Vec<FileChange>>,
     /// Files open as documents, or being read as one.
     documents: HashMap<FileKey, documents::Entry>,
@@ -295,11 +297,18 @@ impl WorktreeState {
     }
 
     /// What `source` changes, as last read.
-    fn changed_files(&self, source: &Source) -> &[FileChange] {
+    pub fn changed_files(&self, source: &Source) -> &[FileChange] {
         if let Some(files) = self.compared.get(source) {
             return files;
         }
         self.changes().map_or(&[], |changes| changes.files(source))
+    }
+
+    /// Keeps what `source` changes, so its files open with their renames. Leaves `files` as the
+    /// worktree's lists order them.
+    fn keep_compared(&mut self, source: Source, files: &mut [FileChange]) {
+        files.sort_by_cached_key(|file| list_order(&file.path));
+        self.compared.insert(source, files.to_vec());
     }
 
     /// Whether the changes show something Git hasn't written yet, so what's on disk may be from

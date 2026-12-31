@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use gpui::{App, AppContext, Context, Entity, Focusable, Window};
-use model::{CommentsOn, FileKey, Source};
+use model::{CommentsOn, FileChange, FileKey, Source};
 
 use super::{
     MainView, MainViewEvent,
@@ -31,7 +31,7 @@ impl MainView {
     }
 
     /// Shows the page as it was left if it has a tab. A source that changes nothing has no page to
-    /// open.
+    /// open. A commit the changes don't list is read from Git by its full SHA.
     pub(in crate::project) fn open_page(
         &mut self,
         source: &Source,
@@ -61,15 +61,19 @@ impl MainView {
 
     fn new_page(&mut self, source: &Source, cx: &mut Context<Self>) -> Option<Entity<ReadingView>> {
         let changes = self.worktree.changes(cx);
-        if changes.files(source).is_empty() {
-            return None;
-        }
         let subject = match source {
+            Source::Uncommitted if changes.uncommitted.is_empty() => return None,
             Source::Uncommitted => Subject::Uncommitted,
-            Source::Commit(sha) => Subject::Commit {
-                sha: sha.to_string(),
-                title: changes.commit(sha)?.title.to_string(),
-            },
+            Source::Commit(sha) => {
+                let listed = changes.commit(sha);
+                if listed.is_some_and(|commit| commit.files.is_empty()) {
+                    return None;
+                }
+                Subject::Commit {
+                    sha: sha.to_string(),
+                    title: listed.map_or_else(String::new, |commit| commit.title.to_string()),
+                }
+            }
             // The changes never list these files, so they have no page to open here.
             Source::Between { .. } => return None,
         };
@@ -97,13 +101,26 @@ impl MainView {
         if *source == Source::Uncommitted {
             self.followed = changes.clone();
         }
-        let files = changes.files(source);
-        let paths = files.iter().map(|file| file.path.clone());
-        let openings = self.worktree.projects.update(cx, |projects, cx| {
-            projects.open_files(&self.worktree.path, source, paths, cx)
+        let (projects, worktree) = (self.worktree.projects.clone(), self.worktree.path.clone());
+        let unlisted = source.commit().filter(|sha| changes.commit(sha).is_none());
+        let commit = unlisted.cloned().map(|sha| {
+            projects.update(cx, |projects, cx| projects.read_commit(&worktree, sha, cx))
         });
-        let files = files.iter().cloned().zip(openings).collect();
-        page.update(cx, |page, cx| page.read(files, cx));
+        let of = source.clone();
+        let open = move |files: &[FileChange], cx: &mut App| {
+            let paths = files.iter().map(|file| file.path.clone());
+            projects.update(cx, |projects, cx| {
+                projects.open_files(&worktree, &of, paths, cx)
+            })
+        };
+        page.update(cx, |page, cx| match commit {
+            Some(commit) => page.read_commit(commit, open, cx),
+            None => {
+                let files = changes.files(source);
+                let openings = open(files, cx);
+                page.read(files.iter().cloned().zip(openings).collect(), cx)
+            }
+        });
     }
 
     fn follow_page(

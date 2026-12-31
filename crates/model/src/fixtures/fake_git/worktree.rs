@@ -224,6 +224,18 @@ impl FakeWorktree {
         }
     }
 
+    /// The branch's own commits, then the one the last amend replaced.
+    fn recorded(&self) -> impl Iterator<Item = &Recorded> {
+        let replaced = self.replaced.iter().map(|(recorded, _)| recorded);
+        self.commits.iter().chain(replaced)
+    }
+
+    /// The commit at `sha`, listed or not.
+    pub fn known_commit(&self, sha: &str) -> Option<&Commit> {
+        let own = self.recorded().map(|recorded| &recorded.commit);
+        own.chain(&self.earlier).find(|commit| commit.sha == sha)
+    }
+
     /// Both versions of `file` in `source`, unless that's a commit that doesn't have it.
     pub fn versions(&self, source: &Source, file: &ChangedFile) -> Option<FileVersions> {
         let (path, from) = (&file.path, file.old_path());
@@ -232,7 +244,7 @@ impl FakeWorktree {
             Source::Uncommitted => (read(&self.head, from), read(&self.disk, path)),
             Source::Between { .. } => return None,
             Source::Commit(sha) => {
-                let recorded = self.commits.iter().find(|it| it.commit.sha == *sha)?;
+                let recorded = self.recorded().find(|it| it.commit.sha == *sha)?;
                 let files = || recorded.commit.files.iter().zip(&recorded.versions);
                 let (_, (_, new)) = files().find(|(file, _)| file.path == *path)?;
                 let old = files().find(|(file, _)| old_path(file) == from);
@@ -263,7 +275,9 @@ impl FakeWorktree {
                 FileOrigin::Worktree,
             )),
             Source::Commit(made) => {
-                let at = self.commits.iter().position(|it| it.commit.sha == *made)?;
+                let replaced = self.replaced.iter().map(|(it, _)| it);
+                let at = (self.commits.iter().position(|it| it.commit.sha == *made))
+                    .or_else(|| replaced.map(|it| &it.commit.sha).position(|it| it == made))?;
                 Some((
                     FileOrigin::Commit(self.commits.get(at + 1).map(sha)),
                     FileOrigin::Commit(Some(made.to_string())),

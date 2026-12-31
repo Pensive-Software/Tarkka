@@ -29,8 +29,8 @@ use std::{
 
 use anyhow::{Context as _, Result};
 use model::{
-    Branch, ChangedFile, Changes, Checkout, Comparison, ConflictSide, ConflictSides, Earlier,
-    FileVersions, GitBackend, GitProblem, Head, Identity, Loss, Merged, Popped, Prompts,
+    Branch, ChangedFile, Changes, Checkout, CommitChanges, Comparison, ConflictSide, ConflictSides,
+    Earlier, FileVersions, GitBackend, GitProblem, Head, Identity, Loss, Merged, Popped, Prompts,
     PullRequestCommits, Reconcile, RemoteBranch, Repository, Restore, Restored, Source, TomlFile,
     Trust, Unmerged, Version, Worktree, WorktreeFiles,
 };
@@ -166,6 +166,10 @@ impl GitBackend for GitCli {
         files: &[ChangedFile],
     ) -> Result<Vec<Result<FileVersions>>> {
         versions::versions(&self.at(worktree, trust)?, source, files)
+    }
+
+    fn commit_changes(&self, worktree: &Path, trust: Trust, sha: &str) -> Result<CommitChanges> {
+        changes::commit_changes(&self.at(worktree, trust)?, sha)
     }
 
     fn pull_request_changes(

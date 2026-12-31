@@ -80,6 +80,7 @@ macro_rules! git_contract {
                 earlier_commits_stop_at_the_count,
                 earlier_commits_leave_out_merges_when_asked,
                 a_base_the_repository_lacks_is_reported_and_guessed,
+                a_commit_is_read_by_itself_listed_or_not,
             },
             commits::{
                 committing_takes_what_is_staged,

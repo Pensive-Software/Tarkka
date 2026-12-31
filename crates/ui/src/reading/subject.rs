@@ -12,6 +12,7 @@ pub(crate) enum Subject {
     },
     Commit {
         sha: String,
+        /// Empty until it's read.
         title: String,
     },
     Uncommitted,
