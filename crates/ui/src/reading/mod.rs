@@ -97,6 +97,7 @@ use self::{
     writing::Writing,
 };
 use crate::{
+    blame::OpenBlamed,
     key_binding,
     popover::Popover,
     text_input::{Changed, TextInput},
@@ -202,8 +203,7 @@ pub(crate) enum ReadingEvent {
     Shown(Entity<Document>),
     /// Goes back to the place the page was opened from.
     Left,
-    /// Opens the page of the commit with that SHA.
-    OpenCommit(SharedString),
+    OpenBlamed(OpenBlamed),
     /// Goes to another pull request in the stack.
     OpenStacked(Box<PullRequestSummary>),
 }

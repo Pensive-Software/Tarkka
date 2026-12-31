@@ -8,7 +8,7 @@ use model::Projects;
 use settings::Settings;
 
 use super::{Editor, hover::HOVER_DELAY};
-use crate::blame::{Beside, BlameCard, KnownBlame, OpenCommit, beside, blame_failed, shows_blame};
+use crate::blame::{Beside, BlameCard, KnownBlame, OpenBlamed, beside, blame_failed, shows_blame};
 
 #[derive(Default)]
 pub(super) struct BlameColumn {
@@ -30,7 +30,7 @@ pub(super) struct Source {
     _following: [Subscription; 3],
 }
 
-impl EventEmitter<OpenCommit> for Editor {}
+impl EventEmitter<OpenBlamed> for Editor {}
 
 impl Editor {
     /// Has the column show while its setting is on. An editor without this never has it.
@@ -40,7 +40,7 @@ impl Editor {
         worktree: PathBuf,
         cx: &mut Context<Self>,
     ) -> Self {
-        let card = cx.new(|_| BlameCard::new(projects.clone(), worktree.clone()));
+        let card = cx.new(|_| BlameCard::new(projects.clone(), worktree.clone(), None));
         let settings = cx.observe_global::<Settings>(|this, cx| {
             if shows_blame(this.scope, cx) != this.blame.on {
                 this.read_blame(cx);
@@ -48,7 +48,7 @@ impl Editor {
             }
         });
         let shown = cx.observe(&card, |_, _, cx| cx.notify());
-        let open = cx.subscribe(&card, |_, _, open: &OpenCommit, cx| cx.emit(open.clone()));
+        let open = cx.subscribe(&card, |_, _, open: &OpenBlamed, cx| cx.emit(open.clone()));
         self.blame.source = Some(Source {
             projects,
             worktree,

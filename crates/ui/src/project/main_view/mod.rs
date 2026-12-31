@@ -25,7 +25,7 @@ use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, Subscription, Window, div,
     prelude::*,
 };
-use model::{Changes, Document, FileKey, Load, Opened, Source};
+use model::{Changes, Document, FileKey, Load, Opened, PullRequestSummary, Source};
 
 use self::{
     close_unsaved::UnsavedClose,
@@ -43,7 +43,7 @@ use super::{
     tab_options::{TABS, TabsMode},
 };
 use crate::{
-    blame::OpenCommit,
+    blame::OpenBlamed,
     editor::{Editor, Mode, OpenDefinition, Place},
     popover::Popover,
     sign_in::SignIn,
@@ -57,6 +57,8 @@ pub(crate) enum MainViewEvent {
     ToggleStaged(PathBuf),
     /// Goes to the conflict screen, at the file.
     ResolvePicked(PathBuf),
+    /// Goes to a pull request, which the list may not have.
+    OpenPullRequest(Box<PullRequestSummary>),
 }
 
 /// How the editor shows files beside each panel, until another mode is picked there.
@@ -227,11 +229,20 @@ impl MainView {
             this.halves.use_half_of(&editor);
             this.select(key.clone(), cx)
         });
-        let commit = cx.subscribe(editor, |this, editor, OpenCommit(sha), cx| {
+        let blamed = cx.subscribe(editor, |this, editor, open: &OpenBlamed, cx| {
             this.halves.use_half_of(&editor);
-            this.open_page(&Source::Commit(sha.clone()), cx);
+            this.open_blamed(open, cx);
         });
-        [editing, definition, commit]
+        [editing, definition, blamed]
+    }
+
+    fn open_blamed(&mut self, open: &OpenBlamed, cx: &mut Context<Self>) {
+        match open {
+            OpenBlamed::Commit(sha) => {
+                self.open_page(&Source::Commit(sha.clone()), cx);
+            }
+            OpenBlamed::PullRequest(pull) => cx.emit(MainViewEvent::OpenPullRequest(pull.clone())),
+        }
     }
 
     /// Returns the editor of the half used last.

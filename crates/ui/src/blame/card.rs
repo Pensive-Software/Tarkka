@@ -8,7 +8,7 @@ use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, SharedString, Task, Window, prelude::*,
     relative,
 };
-use model::{LineCommit, Load, Projects, short_sha};
+use model::{LineCommit, Load, Projects, PullRequestLists, PullRequestSummary, short_sha};
 use theme::dp;
 
 use super::login;
@@ -19,9 +19,13 @@ use crate::{
     view_callback,
 };
 
-/// Asks for the page of the commit with that SHA.
-#[derive(Clone)]
-pub struct OpenCommit(pub SharedString);
+/// Asks for what a button on the card opens.
+#[derive(Clone, Debug)]
+pub enum OpenBlamed {
+    /// By its SHA.
+    Commit(SharedString),
+    PullRequest(Box<PullRequestSummary>),
+}
 
 /// A file by its place in the view, and one of its runs of lines from one commit.
 pub(crate) type Run = (usize, usize);
@@ -30,6 +34,8 @@ pub(crate) type Run = (usize, usize);
 pub(crate) struct BlameCard {
     projects: Entity<Projects>,
     worktree: PathBuf,
+    /// The number of the pull request that the lines are read in, which needs no button.
+    read_in: Option<usize>,
     resting: Option<Resting>,
 }
 
@@ -44,18 +50,23 @@ struct Resting {
     /// `None` for lines that aren't committed.
     commit: Option<LineCommit>,
     description: Option<SharedString>,
-    _task: Task<()>,
+    /// The one it came with, once the forge says.
+    pull_request: Option<PullRequestSummary>,
+    _opening: Task<()>,
+    /// What the commit's description and its pull request are read by.
+    _reading: Option<[Task<()>; 2]>,
     /// Closes the card unless the pointer reaches it first.
     leaving: Option<Task<()>>,
 }
 
-impl EventEmitter<OpenCommit> for BlameCard {}
+impl EventEmitter<OpenBlamed> for BlameCard {}
 
 impl BlameCard {
-    pub fn new(projects: Entity<Projects>, worktree: PathBuf) -> Self {
+    pub fn new(projects: Entity<Projects>, worktree: PathBuf, read_in: Option<usize>) -> Self {
         Self {
             projects,
             worktree,
+            read_in,
             resting: None,
         }
     }
@@ -76,34 +87,11 @@ impl BlameCard {
             resting.leaving = None;
             return;
         }
-        let sha = commit.as_ref().map(|commit| commit.sha.clone());
-        let task = cx.spawn(async move |this, cx| {
+        let opening = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(delay).await;
-            let reading = this.update(cx, |this, cx| {
-                this.resting.as_mut()?.shown = true;
-                cx.notify();
-                let (projects, sha) = (this.projects.clone(), sha?);
-                Some(projects.update(cx, |projects, cx| {
-                    projects.read_commit(&this.worktree, sha, cx)
-                }))
-            });
-            let Some(reading) = reading.ok().flatten() else {
-                return;
-            };
-            let description = match reading.await {
-                Load::Ready(read) => read.description.as_deref().map(unwrapped),
-                Load::Failed(_) => Some("Couldn't read its description".into()),
-                Load::Loading => None,
-            };
-            this.update(cx, |this, cx| {
-                if let Some(resting) = &mut this.resting {
-                    resting.description = description.map(Into::into);
-                    cx.notify();
-                }
-            })
-            .ok();
+            this.update(cx, |this, cx| this.show(cx)).ok();
         });
-        // Replacing it drops its task, so an older answer can't land on it.
+        // Replacing it drops its tasks, so an older answer can't land on it.
         self.resting = Some(Resting {
             row,
             run,
@@ -111,10 +99,68 @@ impl BlameCard {
             shown: false,
             commit,
             description: None,
-            _task: task,
+            pull_request: None,
+            _opening: opening,
+            _reading: None,
             leaving: None,
         });
         cx.notify();
+    }
+
+    fn show(&mut self, cx: &mut Context<Self>) {
+        let Some(resting) = &mut self.resting else {
+            return;
+        };
+        resting.shown = true;
+        cx.notify();
+        if let Some(sha) = resting.commit.as_ref().map(|commit| commit.sha.clone()) {
+            let pull_request = self.find_pull_request(sha.clone(), cx);
+            let reading = [self.read_description(sha, cx), pull_request];
+            self.set(|resting| resting._reading = Some(reading), cx);
+        }
+    }
+
+    fn read_description(&self, sha: SharedString, cx: &mut Context<Self>) -> Task<()> {
+        let reading = self.projects.update(cx, |projects, cx| {
+            projects.read_commit(&self.worktree, sha, cx)
+        });
+        cx.spawn(async move |this, cx| {
+            let description = match reading.await {
+                Load::Ready(read) => read.description.as_deref().map(unwrapped),
+                Load::Failed(_) => Some("Couldn't read its description".into()),
+                Load::Loading => None,
+            };
+            let description = description.map(Into::into);
+            this.update(cx, |this, cx| {
+                this.set(|resting| resting.description = description, cx)
+            })
+            .ok();
+        })
+    }
+
+    /// Without a forge, or while it can't say, the card goes without the button.
+    fn find_pull_request(&self, sha: SharedString, cx: &mut Context<Self>) -> Task<()> {
+        let project = self.projects.read(cx).project_at(&self.worktree);
+        let list = project.and_then(|it| PullRequestLists::of_project(it, &self.projects, cx));
+        let Some(list) = list else {
+            return Task::ready(());
+        };
+        let finding = list.update(cx, |list, cx| list.came_with(sha, cx));
+        cx.spawn(async move |this, cx| {
+            let pull = finding.await;
+            this.update(cx, |this, cx| {
+                let pull = pull.filter(|pull| Some(pull.number) != this.read_in);
+                this.set(|resting| resting.pull_request = pull, cx)
+            })
+            .ok();
+        })
+    }
+
+    fn set(&mut self, set: impl FnOnce(&mut Resting), cx: &mut Context<Self>) {
+        if let Some(resting) = &mut self.resting {
+            set(resting);
+            cx.notify();
+        }
     }
 
     /// The pointer went off `row`'s part of the column.
@@ -185,19 +231,29 @@ impl Render for BlameCard {
             let card = card.problem(Tone::Neutral, "Not committed yet", None);
             return card.into_any_element();
         };
+        let opens = |what: OpenBlamed| {
+            view_callback(cx, move |this: &mut Self, _, cx| {
+                this.close(cx);
+                cx.emit(what.clone());
+            })
+        };
         let now = self.projects.read(cx).now();
         let sha = commit.sha.clone();
-        CommitCard::new(short_sha(&sha).to_owned(), commit.title.clone())
+        let card = CommitCard::new(short_sha(&sha).to_owned(), commit.title.clone())
             .written(
                 commit.author.clone(),
                 login(commit),
                 ago(now, commit.written),
             )
             .description(resting.description.clone())
-            .on_open(view_callback(cx, move |this: &mut Self, _, cx| {
-                this.close(cx);
-                cx.emit(OpenCommit(sha.clone()));
-            }))
-            .into_any_element()
+            .on_open(opens(OpenBlamed::Commit(sha)));
+        match &resting.pull_request {
+            Some(pull) => {
+                let open = OpenBlamed::PullRequest(pull.clone().into());
+                card.pull_request(pull.number, opens(open))
+            }
+            None => card,
+        }
+        .into_any_element()
     }
 }

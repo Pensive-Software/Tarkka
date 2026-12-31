@@ -2,7 +2,7 @@
 //! what's written on them.
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::Path,
     sync::{
         Mutex,
@@ -14,6 +14,7 @@ use anyhow::{Context as _, Result, ensure};
 
 use super::{
     as_of,
+    changes::OPEN_PALETTE,
     pull_requests::{ME, busy, discussed, merged, unsaid},
 };
 use crate::{
@@ -44,6 +45,8 @@ pub struct FakeForge {
     merging_by: Mutex<Option<MergeMethod>>,
     reads: AtomicUsize,
     late: AtomicUsize,
+    /// The number of the pull request that brought each of these commits.
+    brought: Mutex<HashMap<String, usize>>,
 }
 
 #[derive(Debug)]
@@ -66,7 +69,9 @@ struct Said {
 
 impl Default for FakeForge {
     fn default() -> Self {
-        Self::with(Pulls::new(busy(), merged()))
+        let forge = Self::with(Pulls::new(busy(), merged()));
+        forge.bring(OPEN_PALETTE, 880);
+        forge
     }
 }
 
@@ -179,6 +184,7 @@ impl FakeForge {
             merging_by: Mutex::default(),
             reads: AtomicUsize::default(),
             late: AtomicUsize::default(),
+            brought: Mutex::default(),
         }
     }
 
@@ -207,6 +213,12 @@ impl FakeForge {
             .expect("not poisoned")
             .push(Said::new(full));
         forge
+    }
+
+    /// Says from now on that `commit` came with that pull request.
+    pub fn bring(&self, commit: &str, number: usize) {
+        let mut brought = self.brought.lock().expect("not poisoned");
+        brought.insert(commit.into(), number);
     }
 
     /// Answers with `pulls` from now on, as after someone pushes or merges.
@@ -552,6 +564,18 @@ impl ForgeBackend for FakeForge {
         };
         all.push(Said::new(full.clone()));
         Ok(with_those_under(full))
+    }
+
+    fn came_with(&self, _: &ForgeRepository, commit: &str) -> Result<Option<PullRequestSummary>> {
+        self.refuse()?;
+        let brought = self.brought.lock().expect("not poisoned");
+        let pulls = self.pulls.lock().expect("not poisoned");
+        let mut all = pulls.listed.open.iter().chain(&pulls.unlisted);
+        let pull = match brought.get(commit) {
+            Some(&number) => pulls.get(number),
+            None => all.find(|pull| pull.head_commit == commit),
+        };
+        Ok(pull.cloned().map(PullRequestSummary::brief))
     }
 
     /// Everyone has a picture except the bot, so mocks also show an avatar without a picture.

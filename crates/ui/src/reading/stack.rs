@@ -63,7 +63,7 @@ impl Stack {
     }
 
     /// Counted from the one that merges first. `None` when there's no other one.
-    fn place(&self, number: usize) -> Option<usize> {
+    pub fn place(&self, number: usize) -> Option<usize> {
         let mut pulls = self.pulls.iter();
         let place = pulls.position(|pull| pull.number == number)?;
         (self.pulls.len() > 1).then_some(place)

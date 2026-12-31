@@ -144,7 +144,7 @@ struct FirstCheckSuiteAnswer {
 pub(crate) const AUTHOR: &str = "author { __typename login avatarUrl(size: 80) }";
 
 /// What to read of a pull request, for a [`BriefAnswer`].
-fn brief_fields() -> String {
+pub(crate) fn brief_fields() -> String {
     format!(
         "id number url title {AUTHOR} state isDraft baseRefName baseRefOid headRefName headRefOid
         additions deletions changedFiles updatedAt"

@@ -1,5 +1,5 @@
-//! The card that says which commit something is from: who wrote it and when, its message, and a
-//! button that opens it.
+//! The card that says which commit something is from: who wrote it and when, its message, and
+//! buttons that open it and the pull request it came with.
 
 use gpui::{App, ElementId, ScrollHandle, SharedString, Window, div, prelude::*};
 use theme::{ActiveTheme, Dp, HAIRLINE, dp};
@@ -24,6 +24,7 @@ pub struct CommitCard {
     description: Option<SharedString>,
     sha: SharedString,
     on_open: Option<Callback<()>>,
+    pull_request: Option<(usize, Callback<()>)>,
 }
 
 impl CommitCard {
@@ -37,6 +38,7 @@ impl CommitCard {
             description: None,
             sha: sha.into(),
             on_open: None,
+            pull_request: None,
         }
     }
 
@@ -60,6 +62,16 @@ impl CommitCard {
 
     pub fn on_open(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_open = Some(callback(handler));
+        self
+    }
+
+    /// The number of the pull request it came with, and what opens that.
+    pub fn pull_request(
+        mut self,
+        number: usize,
+        on_open: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.pull_request = Some((number, callback(on_open)));
         self
     }
 }
@@ -105,13 +117,21 @@ impl RenderOnce for CommitCard {
                 .child(description)
                 .child(scroll_fades(scroll, colors.surface_raised, dp(0.)))
         });
-        let mut open = Button::new("open-commit", self.sha)
-            .style(ButtonStyle::Outline)
-            .icon(IconName::GitCommitHorizontal)
-            .small();
-        if let Some(handler) = self.on_open {
-            open = open.on_click(move |window, cx| handler((), window, cx));
-        }
+        let button = |id, label: SharedString, icon, handler: Option<Callback<()>>| {
+            let button = Button::new(id, label).style(ButtonStyle::Outline);
+            let button = button.icon(icon).small();
+            match handler {
+                Some(handler) => button.on_click(move |window, cx| handler((), window, cx)),
+                None => button,
+            }
+        };
+        let commit = IconName::GitCommitHorizontal;
+        let commit = button("open-commit", self.sha, commit, self.on_open);
+        let pull_request = self.pull_request.map(|(number, on_open)| {
+            let label = format!("#{number}").into();
+            let icon = IconName::GitPullRequest;
+            button("open-pull-request", label, icon, Some(on_open))
+        });
         hover_box("commit-card", cx)
             .w(WIDTH)
             .max_w(room.width)
@@ -125,7 +145,14 @@ impl RenderOnce for CommitCard {
             )
             .children(description)
             .child(div().flex_none().h(HAIRLINE).bg(colors.border_subtle))
-            .child(div().flex().flex_none().child(open))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .gap_2()
+                    .child(commit)
+                    .children(pull_request),
+            )
     }
 }
 

@@ -275,8 +275,5 @@ fn listed(
     worktree: &ShownWorktree,
     cx: &mut Context<ProjectView>,
 ) -> Option<Entity<PullRequestList>> {
-    let project = worktree.projects.read(cx).project(worktree.project)?;
-    let remotes = project.repository.identity.remotes.clone();
-    let lists = PullRequestLists::global(cx);
-    lists.update(cx, |lists, cx| lists.of(&remotes, cx))
+    PullRequestLists::of_project(worktree.project, &worktree.projects, cx)
 }

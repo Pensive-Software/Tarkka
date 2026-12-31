@@ -45,6 +45,7 @@ macro_rules! forge_contract {
                 one_that_merged_still_reads,
                 whoever_wrote_a_pull_request_has_a_picture,
                 a_number_no_pull_request_has_fails,
+                a_commit_leads_to_the_pull_request_it_came_with,
                 a_comment_waits_unsent_until_its_deleted,
                 a_comment_on_an_older_commits_lines_isnt_saved,
                 a_comment_on_a_file_that_isnt_changed_has_no_place,
@@ -130,6 +131,16 @@ fn one_that_merged_still_reads(backend: &dyn ForgeBackend, served: &Served) {
 fn whoever_wrote_a_pull_request_has_a_picture(backend: &dyn ForgeBackend, served: &Served) {
     let pull = read(backend, served).pull;
     assert!(backend.has_picture(&pull.author));
+}
+
+fn a_commit_leads_to_the_pull_request_it_came_with(backend: &dyn ForgeBackend, served: &Served) {
+    let repository = repository(backend, served);
+    let came_with = |commit: &str| backend.came_with(&repository, commit).unwrap();
+    let pull = &served.full.pull;
+    let found = came_with(&pull.head_commit).unwrap();
+    assert_eq!(found.brief(), pull.clone().brief());
+    let unknown = "0123456789abcdef0123456789abcdef01234567";
+    assert_eq!(came_with(unknown), None);
 }
 
 fn a_number_no_pull_request_has_fails(backend: &dyn ForgeBackend, served: &Served) {

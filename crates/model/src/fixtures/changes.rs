@@ -101,7 +101,7 @@ fn editor_samples() -> [(&'static str, Sample); 2] {
 
 /// Who wrote each sample commit.
 pub(crate) const AUTHOR: &str = "Sam Doe";
-const OPEN_PALETTE: &str = "5e35ea9";
+pub(super) const OPEN_PALETTE: &str = "5e35ea9";
 const ADD_PROJECTS: &str = "6284693";
 
 /// A main worktree's changes, with both versions of every file.

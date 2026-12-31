@@ -7,6 +7,7 @@
 //! `model`.
 
 mod api;
+mod came_with;
 mod checks;
 mod cli;
 mod find;
@@ -28,8 +29,8 @@ mod write;
 use anyhow::Result;
 use model::{
     ForgeBackend, ForgeId, ForgeRepository, ForgeSignIn, Merge, MergeMethod, MergePlan, NewComment,
-    NewReview, NextPart, PullRequest, PullRequestPart, ReviewComment, ReviewThread, StateChange,
-    Verdict,
+    NewReview, NextPart, PullRequest, PullRequestPart, PullRequestSummary, ReviewComment,
+    ReviewThread, StateChange, Verdict,
 };
 
 #[derive(Debug)]
@@ -70,6 +71,14 @@ impl ForgeBackend for GitHub {
 
     fn pull_request(&self, repository: &ForgeRepository, number: usize) -> Result<PullRequest> {
         full::read(&self.api, repository, number)
+    }
+
+    fn came_with(
+        &self,
+        repository: &ForgeRepository,
+        commit: &str,
+    ) -> Result<Option<PullRequestSummary>> {
+        came_with::read(&self.api, repository, commit)
     }
 
     fn has_picture(&self, name: &str) -> bool {

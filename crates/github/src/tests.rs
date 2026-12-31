@@ -473,6 +473,11 @@ fn more_threads() -> Value {
     page(&[on_file, thread("outdated", json!({}))])
 }
 
+/// A commit on a branch that isn't the default one, which an older pull request took in later.
+const MERGED_ELSEWHERE: &str = "e15e";
+/// A commit in this fork that came with one of the original's pull requests.
+const FROM_ORIGINAL: &str = "f0f0";
+
 /// A GitHub with [`busy`], a quiet pull request and the stack of [`Queued`] open, and a page for each
 /// two. Everything but the quiet one can be written on.
 fn github() -> GitHub {
@@ -530,6 +535,28 @@ fn github() -> GitHub {
             };
             let pulls = with(pulls, json!({ "totalCount": 5 }));
             (json!({ "pullRequests": pulls }), json!([]))
+        } else if query.starts_with("query CameWith") {
+            let pull = discussed.pull();
+            let of = |repository: &str, number: u64, state: &str| {
+                let repository = json!({ "nameWithOwner": repository });
+                let answer = json!({ "repository": repository, "number": number, "state": state });
+                with(pull.clone(), answer)
+            };
+            let here = "ferry/ferry";
+            let pulls = match variables["commit"].as_str() {
+                // The one stacked on it has its commits too.
+                Some(commit) if pull["headRefOid"] == commit => {
+                    Some(vec![of(here, 13, "OPEN"), of(here, 12, "OPEN")])
+                }
+                Some(MERGED_ELSEWHERE) => Some(vec![of(here, 9, "OPEN"), of(here, 14, "MERGED")]),
+                Some(FROM_ORIGINAL) => Some(vec![of("harbor/ferry", 6, "MERGED")]),
+                _ => None,
+            };
+            let commit = pulls.map(|pulls| json!({ "associatedPullRequests": { "nodes": pulls } }));
+            (
+                json!({ "nameWithOwner": here, "object": commit }),
+                json!([]),
+            )
         } else if query.starts_with("query Steps") {
             let step = json!({ "compare": { "behindBy": 0 } });
             (json!({ "pair0": step, "pair1": step }), json!([]))
@@ -555,6 +582,19 @@ fn github() -> GitHub {
         Ok(ok(json!({ "data": data, "errors": errors })))
     });
     github_with(api)
+}
+
+#[test]
+fn a_commit_came_with_the_one_that_merged_it_here() {
+    let github = github();
+    let repository = github.find(&["github.com/ferry/ferry".into()]);
+    let repository = repository.unwrap().unwrap();
+    let number = |commit| {
+        let pull = github.came_with(&repository, commit).unwrap();
+        pull.map(|pull| pull.number)
+    };
+    assert_eq!(number(MERGED_ELSEWHERE), Some(14));
+    assert_eq!(number(FROM_ORIGINAL), None);
 }
 
 model::forge_contract!(keeps_the_forge_contract, |check| {

@@ -8,12 +8,12 @@ use std::{
 };
 
 use anyhow::{Error, Result};
-use gpui::{App, AppContext, AsyncApp, Context, Entity, Global, Task, WeakEntity};
+use gpui::{App, AppContext, AsyncApp, Context, Entity, Global, SharedString, Task, WeakEntity};
 
 use crate::{
     Backend, Failure, ForgeBackend, ForgeProblem, ForgeRepository, ForgeSignIn, LivePullRequest,
-    MergeMethod, NextPart, Origin, PullRequestPart, PullRequestSummary, PullRequests, ReadError,
-    clock,
+    MergeMethod, NextPart, Origin, ProjectId, Projects, PullRequestPart, PullRequestSummary,
+    PullRequests, ReadError, clock,
     live_pull_request::{MergedWith, StateChanged},
 };
 
@@ -74,6 +74,17 @@ impl PullRequestLists {
             cx.new(|_| PullRequestList::new(backend, remotes))
         });
         Some(list.clone())
+    }
+
+    /// The list of the project's repository, as [`Self::of`] gives it.
+    pub fn of_project(
+        project: ProjectId,
+        projects: &Entity<Projects>,
+        cx: &mut App,
+    ) -> Option<Entity<PullRequestList>> {
+        let project = projects.read(cx).project(project)?;
+        let remotes = project.repository.identity.remotes.clone();
+        Self::global(cx).update(cx, |lists, cx| lists.of(&remotes, cx))
     }
 
     /// The same one every time for a pull request, or `None` with no forge to read.
@@ -175,6 +186,8 @@ pub struct PullRequestList {
     round: Option<Round>,
     reading: Option<Task<()>>,
     unread: Option<Unread>,
+    /// By the full SHA of each commit that [`Self::came_with`] found one for.
+    came_with: HashMap<SharedString, PullRequestSummary>,
 }
 
 struct Ended {
@@ -236,6 +249,7 @@ impl PullRequestList {
             round: None,
             reading: None,
             unread: None,
+            came_with: HashMap::new(),
         }
     }
 
@@ -323,6 +337,37 @@ impl PullRequestList {
             cx.notify();
         }
         self.start_round(now, cx);
+    }
+
+    /// The pull request that `commit` came with, which doesn't have to be open. `None` when the forge
+    /// knows of none or can't say, so that's asked again the next time.
+    pub fn came_with(
+        &self,
+        commit: SharedString,
+        cx: &mut Context<Self>,
+    ) -> Task<Option<PullRequestSummary>> {
+        if let Some(pull) = self.came_with.get(&commit) {
+            return Task::ready(Some(pull.clone()));
+        }
+        let found = match self.repository.clone() {
+            Some(known) => Task::ready(Some(Some(known))),
+            None => {
+                let remotes = self.remotes.clone();
+                (self.backend).try_call(move |forge| forge.find(&remotes), cx)
+            }
+        };
+        cx.spawn(async move |this, cx| {
+            let repository = found.await??;
+            let asked = this.update(cx, |this, cx| {
+                this.repository = Some(repository.clone());
+                let commit = commit.clone();
+                (this.backend).try_call(move |forge| forge.came_with(&repository, &commit), cx)
+            });
+            let pull = asked.ok()?.await??;
+            this.update(cx, |this, _| this.came_with.insert(commit, pull.clone()))
+                .ok();
+            Some(pull)
+        })
     }
 
     /// Reads all of it again, since something in it just changed. What this round has so far can be

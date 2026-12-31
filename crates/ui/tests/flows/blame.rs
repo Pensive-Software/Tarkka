@@ -3,7 +3,7 @@
 use std::{sync::Arc, time::Duration};
 
 use gpui::TestAppContext;
-use model::fixtures::{FailingRead, FakeForge, FakeGit, TARKKA};
+use model::fixtures::{FailingRead, FakeForge, FakeGit, TARKKA, pull_requests::busy};
 
 use crate::driver::{App, Key, Window};
 
@@ -85,10 +85,11 @@ fn a_page_of_changes_has_the_editors_blame(cx: &mut TestAppContext) {
     assert!(!says_who(&mut window));
 }
 
+/// Wrote the one commit of each sample pull request.
+const WRITER: &str = "blame:Sam Doe";
+
 #[gpui::test]
 fn blame_in_a_pull_request_opens_its_commit_in_changes(cx: &mut TestAppContext) {
-    /// Wrote the pull request's one commit.
-    const WRITER: &str = "blame:Sam Doe";
     let forge = Arc::new(FakeForge::default());
     let mut window = App::new(cx).with_forge(forge).open(TARKKA);
     window.activate();
@@ -99,7 +100,63 @@ fn blame_in_a_pull_request_opens_its_commit_in_changes(cx: &mut TestAppContext) 
     window.click("icon-button:Blame");
     window.hover(WRITER);
     window.wait(Duration::from_secs(1));
+    assert!(!window.shows("button:#913"), "it's the one that's open");
     window.click("button:0000000");
     assert!(window.shows("tab-shown:Commit"));
     assert!(!window.shows("back:All open"));
+}
+
+#[gpui::test]
+fn a_blamed_line_leads_to_the_pull_request_it_came_with(cx: &mut TestAppContext) {
+    let forge = Arc::new(FakeForge::default());
+    forge.bring("7edb2ff", 868);
+    let mut app = App::new(cx).with_forge(forge);
+    let mut window = app.open_editor(TARKKA, "root.rs");
+    window.press(Key::ToggleBlame);
+    let follow = |window: &mut Window| {
+        window.hover("blame:Noor Hale");
+        window.wait(Duration::from_secs(1));
+        window.click("button:#868");
+        assert!(window.shows("back:All open"));
+    };
+    follow(&mut window);
+    assert!(window.shows("button:Comments 0"), "its files never came");
+    window.press(Key::StepForward);
+    assert!(window.shows("row-selected:Cargo.toml"));
+
+    window.click("rail:Changes");
+    follow(&mut window);
+    assert!(window.shows("row-selected:Cargo.toml"), "it opened again");
+
+    window.press(Key::Dismiss);
+    window.click("pull:913");
+    window.press(Key::StepForward);
+    window.click("rail:Changes");
+    follow(&mut window);
+    assert!(
+        window.shows("row-selected:Overview"),
+        "the other one stayed"
+    );
+}
+
+#[gpui::test]
+fn a_blamed_line_leads_to_another_in_the_stack_and_back(cx: &mut TestAppContext) {
+    let forge = Arc::new(FakeForge::default());
+    let head = busy().open.into_iter().find(|pull| pull.number == 891);
+    forge.bring(&head.unwrap().head_commit, 884);
+    let mut window = App::new(cx).with_forge(forge).open(TARKKA);
+    window.activate();
+    window.click("rail:Pull requests");
+    window.click("pull:891");
+    assert!(window.shows("stack-place:4/6"));
+    window.press(Key::StepForward);
+    window.wait(Duration::from_secs(1));
+    window.press(Key::ToggleBlame);
+    window.hover(WRITER);
+    window.wait(Duration::from_secs(1));
+    window.click("button:#884");
+    assert!(window.shows("stack-place:3/6") && window.shows("row-selected:Overview"));
+    window.type_text("]");
+    assert!(window.shows("stack-place:4/6"));
+    assert!(window.shows("row-selected:Cargo.toml"), "it lost its place");
 }

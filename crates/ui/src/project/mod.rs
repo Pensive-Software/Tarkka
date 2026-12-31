@@ -513,6 +513,9 @@ impl ProjectView {
             MainViewEvent::ResolvePicked(path) => {
                 self.resolve_conflicts(Some(path.clone()), window, cx)
             }
+            MainViewEvent::OpenPullRequest(pull) => {
+                self.go_to_pull_request((**pull).clone(), window, cx)
+            }
             MainViewEvent::ToggleStaged(path) => {
                 (self.changes_panel).update(cx, |panel, cx| panel.toggle_staged(path, cx))
             }

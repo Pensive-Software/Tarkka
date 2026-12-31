@@ -8,7 +8,7 @@ use gpui::SharedString;
 
 use crate::{
     DiffLine, ForgeId, Merge, MergeMethod, MergePlan, NextPart, PullRequest, PullRequestPart,
-    ReviewComment, ReviewThread, StateChange, Verdict,
+    PullRequestSummary, ReviewComment, ReviewThread, StateChange, Verdict,
 };
 
 /// A repository on a forge.
@@ -46,6 +46,13 @@ pub trait ForgeBackend: Send + Sync + fmt::Debug {
     ) -> Result<PullRequestPart>;
     /// The pull request with that number, with every thread and remark.
     fn pull_request(&self, repository: &ForgeRepository, number: usize) -> Result<PullRequest>;
+    /// The pull request that the commit with that full SHA came with, or `None` when the forge knows
+    /// of none or doesn't have the commit. It has as much of it as [`PullRequest::stack`] would.
+    fn came_with(
+        &self,
+        repository: &ForgeRepository,
+        commit: &str,
+    ) -> Result<Option<PullRequestSummary>>;
 
     /// Whether the forge has a picture of the person or team called `name`, going by what was already
     /// read. This never sends a request.

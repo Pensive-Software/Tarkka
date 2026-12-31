@@ -4,7 +4,10 @@ use gpui::{App, AppContext as _, Context, Entity, Focusable as _, Subscription, 
 use model::{PullRequestLists, PullRequestSummary, Source};
 
 use super::{Panel, ProjectView};
-use crate::reading::{ReadingEvent, ReadingView, Stack};
+use crate::{
+    blame::OpenBlamed,
+    reading::{ReadingEvent, ReadingView, Stack},
+};
 
 pub(super) struct OpenPullRequest {
     pub view: Entity<ReadingView>,
@@ -76,6 +79,27 @@ impl ProjectView {
         self.show_pull_request(view, window, cx);
     }
 
+    /// Opens a pull request from outside the list, unless it's the one that's open.
+    pub(super) fn go_to_pull_request(
+        &mut self,
+        pull: PullRequestSummary,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_panel(Panel::PullRequests, cx);
+        let shown = self.pull_requests.as_ref();
+        let open = shown.and_then(|shown| Some(shown.open.as_ref()?.view.read(cx)));
+        if open.is_some_and(|open| open.number() == Some(pull.number)) {
+            return;
+        }
+        // The others in its stack stay as they were left.
+        let stack = open.and_then(ReadingView::stack);
+        if stack.is_none_or(|stack| stack.place(pull.number).is_none()) {
+            self.close_pull_request(cx);
+        }
+        self.open_pull_request(pull, window, cx);
+    }
+
     /// In place of the list, which has to be made by now, or of another one in its stack.
     pub(super) fn show_pull_request(
         &mut self,
@@ -92,7 +116,10 @@ impl ProjectView {
                 this.close_pull_request(cx);
                 window.focus(&this.focus_handle, cx);
             }
-            ReadingEvent::OpenCommit(sha) => {
+            ReadingEvent::OpenBlamed(OpenBlamed::PullRequest(pull)) => {
+                this.go_to_pull_request((**pull).clone(), window, cx)
+            }
+            ReadingEvent::OpenBlamed(OpenBlamed::Commit(sha)) => {
                 this.show_panel(Panel::Changes, cx);
                 (this.main_view).update(cx, |main_view, cx| {
                     main_view.open_page(&Source::Commit(sha.clone()), cx)

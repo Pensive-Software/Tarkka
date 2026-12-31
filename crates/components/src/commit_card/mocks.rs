@@ -16,9 +16,10 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                     "What a commit says",
                     [
                         (
-                            "With a description",
+                            "With a description, from a pull request",
                             card("5fa1d38", "Count a hold from the due time")
                                 .description(Some(DESCRIPTION.into()))
+                                .pull_request(377, |_, _| {})
                                 .into_any_element(),
                         ),
                         (

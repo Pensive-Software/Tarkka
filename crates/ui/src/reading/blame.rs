@@ -11,7 +11,7 @@ use theme::{Dp, dp};
 use super::{ReadingEvent, ReadingView, lines::Body, page_file::PageFile};
 use crate::{
     blame::{
-        Beside, BlameCard, KnownBlame, OpenCommit, beside, blame_button, blame_failed, shows_blame,
+        Beside, BlameCard, KnownBlame, OpenBlamed, beside, blame_button, blame_failed, shows_blame,
     },
     editor::{HOVER_DELAY, Mode},
     view_callback_with,
@@ -64,11 +64,11 @@ impl ReadingView {
     /// Has the column show while its setting is on in `scope`. A page without this never has it.
     pub fn blames(mut self, worktree: PathBuf, scope: Scope, cx: &mut Context<Self>) -> Self {
         let projects = self.projects.clone();
-        let card = cx.new(|_| BlameCard::new(projects, worktree.clone()));
+        let card = cx.new(|_| BlameCard::new(projects, worktree.clone(), self.number()));
         let settings = cx.observe_global::<Settings>(|_, cx| cx.notify());
         let shown = cx.observe(&card, |_, _, cx| cx.notify());
-        let open = cx.subscribe(&card, |_, _, OpenCommit(sha), cx| {
-            cx.emit(ReadingEvent::OpenCommit(sha.clone()))
+        let open = cx.subscribe(&card, |_, _, open: &OpenBlamed, cx| {
+            cx.emit(ReadingEvent::OpenBlamed(open.clone()))
         });
         self.blame = Some(PageBlame {
             worktree,

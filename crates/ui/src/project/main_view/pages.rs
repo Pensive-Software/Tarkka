@@ -142,9 +142,9 @@ impl MainView {
             ReadingEvent::ResolvePicked(path) => {
                 cx.emit(MainViewEvent::ResolvePicked(path.clone()));
             }
-            ReadingEvent::OpenCommit(sha) => {
+            ReadingEvent::OpenBlamed(open) => {
                 self.halves.use_half_with(&TabId::Item(page.entity_id()));
-                self.open_page(&Source::Commit(sha.clone()), cx);
+                self.open_blamed(open, cx);
             }
             ReadingEvent::ReadAgain => self.read_page(source, page, cx),
             ReadingEvent::Moved => self.report_selection(cx),

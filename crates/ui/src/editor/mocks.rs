@@ -7,10 +7,10 @@ use gpui::{
 };
 use mock::Mock;
 use model::{
-    ConflictSide, FileKey, Projects, Source,
+    ConflictSide, FileKey, Projects, PullRequestLists, Source,
     fixtures::{
-        self, CONFLICTED_SAMPLE, FakeLanguageServers, HARBOR_ROOT, LANGUAGE_SAMPLE, SYNTAX_SAMPLE,
-        TARKKA_ROOT,
+        self, CONFLICTED_SAMPLE, FakeForge, FakeLanguageServers, HARBOR_ROOT, LANGUAGE_SAMPLE,
+        SYNTAX_SAMPLE, TARKKA_ROOT,
     },
 };
 use settings::Scope;
@@ -191,6 +191,10 @@ fn blamed(mode: Mode, window: &mut Window, cx: &mut App) -> AnyView {
 fn blame_card(row: usize, window: &mut Window, cx: &mut App) -> AnyView {
     crate::declare_settings(cx);
     BLAME.set(true, cx);
+    let forge = FakeForge::default();
+    forge.bring("7edb2ff", 868);
+    let lists = cx.new(|_| PullRequestLists::new(Some(Arc::new(forge))));
+    PullRequestLists::set_global(lists, cx);
     open(
         TARKKA_ROOT,
         SYNTAX_SAMPLE,

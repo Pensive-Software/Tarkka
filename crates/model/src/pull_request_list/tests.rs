@@ -313,3 +313,21 @@ fn one_that_s_merging_isn_t_merged_again_some_other_way(cx: &mut TestAppContext)
     merging.merge(busy().open.remove(0), &both, cx);
     assert_eq!(merging.last_method(cx), Some(MergeMethod::Squash));
 }
+
+#[gpui::test]
+async fn what_a_commit_came_with_is_kept_and_a_failure_is_not(cx: &mut TestAppContext) {
+    let forge = Arc::new(FakeForge::default());
+    let list = list_of(REMOTE, &forge, cx);
+    let pull = busy().open.remove(0);
+    let commit = SharedString::from(pull.head_commit);
+    let came_with = |cx: &mut TestAppContext| {
+        let asked = list.update(cx, |list, cx| list.came_with(commit.clone(), cx));
+        async move { asked.await.map(|pull| pull.number) }
+    };
+    forge.fail(Some(ForgeProblem::Offline));
+    assert_eq!(came_with(cx).await, None);
+    forge.fail(None);
+    assert_eq!(came_with(cx).await, Some(pull.number));
+    forge.fail(Some(ForgeProblem::Offline));
+    assert_eq!(came_with(cx).await, Some(pull.number));
+}

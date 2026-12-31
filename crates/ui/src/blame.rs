@@ -11,7 +11,7 @@ use model::{Blame, DiffLine, Document, DocumentSide, LineCommit, Load, Projects,
 use settings::{Control, Scope, Setting, Settings};
 use theme::dp;
 
-pub(crate) use card::{BlameCard, OpenCommit, hang_card};
+pub(crate) use card::{BlameCard, OpenBlamed, hang_card};
 
 use crate::{
     age::{age_or_now, recency},
