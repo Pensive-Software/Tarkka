@@ -1,5 +1,6 @@
 //! A conflict side's two answers joined in one control, an arrow that takes the side and an X
-//! that leaves it out. Once it has its answer, that shows with a button that takes it back.
+//! that leaves it out. Once it has its answer, the half that gave it shows that, and the other half
+//! takes it back, so a second click in the same place never does.
 
 use std::time::Duration;
 
@@ -176,10 +177,14 @@ impl RenderOnce for AnswerButtons {
                     .id(child_id(&self.id, "answer"))
                     .when(taken, |half| half.bg(colors.diff_added_line))
                     .child(icon(mark, answer_hue(Some(answer), colors)));
-                match (self.joins && !taken, self.mirrored) {
-                    (true, true) => (done.into_any_element(), accept()),
-                    (true, false) => (accept().into_any_element(), done),
-                    (false, _) => (done.into_any_element(), undo()),
+                let other = match self.joins && !taken {
+                    true => accept(),
+                    false => undo(),
+                };
+                if taken == self.mirrored {
+                    (other.into_any_element(), done)
+                } else {
+                    (done.into_any_element(), other)
                 }
             }
         };
