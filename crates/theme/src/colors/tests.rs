@@ -22,6 +22,7 @@ fn text_meets_the_contrast_minimum_on_every_surface_it_sits_on() {
             ("diff_added", colors.diff_added),
             ("diff_removed", colors.diff_removed),
             ("diff_modified", colors.diff_modified),
+            ("merged", colors.merged),
             ("accent_fg", colors.accent_fg),
         ]
         .into_iter()

@@ -15,10 +15,11 @@ pub(crate) fn pull_request_icon(pull: &PullRequestSummary, colors: &ThemeColors)
     Icon::new(name).color(pull_request_color(pull, colors))
 }
 
-/// Only one that's up for review stands out.
 pub(crate) fn pull_request_color(pull: &PullRequestSummary, colors: &ThemeColors) -> Hsla {
     match pull.state {
-        PullRequestState::Open if !pull.draft => colors.diff_added,
-        _ => colors.text_muted,
+        PullRequestState::Open if pull.draft => colors.text_muted,
+        PullRequestState::Open => colors.diff_added,
+        PullRequestState::Merged => colors.merged,
+        PullRequestState::Closed => colors.diff_removed,
     }
 }

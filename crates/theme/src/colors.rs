@@ -67,7 +67,8 @@ pub struct ThemeColors {
 
     /// Added lines and words, file status A, success.
     pub diff_added: Hsla,
-    /// Removed lines and words, file status D, conflicts and destructive actions.
+    /// Removed lines and words, file status D, conflicts, destructive actions, and a pull request that
+    /// was closed.
     pub diff_removed: Hsla,
     /// File status M, moved lines and warnings.
     pub diff_modified: Hsla,
@@ -81,6 +82,8 @@ pub struct ThemeColors {
     pub diff_removed_word: Hsla,
     /// The label over each side of a conflict.
     pub conflict_fill: Hsla,
+    /// A pull request that merged.
+    pub merged: Hsla,
 
     #[refineable]
     pub syntax: SyntaxColors,
@@ -207,6 +210,7 @@ impl ThemeColors {
             role("Diff", "diff_added_word", self.diff_added_word),
             role("Diff", "diff_removed_word", self.diff_removed_word),
             role("Diff", "conflict_fill", self.conflict_fill),
+            role("Diff", "merged", self.merged),
         ];
         roles.extend(self.syntax.roles());
         roles.extend([

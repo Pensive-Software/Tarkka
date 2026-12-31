@@ -683,7 +683,10 @@ pub(crate) fn mocks() -> Vec<Mock> {
             from_git(FakeGit::default(), draft, |_, _, _| {}, window, cx)
         }),
         mock_window::mock("reading", "pull_request_closed", |window, cx| {
-            let closed = |full: &mut PullRequest| full.change(StateChange::Close);
+            let closed = |full: &mut PullRequest| {
+                fixtures::pull_requests::stack(full);
+                full.change(StateChange::Close);
+            };
             from_git(FakeGit::default(), closed, |_, _, _| {}, window, cx)
         }),
         mock_window::mock("reading", "pull_request_merged", |window, cx| {
