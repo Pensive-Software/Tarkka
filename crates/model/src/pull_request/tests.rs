@@ -128,3 +128,24 @@ fn those_under_it_merge_with_it_at_once() {
     assert!(states.all(|state| state == PullRequestState::Merged));
     assert_eq!(full.stack.last().unwrap().state, PullRequestState::Open);
 }
+
+#[test]
+fn a_change_leaves_the_queue_to_those_who_may() {
+    let mut full = fixtures::pull_requests::discussed();
+    full.enqueue();
+    full.change(StateChange::ConvertToDraft);
+    let mut without = full.clone();
+    without.can = vec![StateChange::MarkReady, StateChange::Close];
+    full.change(StateChange::MarkReady);
+    without.change(StateChange::MarkReady);
+    assert_eq!(full.can, [StateChange::LeaveQueue, StateChange::Close]);
+    assert_eq!(without.can, [StateChange::Close]);
+}
+
+#[test]
+fn a_closed_one_isn_t_in_the_queue() {
+    let mut full = fixtures::pull_requests::discussed();
+    full.enqueue();
+    full.change(StateChange::Close);
+    assert_eq!(full.queued(), None);
+}

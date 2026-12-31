@@ -104,6 +104,9 @@ pub trait ForgeBackend: Send + Sync + fmt::Debug {
         plan: &MergePlan,
         merge: &Merge,
     ) -> Result<Option<MergeMethod>>;
+    /// Adds what [`Self::merge`] would merge to the merge queue, which picks the method and the message,
+    /// or none of it. It fails like that does too, and asking again is as safe.
+    fn enqueue(&self, repository: &ForgeRepository, plan: &MergePlan) -> Result<()>;
 }
 
 /// A comment to save.
@@ -171,7 +174,8 @@ pub enum WriteProblem {
     NoPlace,
     /// Commits were pushed after the one that the lines are of.
     NewerCommits,
-    /// It would end up on another branch than the person was told, or others would merge with it.
+    /// It would end up on another branch than the person was told, others would merge with it, or a
+    /// merge queue was turned on or off.
     MergesOtherwise,
     /// The comment, thread or pull request was deleted.
     Gone,
@@ -247,7 +251,9 @@ impl fmt::Display for WriteProblem {
             Self::ReadOnly { token } => write!(f, "{token} can read but not write"),
             Self::NoPlace => f.write_str("It takes no comment that far from a change"),
             Self::NewerCommits => f.write_str("Commits were pushed since, so the lines moved"),
-            Self::MergesOtherwise => f.write_str("Its base or its stack changed since"),
+            Self::MergesOtherwise => {
+                f.write_str("Its base, its stack or its merge queue changed since")
+            }
             Self::Gone => f.write_str("It was deleted there"),
         }
     }

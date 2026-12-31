@@ -53,6 +53,18 @@ pub(crate) fn took(lasted: Duration) -> String {
     }
 }
 
+/// The same roughly, for a guess: `about 12 minutes`.
+pub(crate) fn about(lasts: Duration) -> String {
+    const HOUR: u64 = 60;
+    let minutes = (lasts.as_secs() + 30) / 60;
+    match (minutes, (minutes + HOUR / 2) / HOUR) {
+        (..=1, _) => "about a minute".into(),
+        (..HOUR, _) => format!("about {minutes} minutes"),
+        (_, 1) => "about an hour".into(),
+        (_, hours) => format!("about {hours} hours"),
+    }
+}
+
 /// `0:42`, or `1:02:03` once it has hours.
 pub(crate) fn elapsed(now: SystemTime, since: SystemTime) -> SharedString {
     let seconds = now.duration_since(since).unwrap_or_default().as_secs();

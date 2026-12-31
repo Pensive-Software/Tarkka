@@ -1,20 +1,21 @@
 //! Where a pull request stands, such as a draft, with the button that takes it further, a menu of
-//! what else can be done to it, and the question before closing it.
+//! what else can be done to it, and the question before some of that.
 
 use components::{Button, Icon, IconName, MenuAction, SplitButton, WarningDialog};
 use gpui::{AnyElement, App, Context, Div, FontWeight, SharedString, Window, div, prelude::*};
 use model::{
-    Asked, Mergeable, PullRequest, PullRequestState, PullRequestSummary, StateChange, WriteProblem,
+    Asked, CheckState, Mergeable, PullRequest, PullRequestState, PullRequestSummary, QueuePlace,
+    StateChange, WriteProblem,
 };
 use theme::{ActiveTheme, Dp, IconSize, Typeset, dp};
 
 use super::{
     OpenMerge, ReadingEvent, ReadingView, Submit,
-    checks::failed_mark,
+    checks::{check_icon, failed_mark},
     facts::ROW,
     pull_request::PullRequestPage,
     saving::why_not,
-    stands::{above, stands},
+    stands::{above, others, stands},
 };
 use crate::{
     popover::{self, ClosePopover, Popover, PopoverHost},
@@ -30,8 +31,8 @@ const GAP: Dp = dp(9.);
 #[derive(PartialEq)]
 pub(super) struct More;
 
-/// The dialog that asks whether to close the pull request.
-pub(super) struct Closing;
+/// The dialog that asks whether to change it like this.
+pub(super) struct Confirm(pub StateChange);
 
 impl PopoverHost<More> for ReadingView {
     fn popover(&mut self) -> &mut Popover<More> {
@@ -39,9 +40,9 @@ impl PopoverHost<More> for ReadingView {
     }
 }
 
-impl PopoverHost<Closing> for ReadingView {
-    fn popover(&mut self) -> &mut Popover<Closing> {
-        &mut self.closing
+impl PopoverHost<Confirm> for ReadingView {
+    fn popover(&mut self) -> &mut Popover<Confirm> {
+        &mut self.confirm
     }
 }
 
@@ -68,6 +69,12 @@ fn words(change: StateChange) -> Words {
         ),
         StateChange::Close => (IconName::GitPullRequestClosed, "Close", "Closing", "closed"),
         StateChange::Reopen => (IconName::GitPullRequest, "Reopen", "Reopening", "reopened"),
+        StateChange::LeaveQueue => (
+            IconName::Clock,
+            "Leave the queue",
+            "Leaving the queue",
+            "taken out of the merge queue",
+        ),
     };
     Words {
         icon,
@@ -81,6 +88,7 @@ fn words(change: StateChange) -> Words {
 fn doing_and_done(asked: Asked) -> (&'static str, &'static str) {
     match asked {
         Asked::Merge(_) => ("Merging", "merged"),
+        Asked::Enqueue => ("Merging", "added to the merge queue"),
         Asked::Change(change) => {
             let Words { doing, done, .. } = words(change);
             (doing, done)
@@ -130,18 +138,26 @@ impl ReadingView {
     fn state(&self, full: &PullRequest, lay_out: impl FnOnce(Div) -> Div, cx: &App) -> Div {
         let colors = &cx.theme().colors;
         let (state, note) = stands(full, self.projects.read(cx).now());
-        let mark = match full.mergeable {
-            Some(Mergeable::Ready) => Icon::new(IconName::GitMerge).color(colors.diff_added),
-            Some(Mergeable::Blocked(_)) => failed_mark(cx),
-            Some(Mergeable::Unknown) | None => pull_request_icon(&full.pull, colors),
+        let sized = |icon: Icon| icon.size(IconSize::Medium).into_any_element();
+        let mark = match (full.queued(), full.mergeable) {
+            (Some(QueuePlace { checking: true, .. }), _) => {
+                check_icon("queue-checks", CheckState::Running, cx)
+            }
+            (Some(_), _) => sized(Icon::new(IconName::Clock).color(colors.diff_modified)),
+            (None, Some(Mergeable::Ready)) => {
+                sized(Icon::new(IconName::GitMerge).color(colors.diff_added))
+            }
+            (None, Some(Mergeable::Blocked(_))) => sized(failed_mark(cx)),
+            (None, Some(Mergeable::Unknown) | None) => sized(pull_request_icon(&full.pull, colors)),
         };
         let icon = div()
             .flex()
             .flex_none()
             .items_center()
             .h(cx.density().body.line_height)
-            .child(mark.size(IconSize::Medium));
+            .child(mark);
         let word = div()
+            .max_w_full()
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(colors.text_strong)
             .child(state);
@@ -163,8 +179,12 @@ impl ReadingView {
             .child(words.child(word).children(note))
     }
 
-    /// `None` when there's nothing the person may do to it.
+    /// `None` when there's nothing the person may do to it, or it's in the merge queue and they may not
+    /// take it out.
     fn next_button(&self, full: &PullRequest, cx: &Context<Self>) -> Option<AnyElement> {
+        if full.queued().is_some() && !full.can.contains(&StateChange::LeaveQueue) {
+            return None;
+        }
         let changing = self.pull_request.as_ref()?.forge.read(cx).changing();
         let changing = changing.filter(|it| it.failed.is_none());
         let (button, more) = if self.offers_merge(cx) {
@@ -221,11 +241,18 @@ impl ReadingView {
         Some(button.into_any_element())
     }
 
-    /// Asks first before it closes.
+    /// Asks first before it closes, or takes others out of the queue with it.
     fn change_state(&mut self, change: StateChange, window: &mut Window, cx: &mut Context<Self>) {
-        match change {
-            StateChange::Close => self.open_popover(Closing, window, cx),
-            _ => self.change_state_now(change, cx),
+        let full = self.pull_request.as_ref();
+        let full = full.and_then(|it| it.overview.known.full());
+        let asks = match change {
+            StateChange::Close => true,
+            StateChange::LeaveQueue => full.and_then(|full| others(full)).is_some(),
+            _ => false,
+        };
+        match asks {
+            true => self.open_popover(Confirm(change), window, cx),
+            false => self.change_state_now(change, cx),
         }
     }
 
@@ -235,23 +262,29 @@ impl ReadingView {
         }
     }
 
-    pub(super) fn asks_to_close(&self) -> bool {
-        self.closing.key().is_some()
+    /// The change it asks about.
+    pub(super) fn asks_to(&self) -> Option<StateChange> {
+        self.confirm.key().map(|Confirm(change)| *change)
     }
 
-    /// Stops asking once it merged or was closed elsewhere.
-    pub(super) fn follow_closing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Stops asking once that can't be done any more, such as when it merged or was closed elsewhere.
+    pub(super) fn follow_confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let pull_request = self.pull_request.as_ref();
         let full = pull_request.and_then(|it| it.overview.known.full());
-        let may_close = full.is_some_and(|full| full.can.contains(&StateChange::Close));
-        if self.asks_to_close() && !may_close {
-            PopoverHost::<Closing>::close_popover(self, window, cx);
+        let may = |change| full.is_some_and(|full| full.can.contains(&change));
+        if self.asks_to().is_some_and(|change| !may(change)) {
+            PopoverHost::<Confirm>::close_popover(self, window, cx);
         }
     }
 
-    pub(super) fn close_it(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        PopoverHost::<Closing>::close_popover(self, window, cx);
-        self.change_state_now(StateChange::Close, cx);
+    pub(super) fn go_ahead(
+        &mut self,
+        change: StateChange,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        PopoverHost::<Confirm>::close_popover(self, window, cx);
+        self.change_state_now(change, cx);
     }
 
     /// Why the forge didn't take the last change.
@@ -267,7 +300,7 @@ impl ReadingView {
     fn why_not_changed(&self, cx: &App) -> Option<Div> {
         let why = self.not_changed(cx)?;
         let changing = self.pull_request.as_ref()?.forge.read(cx).changing()?;
-        if self.is_merge_open() && matches!(changing.asked, Asked::Merge(_)) {
+        if self.is_merge_open() && matches!(changing.asked, Asked::Merge(_) | Asked::Enqueue) {
             // The form says it.
             return None;
         }
@@ -287,31 +320,47 @@ impl ReadingView {
         Some(line)
     }
 
-    pub(super) fn closing_dialog(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
-        let (_, opened) = self.closing.shown()?;
+    pub(super) fn confirm_dialog(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
+        let (&Confirm(change), opened) = self.confirm.shown()?;
         let PullRequestPage {
             overview, forge, ..
         } = self.pull_request.as_ref()?;
         let full = overview.known.full()?;
-        let above = above(full).map(|above| format!("{above} can't merge until it's open again."));
-        let unsent = match forge.read(cx).waiting() {
-            0 => None,
-            1 => Some("1 comment you haven't sent stays unsent.".to_owned()),
-            count => Some(format!("{count} comments you haven't sent stay unsent.")),
+        let number = full.pull.number;
+        let (title, text, confirm) = match change {
+            StateChange::LeaveQueue => (
+                format!("Take #{number} out of the merge queue?"),
+                // The forge doesn't say which of them are.
+                others(full).map(|others| format!("{others} will leave with it if also queued.")),
+                "Take it out",
+            ),
+            _ => {
+                let above = above(full);
+                let above =
+                    above.map(|above| format!("{above} can't merge until it's open again."));
+                let unsent = match forge.read(cx).waiting() {
+                    0 => None,
+                    1 => Some("1 comment you haven't sent stays unsent.".to_owned()),
+                    count => Some(format!("{count} comments you haven't sent stay unsent.")),
+                };
+                let text: Vec<_> = above.into_iter().chain(unsent).collect();
+                (
+                    format!("Close #{number}?"),
+                    Some(text.join(" ")),
+                    "Close it",
+                )
+            }
         };
-        let text = above
-            .into_iter()
-            .chain(unsent)
-            .collect::<Vec<_>>()
-            .join(" ");
-        let title = format!("Close #{}?", full.pull.number);
-        let dialog = WarningDialog::new("close-pull-request", title, "", text, "Close it")
+        let text = text.unwrap_or_default();
+        let dialog = WarningDialog::new("change-pull-request", title, "", text, confirm)
             .cancel_keys(shortcut(&ClosePopover, cx))
             .confirm_keys(shortcut(&Submit, cx))
-            .on_cancel(popover::dismiss::<Closing, _>(cx))
-            .on_confirm(view_callback(cx, Self::close_it));
+            .on_cancel(popover::dismiss::<Confirm, _>(cx))
+            .on_confirm(view_callback(cx, move |this: &mut Self, window, cx| {
+                this.go_ahead(change, window, cx)
+            }));
         let everywhere = settings::Scope::Everywhere;
-        Some(popover::modal::<Closing, _>(
+        Some(popover::modal::<Confirm, _>(
             dialog, opened, everywhere, window, cx,
         ))
     }

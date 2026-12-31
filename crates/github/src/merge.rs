@@ -1,4 +1,5 @@
-//! Merges a pull request with the ones under it, and reads which ways its repository lets it.
+//! Merges a pull request with the ones under it, or has the merge queue do it, and reads which ways
+//! its repository lets it.
 //!
 //! GitHub merges in the background. Its older calls, which wait, refuse a pull request in a stack.
 
@@ -7,7 +8,7 @@ use std::time::Duration;
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use model::{ForgeProblem, ForgeRepository, Merge, MergeMethod, MergePlan, WriteProblem};
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::{
     api::{Api, NoAnswer, Reply, Request, is_out_of_reach, perhaps_changed},
@@ -168,6 +169,7 @@ struct PullAnswer {
     state: StateAnswer,
     is_draft: bool,
     base_ref_name: String,
+    is_merge_queue_enabled: bool,
 }
 
 impl From<MethodAnswer> for MergeMethod {
@@ -227,25 +229,21 @@ const METHODS: [(MergeMethod, &str); 3] = [
     (MergeMethod::Rebase, "rebase"),
 ];
 
+enum Done {
+    /// With the method, when GitHub says it.
+    Merged(Option<MergeMethod>),
+    Enqueued,
+}
+
 pub(crate) fn merge(
     api: &Api,
     repository: &ForgeRepository,
     plan: &MergePlan,
     merge: &Merge,
 ) -> Result<Option<MergeMethod>> {
-    let before = before(api, repository, plan.number)?;
-    let pull = before.pull_request.context(WriteProblem::Gone)?;
-    if pull.pull.state == StateAnswer::Merged {
-        return Ok(None);
-    }
-    pull.ensure_as_in(plan)?;
-    // The older paths of a repository that was renamed only point to this one.
-    let path = &before.name_with_owner;
-    let path = format!("repos/{path}/pulls/{}/merge-async", plan.number);
     let method = METHODS.iter().find(|(method, _)| *method == merge.method);
     let mut input = json!({
         "merge_method": method.map(|(_, name)| name),
-        "sha": plan.commit,
         "merge_action": "direct_merge",
     });
     if merge.method != MergeMethod::Rebase {
@@ -254,6 +252,40 @@ pub(crate) fn merge(
         }
         input["commit_message"] = merge.body.as_str().into();
     }
+    match ask(api, repository, plan, input)? {
+        Done::Merged(method) => Ok(method),
+        Done::Enqueued => bail!("GitHub put it in the merge queue instead"),
+    }
+}
+
+pub(crate) fn enqueue(api: &Api, repository: &ForgeRepository, plan: &MergePlan) -> Result<()> {
+    // One that merged before it was asked needs no queue.
+    ask(
+        api,
+        repository,
+        plan,
+        json!({ "merge_action": "merge_queue" }),
+    )
+    .map(drop)
+}
+
+/// Waits until it's done.
+fn ask(
+    api: &Api,
+    repository: &ForgeRepository,
+    plan: &MergePlan,
+    mut input: Value,
+) -> Result<Done> {
+    let before = before(api, repository, plan.number)?;
+    let pull = before.pull_request.context(WriteProblem::Gone)?;
+    if pull.pull.state == StateAnswer::Merged {
+        return Ok(Done::Merged(None));
+    }
+    pull.ensure_as_in(plan)?;
+    input["sha"] = plan.commit.as_str().into();
+    // The older paths of a repository that was renamed only point to this one.
+    let path = &before.name_with_owner;
+    let path = format!("repos/{path}/pulls/{}/merge-async", plan.number);
     let asked = api.rest(Request::Put(path.clone(), input.to_string()));
     let asked = asked.map_err(|error| match error {
         NoAnswer::Refused(error) => error,
@@ -271,9 +303,9 @@ pub(crate) fn merge(
     let mut lost = 0;
     for _ in 0..TRIES {
         match merging.status.as_str() {
-            "merged" => return Ok(method),
+            "merged" => return Ok(Done::Merged(method)),
             "failed" => return Err(why_not(&merging.details.message)),
-            "enqueued" => bail!("GitHub put it in the merge queue instead"),
+            "enqueued" => return Ok(Done::Enqueued),
             "pending" => {}
             _ => break,
         }
@@ -302,7 +334,7 @@ fn is_limit(error: &anyhow::Error) -> bool {
 }
 
 fn before(api: &Api, repository: &ForgeRepository, number: usize) -> Result<BeforeAnswer> {
-    const PULL: &str = "number state isDraft baseRefName";
+    const PULL: &str = "number state isDraft baseRefName isMergeQueueEnabled";
     let query = format!(
         "query Before($owner: String!, $name: String!, $number: Int!) {{
             viewer {{ login }}
@@ -338,7 +370,8 @@ impl StackedAnswer {
         ensure!(
             under.iter().all(can_merge)
                 && numbers.eq(plan.under.iter().copied())
-                && lowest.base_ref_name == plan.target.as_ref(),
+                && lowest.base_ref_name == plan.target.as_ref()
+                && lowest.is_merge_queue_enabled == plan.queue,
             WriteProblem::MergesOtherwise
         );
         Ok(())

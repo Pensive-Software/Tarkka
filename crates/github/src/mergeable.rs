@@ -9,7 +9,7 @@ use model::{
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::{api::Api, merge::RulesAnswer, pull::BriefAnswer};
+use crate::{api::Api, merge::RulesAnswer, merge_queue::QueueAnswer, pull::BriefAnswer};
 
 /// What GitHub says of one pull request, whatever is under it.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -45,6 +45,8 @@ pub(crate) struct InStackAnswer {
     pub merge_state_status: MergeStateAnswer,
     #[serde(flatten)]
     pub rules: RulesAnswer,
+    #[serde(flatten)]
+    pub queue: QueueAnswer,
 }
 
 /// What GitHub says of the pull request itself.

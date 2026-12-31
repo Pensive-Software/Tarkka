@@ -2,6 +2,8 @@
 
 use std::path::PathBuf;
 
+use anyhow::Result;
+
 use crate::{
     Checks, DiffLine, ForgeBackend, ForgeId, ForgeProblem, ForgeRepository, MergePlan, NewComment,
     NewReview, PullRequest, PullRequestState, PullRequestSummary, ReviewPlace, ReviewThread,
@@ -18,6 +20,9 @@ pub struct Served {
     /// the person's unsent review. The forge should also have an older run of one of its checks that
     /// failed, which `full` leaves out. It's stacked on one that merged.
     pub full: PullRequest,
+    /// The numbers of three in `open` on each other, the one that merges first first. They can merge, and
+    /// have to go through a merge queue with nothing in it.
+    pub queues: [usize; 3],
 }
 
 /// A check of the forge contract, run on a backend that reads what's served.
@@ -50,6 +55,11 @@ macro_rules! forge_contract {
                 a_review_that_says_nothing_isnt_sent,
                 a_pull_request_turns_into_a_draft_closes_and_comes_back,
                 a_merge_is_done_once_it_answers_and_can_be_asked_again,
+                one_in_the_merge_queue_has_a_place_until_it_leaves,
+                whichever_one_leaves_the_merge_queue_takes_its_stack_along,
+                one_that_already_left_the_merge_queue_takes_nobody_out,
+                a_draft_stays_in_the_merge_queue,
+                closing_one_takes_it_and_those_above_out_of_the_merge_queue,
             },
         }
     };
@@ -332,18 +342,9 @@ fn a_pull_request_turns_into_a_draft_closes_and_comes_back(
     }
 }
 
-fn a_merge_is_done_once_it_answers_and_can_be_asked_again(
-    backend: &dyn ForgeBackend,
-    served: &Served,
-) {
-    let full = read(backend, served);
-    let repository = repository(backend, served);
-    let merge = |plan| backend.merge(&repository, &plan, &full.ways[0]);
+/// Plans that no longer hold for `full`, and what merging by them says.
+fn changed(full: &PullRequest) -> [(MergePlan, WriteProblem); 4] {
     let plan = full.merge_plan(full.pull.head_commit.clone());
-    is(
-        &merge(full.merge_plan("01de4".into())).unwrap_err(),
-        WriteProblem::NewerCommits,
-    );
     let elsewhere = MergePlan {
         target: "elsewhere".into(),
         ..plan.clone()
@@ -352,11 +353,28 @@ fn a_merge_is_done_once_it_answers_and_can_be_asked_again(
         under: vec![1],
         ..plan.clone()
     };
-    for otherwise in [elsewhere, with_another] {
-        is(
-            &merge(otherwise).unwrap_err(),
-            WriteProblem::MergesOtherwise,
-        );
+    let another_way = MergePlan {
+        queue: !plan.queue,
+        ..plan
+    };
+    [
+        (full.merge_plan("01de4".into()), WriteProblem::NewerCommits),
+        (elsewhere, WriteProblem::MergesOtherwise),
+        (with_another, WriteProblem::MergesOtherwise),
+        (another_way, WriteProblem::MergesOtherwise),
+    ]
+}
+
+fn a_merge_is_done_once_it_answers_and_can_be_asked_again(
+    backend: &dyn ForgeBackend,
+    served: &Served,
+) {
+    let full = read(backend, served);
+    let repository = repository(backend, served);
+    let merge = |plan| backend.merge(&repository, &plan, &full.ways[0]);
+    let plan = full.merge_plan(full.pull.head_commit.clone());
+    for (otherwise, problem) in changed(&full) {
+        is(&merge(otherwise).unwrap_err(), problem);
     }
     assert_eq!(read(backend, served), served.full);
     for method in [Some(full.ways[0].method), None] {
@@ -365,6 +383,118 @@ fn a_merge_is_done_once_it_answers_and_can_be_asked_again(
         assert_eq!(after.pull.state, PullRequestState::Merged);
         assert_eq!(after.merged.unwrap().name, full.me);
         assert_eq!(after.mergeable, None);
+    }
+}
+
+/// How each of [`Served::queues`] reads.
+fn read_stack(backend: &dyn ForgeBackend, served: &Served) -> [PullRequest; 3] {
+    let repository = repository(backend, served);
+    let read = |number| backend.pull_request(&repository, number).unwrap();
+    served.queues.map(read)
+}
+
+/// The place of each in the queue.
+fn places(stack: &[PullRequest; 3]) -> [Option<usize>; 3] {
+    let place = |full: &PullRequest| full.queued().map(|it| it.position.expect("it says"));
+    stack.each_ref().map(place)
+}
+
+/// Adds `pull` to the queue, and gives how each of [`Served::queues`] reads then.
+fn enqueue(
+    backend: &dyn ForgeBackend,
+    served: &Served,
+    full: &PullRequest,
+) -> Result<[PullRequest; 3]> {
+    let plan = full.merge_plan(full.pull.head_commit.clone());
+    backend.enqueue(&repository(backend, served), &plan)?;
+    Ok(read_stack(backend, served))
+}
+
+fn one_in_the_merge_queue_has_a_place_until_it_leaves(backend: &dyn ForgeBackend, served: &Served) {
+    let before = read_stack(backend, served);
+    for full in &before {
+        let queue = full.queue.as_ref().expect("its base has a queue");
+        assert_eq!(queue.place, None);
+        assert!(full.mergeable.is_some());
+        assert!(!full.can.contains(&StateChange::LeaveQueue));
+    }
+    let [_, middle, _] = &before;
+    let repository = repository(backend, served);
+    for (otherwise, problem) in changed(middle) {
+        is(
+            &backend.enqueue(&repository, &otherwise).unwrap_err(),
+            problem,
+        );
+    }
+    assert_eq!(read_stack(backend, served), before);
+    for _ in 0..2 {
+        let queued = enqueue(backend, served, middle).unwrap();
+        assert_eq!(places(&queued), [Some(1), Some(2), None]);
+        for full in &queued[..2] {
+            assert!(full.queued().unwrap().mine);
+            assert_eq!(full.can.first(), Some(&StateChange::LeaveQueue));
+            assert!(!full.can.contains(&StateChange::ConvertToDraft));
+            assert_eq!(full.pull.state, PullRequestState::Open);
+            assert_eq!(full.mergeable, None);
+        }
+    }
+}
+
+fn whichever_one_leaves_the_merge_queue_takes_its_stack_along(
+    backend: &dyn ForgeBackend,
+    served: &Served,
+) {
+    let before = read_stack(backend, served);
+    let [_, _, highest] = &before;
+    let leave = |full: &PullRequest| backend.change_state(&full.pull.id, StateChange::LeaveQueue);
+    leave(highest).unwrap_err();
+    for full in &before {
+        let queued = enqueue(backend, served, highest).unwrap();
+        assert_eq!(places(&queued), [Some(1), Some(2), Some(3)]);
+        leave(full).unwrap();
+        assert_eq!(read_stack(backend, served), before);
+    }
+}
+
+fn one_that_already_left_the_merge_queue_takes_nobody_out(
+    backend: &dyn ForgeBackend,
+    served: &Served,
+) {
+    let [_, _, highest] = &read_stack(backend, served);
+    enqueue(backend, served, highest).unwrap();
+    let change = |change| backend.change_state(&highest.pull.id, change);
+    change(StateChange::Close).unwrap();
+    change(StateChange::Reopen).unwrap();
+    change(StateChange::LeaveQueue).unwrap_err();
+    let after = read_stack(backend, served);
+    assert_eq!(places(&after), [Some(1), Some(2), None]);
+}
+
+fn a_draft_stays_in_the_merge_queue(backend: &dyn ForgeBackend, served: &Served) {
+    let [_, middle, highest] = &read_stack(backend, served);
+    let queued = enqueue(backend, served, highest).unwrap();
+    for (change, offered) in [
+        (StateChange::ConvertToDraft, true),
+        (StateChange::MarkReady, false),
+    ] {
+        backend.change_state(&middle.pull.id, change).unwrap();
+        let after = read_stack(backend, served);
+        assert_eq!(places(&after), places(&queued));
+        let ready = StateChange::MarkReady;
+        assert_eq!(after[1].can.contains(&ready), offered);
+    }
+}
+
+fn closing_one_takes_it_and_those_above_out_of_the_merge_queue(
+    backend: &dyn ForgeBackend,
+    served: &Served,
+) {
+    let [_, middle, highest] = &read_stack(backend, served);
+    enqueue(backend, served, highest).unwrap();
+    for change in [StateChange::Close, StateChange::Reopen] {
+        backend.change_state(&middle.pull.id, change).unwrap();
+        let after = read_stack(backend, served);
+        assert_eq!(places(&after), [Some(1), None, None]);
     }
 }
 

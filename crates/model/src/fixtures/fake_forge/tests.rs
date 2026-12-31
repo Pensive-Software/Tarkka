@@ -10,8 +10,12 @@ crate::forge_contract!(keeps_the_forge_contract, |check| {
         remote: "github.com/ferry/ferry".into(),
         open: busy().open,
         full: discussed(),
+        queues: [884, 891, 899],
     };
-    check(&FakeForge::default(), &served);
+    let forge = FakeForge::default();
+    let found = forge.find(std::slice::from_ref(&served.remote)).unwrap();
+    forge.add_queue(&found.expect("it's on the host"), served.queues[0]);
+    check(&forge, &served);
 });
 
 #[test]

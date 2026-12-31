@@ -10,7 +10,7 @@ use model::{
 };
 use serde_json::{Value, json};
 
-use self::discussed::Discussed;
+use self::{discussed::Discussed, queued::Queued};
 use super::*;
 use crate::{
     api::{Reply, Request},
@@ -19,6 +19,7 @@ use crate::{
 
 mod discussed;
 mod merging;
+mod queued;
 
 /// A time on the `day`th of March.
 fn day(day: u32) -> String {
@@ -69,7 +70,7 @@ fn repository_with(permission: &str, pull: Value) -> Value {
 /// What only a read of one pull request says of merging it.
 fn messages() -> Value {
     json!({
-        "isMergeQueueEnabled": false,
+        "mergeQueueEntry": null,
         "mergeTitle": "Merge pull request #12 from ferry/bell",
         "mergeBody": "Ring the bell\r\nat noon",
         "squashTitle": "Ring the bell at noon (#12)",
@@ -101,6 +102,8 @@ fn quiet(number: usize) -> (Value, PullRequestSummary) {
         "updatedAt": updated,
         "mergeable": "UNKNOWN",
         "mergeStateStatus": "UNKNOWN",
+        "isMergeQueueEnabled": false,
+        "mergeQueue": null,
         "viewerLatestReviewRequest": null,
         "latestReviews": { "nodes": [] },
         "latestOpinionatedReviews": { "nodes": [] },
@@ -437,6 +440,7 @@ fn discussed() -> (Value, PullRequest) {
                 body: "Ring the bell\nat noon".into(),
             },
         ],
+        queue: None,
         merged: None,
     };
     (answer, full)
@@ -468,17 +472,22 @@ fn more_threads() -> Value {
     page(&[on_file, thread("outdated", json!({}))])
 }
 
-/// A GitHub with [`busy`] and two quiet pull requests open, and a page for each two. [`busy`] can be
-/// written on.
+/// A GitHub with [`busy`], a quiet pull request and the stack of [`Queued`] open, and a page for each
+/// two. Everything but the quiet one can be written on.
 fn github() -> GitHub {
     let discussed = Mutex::new(Discussed::new(discussed().0, more_threads()));
+    let queued = Mutex::new(Queued::default());
     let api = api(move |request| {
         let mut discussed = discussed.lock().unwrap();
+        let mut queued = queued.lock().unwrap();
         let body = match request {
             Request::Query(body) => body,
             Request::Get(path) => return Ok(discussed.merging(&path)),
             Request::Put(path, input) => {
-                let input = serde_json::from_str(&input)?;
+                let input: Value = serde_json::from_str(&input)?;
+                if input["merge_action"] == "merge_queue" {
+                    return Ok(queued.enqueue(&path, &input));
+                }
                 return Ok(discussed.merge(&path, &input));
             }
         };
@@ -487,7 +496,11 @@ fn github() -> GitHub {
         let variables = &body["variables"];
         if let Some(change) = query.split_once("changed: ") {
             let (mutation, _) = change.1.split_once('(').unwrap();
-            return Ok(ok(discussed.change(mutation, &variables["input"])));
+            let input = &variables["input"];
+            if Queued::has(&input["id"]) || Queued::has(&input["pullRequestId"]) {
+                return Ok(ok(queued.change(mutation, input)));
+            }
+            return Ok(ok(discussed.change(mutation, input)));
         }
         if query.starts_with("query Page") {
             assert_eq!(variables["after"], "more");
@@ -499,22 +512,40 @@ fn github() -> GitHub {
             assert_eq!(variables["id"], "pull-12");
             return Ok(ok(json!({ "data": { "node": discussed.pending() } })));
         }
+        if query.starts_with("query Queued") {
+            let number = variables["id"]
+                .as_str()
+                .and_then(|id| id.strip_prefix("pull-"));
+            let pull = queued.pull(number.unwrap().parse()?);
+            return Ok(ok(json!({ "data": { "node": pull } })));
+        }
         let (repository, errors) = if query.starts_with("query Open") {
+            let [lowest, middle, highest] = queued::go_through_one().map(|(answer, _)| answer);
             let pulls = match variables["after"].as_str() {
                 None => page_before("second", &[busy().0, quiet(10).0]),
-                Some("second") => page(&[quiet(3).0]),
+                Some("second") => page_before("third", &[highest, middle]),
+                Some("third") => page(&[lowest]),
                 Some(after) => panic!("no part starts at {after}"),
             };
-            let pulls = with(pulls, json!({ "totalCount": 3 }));
+            let pulls = with(pulls, json!({ "totalCount": 5 }));
             (json!({ "pullRequests": pulls }), json!([]))
+        } else if query.starts_with("query Steps") {
+            let step = json!({ "compare": { "behindBy": 0 } });
+            (json!({ "pair0": step, "pair1": step }), json!([]))
         } else if query.starts_with("query Before") {
-            assert_eq!(variables["number"], 12);
-            (repository_with("WRITE", discussed.before()), json!([]))
+            let pull = match variables["number"].as_u64() {
+                Some(number @ 2..=4) => queued.pull(number),
+                Some(12) => discussed.before(),
+                number => panic!("{number:?} can't merge"),
+            };
+            (repository_with("WRITE", pull), json!([]))
         } else if variables["number"] == 12 {
             (repository_with("WRITE", discussed.pull()), json!([]))
         } else if variables["number"] == 5 {
             let pull = with(merged().0, nothing_said());
             (repository_with("WRITE", pull), json!([]))
+        } else if let Some(number @ 2..=4) = variables["number"].as_u64() {
+            (repository_with("WRITE", queued.pull(number)), json!([]))
         } else {
             let error = json!({ "type": "NOT_FOUND", "message": "No such pull request" });
             (repository_with("WRITE", Value::Null), json!([error]))
@@ -526,9 +557,11 @@ fn github() -> GitHub {
 }
 
 model::forge_contract!(keeps_the_forge_contract, |check| {
+    let [lowest, middle, highest] = queued::go_through_one().map(|(_, pull)| pull);
     let served = Served {
         remote: "github.com/ferry/ferry".into(),
-        open: vec![busy().1, quiet(10).1, quiet(3).1],
+        queues: [&lowest, &middle, &highest].map(|pull| pull.number),
+        open: vec![busy().1, quiet(10).1, highest, middle, lowest],
         full: discussed().1,
     };
     check(&github(), &served);

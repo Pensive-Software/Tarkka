@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use model::{
-    MergedBy, StateChange,
+    MergeQueue, MergedBy, StateChange,
     fixtures::{
         as_of,
         pull_requests::{discussed, stack},
@@ -96,4 +96,46 @@ fn a_draft_and_one_you_may_not_merge_say_nothing_of_merging() {
     assert_eq!(stands(&full, as_of()), ("Open", None));
     full.change(StateChange::ConvertToDraft);
     assert_eq!(stands(&full, as_of()).0, "Draft");
+}
+
+#[test]
+fn one_in_the_queue_says_what_s_known_of_its_place() {
+    let mut full = discussed();
+    let mut note_at = |place| {
+        full.queue = Some(MergeQueue {
+            place: Some(place),
+            ..MergeQueue::default()
+        });
+        assert_eq!(stands(&full, as_of()).0, "In the merge queue");
+        note(&full)
+    };
+    let first = QueuePlace {
+        position: Some(1),
+        checking: true,
+        left: Some(Duration::from_secs(230)),
+        mine: true,
+    };
+    let said = "1st, checks running, about 4 minutes left";
+    assert_eq!(note_at(first), said);
+    assert_eq!(note_at(QueuePlace::default()), "");
+    for (position, said) in [(2, "2nd"), (3, "3rd"), (12, "12th"), (21, "21st")] {
+        let place = QueuePlace {
+            position: Some(position),
+            ..QueuePlace::default()
+        };
+        assert_eq!(note_at(place), said);
+    }
+}
+
+#[test]
+fn the_open_ones_above_it_or_around_it_are_named_or_counted() {
+    let mut full = discussed();
+    stack(&mut full);
+    assert_eq!(above(&full).unwrap(), "#421 and #424");
+    assert_eq!(others(&full).unwrap(), "The 4 others in its stack");
+    full.stack[4].state = PullRequestState::Closed;
+    assert_eq!(above(&full).unwrap(), "#424");
+    assert_eq!(others(&full).unwrap(), "#412, #415 and #424");
+    full.stack[5].state = PullRequestState::Closed;
+    assert_eq!(above(&full), None);
 }

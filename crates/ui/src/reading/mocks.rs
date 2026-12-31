@@ -10,8 +10,8 @@ use gpui::{
 use mock::Mock;
 use model::{
     Block, CheckState, CommentsOn, CommitOnForge, DiffLine, ForgeCli, ForgeId, ForgeProblem,
-    LivePullRequest, Mergeable, MergedBy, Projects, PullRequest, PullRequestState, ReviewThread,
-    StateChange, TokenSource, Verdict, WriteProblem,
+    LivePullRequest, MergeQueue, Mergeable, MergedBy, Projects, PullRequest, PullRequestState,
+    QueuePlace, ReviewThread, StateChange, TokenSource, Verdict, WriteProblem,
     fixtures::{
         self, FakeForge, FakeGit, RefusedWrite,
         reading::{self, ChangedFile},
@@ -30,7 +30,7 @@ use super::{
     picking::Pick,
     retry::Retry,
     saving::Saving,
-    standing::{Closing, More},
+    standing::{Confirm, More},
 };
 use crate::{changed_files::FileLayout, mock_window, popover::PopoverHost as _, sign_in::SignIn};
 
@@ -395,6 +395,24 @@ fn reviewing(with: fn(&mut PullRequest), then: Then, window: &mut Window, cx: &m
     view
 }
 
+/// `place` is where it is in the queue, whether its checks run, and how many minutes are left.
+fn add_queue(full: &mut PullRequest, place: Option<(usize, bool, u64)>) {
+    let minutes = |minutes| Some(Duration::from_secs(minutes * 60));
+    if place.is_some() {
+        full.mergeable = None;
+        full.can.insert(0, StateChange::LeaveQueue);
+    }
+    full.queue = Some(MergeQueue {
+        wait: minutes(12),
+        place: place.map(|(position, checking, left)| QueuePlace {
+            position: Some(position),
+            checking,
+            left: minutes(left),
+            mine: true,
+        }),
+    });
+}
+
 fn open_merge(view: &mut ReadingView, window: &mut Window, cx: &mut Context<ReadingView>) {
     view.open_merge(&OpenMerge, window, cx);
 }
@@ -722,6 +740,24 @@ pub(crate) fn mocks() -> Vec<Mock> {
             };
             on_forge(FakeGit::default(), |_| {}, offline, then, window, cx)
         }),
+        mock_window::mock("reading", "merge_through_queue", |window, cx| {
+            let stack = |full: &mut PullRequest| {
+                fixtures::pull_requests::stack(full);
+                add_queue(full, None);
+            };
+            from_git(FakeGit::default(), stack, open_merge, window, cx)
+        }),
+        mock_window::mock("reading", "pull_request_queued", |window, cx| {
+            let third = |full: &mut PullRequest| {
+                add_queue(full, Some((3, false, 12)));
+            };
+            from_git(FakeGit::default(), third, |_, _, _| {}, window, cx)
+        }),
+        mock_window::fixed("reading", "pull_request_queued_small", |window, cx| {
+            let first = |full: &mut PullRequest| add_queue(full, Some((1, true, 4)));
+            from_git(FakeGit::default(), first, |_, _, _| {}, window, cx)
+        })
+        .size(720., 480.),
         mock_window::fixed("reading", "pull_request_merged_small", |window, cx| {
             from_git(FakeGit::default(), merge, |_, _, _| {}, window, cx)
         })
@@ -731,9 +767,19 @@ pub(crate) fn mocks() -> Vec<Mock> {
             from_git(FakeGit::default(), |_| {}, then, window, cx)
         }),
         mock_window::mock("reading", "pull_request_closing", |window, cx| {
-            let then: Then = |view, window, cx| view.open_popover(Closing, window, cx);
+            let then: Then =
+                |view, window, cx| view.open_popover(Confirm(StateChange::Close), window, cx);
             let stack = fixtures::pull_requests::stack;
             from_git(FakeGit::default(), stack, then, window, cx)
+        }),
+        mock_window::mock("reading", "pull_request_leaving_queue", |window, cx| {
+            let queued = |full: &mut PullRequest| {
+                fixtures::pull_requests::stack(full);
+                add_queue(full, Some((3, false, 12)));
+            };
+            let then: Then =
+                |view, window, cx| view.open_popover(Confirm(StateChange::LeaveQueue), window, cx);
+            from_git(FakeGit::default(), queued, then, window, cx)
         }),
         mock_window::mock("reading", "pull_request_not_changed", |window, cx| {
             let offline = |forge: &FakeForge, _: &_, _: &mut _| {

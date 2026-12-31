@@ -293,7 +293,7 @@ pub(super) fn refusal(
         ),
         WriteProblem::NewerCommits => ("There are newer commits".into(), None),
         WriteProblem::MergesOtherwise => (
-            "Its base or its stack changed".into(),
+            "Its base, stack or merge queue changed".into(),
             Some("Look at what merges now, then try again."),
         ),
         WriteProblem::Gone => ("GitHub no longer has this pull request".into(), None),

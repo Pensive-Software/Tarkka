@@ -5,7 +5,7 @@ use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable, SharedString, Window, div, prelude::*,
 };
 use model::{
-    Asked, Changing, Merge, MergeMethod, Mergeable, PullRequest, PullRequestLists,
+    Asked, Changing, Merge, MergeMethod, MergeQueue, Mergeable, PullRequest, PullRequestLists,
     PullRequestState, PullRequestSummary, merging_before,
 };
 
@@ -15,7 +15,9 @@ use super::{
     review::{over_page, room_for_form},
     stands::why_blocked,
 };
-use crate::{shortcut::shortcut, text_input::TextInput, view_callback, view_callback_with};
+use crate::{
+    age::about, shortcut::shortcut, text_input::TextInput, view_callback, view_callback_with,
+};
 
 /// While the message is being written, whose fields take the keys that type.
 pub(super) const MERGING: &str = "ReadingMerge";
@@ -31,7 +33,8 @@ struct Form {
     /// Holds the focus of its fields, and has it while there are none.
     focus: FocusHandle,
     method: MergeMethod,
-    /// Empty when there's no way to merge.
+    /// Empty when there's no way to merge, or it goes through a merge queue, which has its own method
+    /// and message.
     messages: Vec<Message>,
 }
 
@@ -137,6 +140,27 @@ fn title(full: &PullRequest, count: usize) -> String {
     }
 }
 
+/// Those the person can pick from.
+fn ways(full: &PullRequest) -> &[Merge] {
+    match full.queue {
+        Some(_) => &[],
+        None => &full.ways,
+    }
+}
+
+/// What `queue` does with `count` pull requests.
+fn queues(full: &PullRequest, queue: &MergeQueue, count: usize) -> String {
+    let go = match count {
+        1 => "It goes",
+        _ => "They go",
+    };
+    let through = format!("{go} through {}'s merge queue", full.target());
+    match queue.wait {
+        Some(wait) => format!("{through}, which takes {}", about(wait)),
+        None => through,
+    }
+}
+
 /// Which commits the base gets when `count` pull requests merge.
 fn makes(full: &PullRequest, count: usize, method: MergeMethod) -> String {
     let base = full.target();
@@ -205,15 +229,14 @@ impl ReadingView {
         };
         let merging = &mut pull_request.merging;
         let form = merging.form.get_or_insert_with(|| {
+            let ways = ways(&full);
             let last = PullRequestLists::last_method(forge.read(cx).repository(), cx);
-            let known = last.filter(|last| full.ways.iter().any(|way| way.method == *last));
-            let first = full.ways.first().map(|way| way.method);
+            let known = last.filter(|last| ways.iter().any(|way| way.method == *last));
+            let first = ways.first().map(|way| way.method);
             Form {
                 focus: cx.focus_handle(),
                 method: known.or(first).unwrap_or(MergeMethod::MergeCommit),
-                messages: (full.ways.iter())
-                    .map(|way| Message::new(way, cx))
-                    .collect(),
+                messages: (ways.iter()).map(|way| Message::new(way, cx)).collect(),
             }
         });
         form.focus(window, cx);
@@ -236,8 +259,15 @@ impl ReadingView {
     }
 
     /// Closes the form once the pull request merged, or can't any more.
-    pub(super) fn follow_merging(&mut self, cx: &mut Context<Self>) {
-        if self.is_merge_open() && !self.offers_merge(cx) {
+    pub(super) fn follow_merging(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(form) = self.merging_form() else {
+            return;
+        };
+        if window.focused(cx).is_none() {
+            // The field that had it is gone, such as once a merge queue was turned on.
+            form.focus(window, cx);
+        }
+        if !self.offers_merge(cx) {
             self.close_merge(cx);
         }
     }
@@ -255,7 +285,7 @@ impl ReadingView {
             return;
         };
         let mut messages = Vec::new();
-        for way in &full.ways {
+        for way in ways(&full) {
             let mut known = form.messages.iter();
             messages.push(match known.position(|it| it.forges.method == way.method) {
                 Some(at) => {
@@ -306,10 +336,10 @@ impl ReadingView {
 
     /// Does nothing while something is in the way.
     pub(super) fn merge(&mut self, cx: &mut Context<Self>) {
-        let Some(message) = self.merging_form().and_then(Form::message) else {
+        let Some(form) = self.merging_form() else {
             return;
         };
-        let merge = message.written(cx);
+        let written = form.message().map(|message| message.written(cx));
         let Some((pull_request, seen)) = self.pull_request.as_ref().zip(self.seen_commit()) else {
             return;
         };
@@ -320,7 +350,11 @@ impl ReadingView {
         let blocked = matches!(full.mergeable, None | Some(Mergeable::Blocked(_)));
         if !blocked && self.new_commits(cx).is_none() {
             let plan = full.merge_plan(seen.to_owned());
-            forge.update(cx, |forge, cx| forge.merge(plan, merge, cx));
+            forge.update(cx, |forge, cx| match (plan.queue, written) {
+                (true, _) => forge.enqueue(plan, cx),
+                (false, Some(merge)) => forge.merge(plan, merge, cx),
+                (false, None) => {}
+            });
         }
     }
 
@@ -342,15 +376,18 @@ impl ReadingView {
         let new = self.new_commits(cx);
         let (under_way, failed) = match forge.changing() {
             Some(Changing {
-                asked: Asked::Merge(_),
+                asked: Asked::Merge(_) | Asked::Enqueue,
                 failed,
             }) => (failed.is_none(), failed.is_some()),
             _ => (false, false),
         };
         let failed: Option<SharedString> = self.not_changed(cx).filter(|_| failed);
+        let queue = full.queue.as_ref();
+        let queue = queue.map(|queue| queues(full, queue, merging.len()));
         let makes = message.map(|_| makes(full, merging.len(), form.method));
         let message = message.filter(|it| it.forges.method != MergeMethod::Rebase);
         let drawn = MergeForm::new("merge-form", title(full, merging.len()), room)
+            .queue(queue)
             .makes(makes)
             .methods(
                 form.messages.iter().map(|it| names(it.forges.method)),

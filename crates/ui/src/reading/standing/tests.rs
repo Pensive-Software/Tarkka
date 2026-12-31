@@ -1,6 +1,7 @@
 use gpui::{TestAppContext, size};
 use model::{
-    Block, ForgeBackend as _, ForgeProblem, Mergeable, PullRequest, StateChange,
+    Block, ForgeBackend as _, ForgeProblem, MergeQueue, Mergeable, PullRequest, PullRequestState,
+    QueuePlace, StateChange,
     fixtures::{FailingRead, pull_requests},
 };
 
@@ -121,4 +122,99 @@ fn a_change_that_didn_t_go_through_says_why_and_can_be_tried_again(cx: &mut Test
     page.forge.fail(None);
     page.pick_action("menu-item:Convert to draft");
     assert!(!page.has("not-changed") && page.has("stands:Draft"));
+}
+
+#[gpui::test]
+fn leaving_the_queue_asks_first_when_it_takes_others_out_too(cx: &mut TestAppContext) {
+    let queued = |full: &mut PullRequest| {
+        pull_requests::stack(full);
+        full.queue = Some(MergeQueue::default());
+    };
+    let mut page = Shown::with(queued, cx);
+    page.press("m");
+    page.press(&secondary("enter"));
+    page.click("button:Leave the queue");
+    assert!(page.has("confirm-warning"));
+    page.press("escape");
+    assert!(page.has("stands:In the merge queue") && !page.has("confirm-warning"));
+
+    page.click("button:Leave the queue");
+    page.change_elsewhere(StateChange::LeaveQueue);
+    assert!(page.has("stands:Ready to merge") && !page.has("confirm-warning"));
+
+    page.press("m");
+    page.press(&secondary("enter"));
+    page.click("button:Leave the queue");
+    page.press(&secondary("enter"));
+    assert!(page.has("stands:Ready to merge"));
+}
+
+#[gpui::test]
+fn leaving_the_queue_asks_about_those_under_it_and_drafts_but_not_about_closed_ones(
+    cx: &mut TestAppContext,
+) {
+    let with_none_above = |full: &mut PullRequest| {
+        pull_requests::stack(full);
+        let number = full.pull.number;
+        let its_own = full.stack.iter().position(|pull| pull.number == number);
+        full.stack.truncate(its_own.unwrap() + 1);
+        full.queue = Some(MergeQueue::default());
+    };
+    fn with_only_drafts(full: &mut PullRequest) {
+        pull_requests::stack(full);
+        let number = full.pull.number;
+        full.stack
+            .retain(|pull| pull.draft || pull.number == number);
+        full.queue = Some(MergeQueue::default());
+    }
+    let with_only_closed = |full: &mut PullRequest| {
+        with_only_drafts(full);
+        full.stack[1].state = PullRequestState::Closed;
+    };
+    let shown: [(fn(&mut PullRequest), _); 3] = [
+        (with_none_above, true),
+        (with_only_drafts, true),
+        (with_only_closed, false),
+    ];
+    for (queued, asks) in shown {
+        let mut page = Shown::with(queued, cx);
+        page.press("m");
+        page.press(&secondary("enter"));
+        page.click("button:Leave the queue");
+        assert_eq!(page.has("confirm-warning"), asks);
+        assert_eq!(page.has("stands:Ready to merge"), !asks);
+    }
+}
+
+#[gpui::test]
+fn one_in_the_queue_has_no_button_for_someone_who_may_not_take_it_out(cx: &mut TestAppContext) {
+    let queued = |full: &mut PullRequest| {
+        full.queue = Some(MergeQueue {
+            place: Some(QueuePlace::default()),
+            ..MergeQueue::default()
+        });
+        full.can = vec![StateChange::Close];
+        full.mergeable = None;
+    };
+    let mut page = Shown::with(queued, cx);
+    assert!(page.has("stands:In the merge queue"));
+    assert!(!page.has("button:Close") && !page.has("more-actions"));
+}
+
+#[gpui::test]
+fn one_in_the_queue_isn_t_made_a_draft_there(cx: &mut TestAppContext) {
+    let queued = |full: &mut PullRequest| full.queue = Some(MergeQueue::default());
+    let mut page = Shown::with(queued, cx);
+    page.press("m");
+    page.press(&secondary("enter"));
+    page.click("more-actions");
+    assert!(page.has("menu-item:Close") && !page.has("menu-item:Convert to draft"));
+    page.press("escape");
+
+    page.change_elsewhere(StateChange::ConvertToDraft);
+    assert!(page.has("stands:In the merge queue"));
+    page.pick_action("menu-item:Mark as ready");
+    assert!(page.has("stands:In the merge queue"));
+    page.click("button:Leave the queue");
+    assert!(page.has("stands:Ready to merge"));
 }

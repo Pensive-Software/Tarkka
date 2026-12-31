@@ -18,10 +18,10 @@ use super::{
 };
 use crate::{
     Block, CommentOnForge, DiffLine, ForgeBackend, ForgeId, ForgeProblem, ForgeRepository,
-    ForgeSignIn, Merge, MergeMethod, MergePlan, Mergeable, MergedBy, NewComment, NewReview,
-    NextPart, PullRequest, PullRequestPart, PullRequestState, PullRequestSummary, PullRequests,
-    Remark, ReviewComment, ReviewPlace, ReviewThread, StateChange, ThreadOnForge, UnderBlock,
-    Verdict, WriteProblem, merging_before,
+    ForgeSignIn, Merge, MergeMethod, MergePlan, MergeQueue, Mergeable, MergedBy, NewComment,
+    NewReview, NextPart, PullRequest, PullRequestPart, PullRequestState, PullRequestSummary,
+    PullRequests, Remark, ReviewComment, ReviewPlace, ReviewThread, StateChange, ThreadOnForge,
+    UnderBlock, Verdict, WriteProblem, merging_before,
 };
 
 /// The only host it knows. Every repository there has the same pull requests.
@@ -100,12 +100,15 @@ impl Pulls {
         pulls.cloned().map(PullRequestSummary::brief).collect()
     }
 
-    fn change(&mut self, id: &ForgeId, change: StateChange) -> Result<()> {
+    fn find(&self, id: &ForgeId) -> Result<&PullRequestSummary> {
         let mut all = self.listed.open.iter().chain(&self.unlisted);
-        let pull = all.find(|pull| pull.id == *id);
-        let mut pull = pull.context(WriteProblem::Gone)?.clone();
+        all.find(|pull| pull.id == *id).context(WriteProblem::Gone)
+    }
+
+    fn change(&mut self, id: &ForgeId, change: StateChange) -> Result<()> {
+        let mut pull = self.find(id)?.clone();
         ensure!(
-            StateChange::open_to(&pull).contains(&change),
+            StateChange::open_to(&pull, false).contains(&change),
             "it's like that already"
         );
         let open = &mut self.listed.open;
@@ -255,6 +258,31 @@ impl FakeForge {
         self.merges.lock().expect("not poisoned").clone()
     }
 
+    /// Gives the branch that `number` ends up on a merge queue.
+    pub fn add_queue(&self, repository: &ForgeRepository, number: usize) {
+        let full = self.pull_request(repository, number).expect("it's there");
+        let stack = full.stack.iter().map(|pull| pull.number);
+        for number in stack.chain([number]) {
+            self.pull_request(repository, number).expect("it's there");
+            self.change(number, |full| full.queue = Some(MergeQueue::default()));
+        }
+    }
+
+    /// Takes those of `numbers` out of the merge queue that are in it, and gives whether any was.
+    fn take_out(&self, numbers: &[usize]) -> bool {
+        let mut said = self.said.lock().expect("not poisoned");
+        let all = said.iter_mut().map(|said| &mut said.full);
+        let queued = all.filter(|it| numbers.contains(&it.pull.number) && it.queued().is_some());
+        queued.map(leave_queue).count() > 0
+    }
+
+    fn change(&self, number: usize, change: impl FnOnce(&mut PullRequest)) {
+        let mut said = self.said.lock().expect("not poisoned");
+        let mut all = said.iter_mut().map(|said| &mut said.full);
+        let full = all.find(|full| full.pull.number == number);
+        change(full.expect("it was read"));
+    }
+
     /// The names whose pictures were read. A name is in here twice when that picture was read twice.
     pub fn pictures_read(&self) -> Vec<String> {
         self.pictures_read.lock().expect("not poisoned").clone()
@@ -350,6 +378,22 @@ fn with_those_under(mut full: PullRequest) -> PullRequest {
         *mergeable = Mergeable::Blocked(block);
     }
     full
+}
+
+fn leave_queue(full: &mut PullRequest) {
+    full.change(StateChange::LeaveQueue);
+    full.mergeable = full.mergeable.map(|_| Mergeable::Ready);
+}
+
+fn can_merge(full: &PullRequest, plan: &MergePlan) -> Result<()> {
+    let now = full.merge_plan(full.pull.head_commit.clone());
+    ensure!(now.commit == plan.commit, WriteProblem::NewerCommits);
+    ensure!(now == *plan, WriteProblem::MergesOtherwise);
+    ensure!(
+        matches!(full.mergeable, Some(Mergeable::Ready | Mergeable::Unknown)),
+        "it can't merge yet"
+    );
+    Ok(())
 }
 
 /// A picture of the sun over the sea, as an image file. `name` decides the colors and where the sun is,
@@ -448,8 +492,12 @@ impl ForgeBackend for FakeForge {
                     description: std::mem::take(&mut said.full.description),
                     threads: std::mem::take(&mut said.full.threads),
                     remarks: std::mem::take(&mut said.full.remarks),
+                    queue: said.full.queue.take(),
                     ..unsaid(pull.clone())
                 };
+                if said.full.queued().is_some() {
+                    said.full.follow_state();
+                }
             }
             said.full.stack = pulls.stack_of(number);
             return Ok(with_those_under(said.full.clone()));
@@ -603,7 +651,24 @@ impl ForgeBackend for FakeForge {
     fn change_state(&self, pull: &ForgeId, change: StateChange) -> Result<()> {
         let unanswered = self.refuse_write()?;
         let mut pulls = self.pulls.lock().expect("not poisoned");
-        pulls.change(pull, change)?;
+        let number = pulls.find(pull)?.number;
+        let stack = pulls.stack_of(number);
+        if change != StateChange::LeaveQueue {
+            pulls.change(pull, change)?;
+        }
+        drop(pulls);
+        match change {
+            StateChange::LeaveQueue => {
+                ensure!(self.take_out(&[number]), "it isn't in the queue");
+                self.take_out(&Vec::from_iter(stack.iter().map(|it| it.number)));
+            }
+            StateChange::Close => {
+                let above = stack.iter().map(|it| it.number);
+                let above = above.skip_while(|it| *it != number).skip(1);
+                self.take_out(&Vec::from_iter(above.chain([number])));
+            }
+            _ => {}
+        }
         unanswered.map_or(Ok(()), |problem| Err(problem.into()))
     }
 
@@ -621,16 +686,11 @@ impl ForgeBackend for FakeForge {
         if full.pull.state != PullRequestState::Merged {
             let started = self.merging_by.lock().expect("not poisoned").take();
             method = Some(started.unwrap_or(merge.method));
-            let now = full.merge_plan(full.pull.head_commit.clone());
-            ensure!(now.commit == plan.commit, WriteProblem::NewerCommits);
-            ensure!(now == *plan, WriteProblem::MergesOtherwise);
+            can_merge(&full, plan)?;
+            ensure!(full.queue.is_none(), "it has to go through the queue");
             ensure!(
                 full.ways.iter().any(|way| way.method == merge.method),
                 "this repository doesn't merge like that"
-            );
-            ensure!(
-                matches!(full.mergeable, Some(Mergeable::Ready | Mergeable::Unknown)),
-                "it can't merge yet"
             );
             self.pulls.lock().expect("not poisoned").merge(number);
             self.pull_request(repository, number)?;
@@ -647,6 +707,27 @@ impl ForgeBackend for FakeForge {
             merges.push((number, merge.clone()));
         }
         unanswered.map_or(Ok(method), |problem| Err(problem.into()))
+    }
+
+    fn enqueue(&self, repository: &ForgeRepository, plan: &MergePlan) -> Result<()> {
+        let number = plan.number;
+        let unanswered = self.refuse_write()?;
+        let full = self.pull_request(repository, number);
+        let full = full.map_err(|_| WriteProblem::Gone)?;
+        if full.queued().is_none() {
+            can_merge(&full, plan)?;
+            ensure!(full.queue.is_some(), "it has no queue to go through");
+            for (at, &number) in plan.under.iter().chain([&number]).enumerate() {
+                self.pull_request(repository, number)?;
+                self.change(number, |full| {
+                    full.enqueue();
+                    let queue = full.queue.as_mut().expect("its base has one");
+                    let place = queue.place.as_mut().expect("it was just added");
+                    place.position = Some(at + 1);
+                });
+            }
+        }
+        unanswered.map_or(Ok(()), |problem| Err(problem.into()))
     }
 
     fn send_review(&self, pull: &ForgeId, _: &str, review: &NewReview) -> Result<()> {

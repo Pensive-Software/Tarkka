@@ -15,6 +15,7 @@ use serde_json::json;
 use crate::{
     api::{Api, MissingScope},
     merge::{self, ALLOWED, AllowedAnswer, MESSAGES, MessagesAnswer, RULES, RulesAnswer},
+    merge_queue::{self, IN_QUEUE, InQueueAnswer, QUEUE, QueueAnswer},
     mergeable::{self, InStackAnswer, MergeStateAnswer, Own, ReviewDecisionAnswer, STATE},
     pages::{NodesAnswer, PageAnswer, Paged},
     pull::{
@@ -47,7 +48,10 @@ struct PullRequestAnswer {
     pull: PullRequestSummaryAnswer,
     whole_stack: Option<StackAnswer<InStackAnswer>>,
     merge_state_status: MergeStateAnswer,
-    is_merge_queue_enabled: bool,
+    #[serde(flatten)]
+    queue: QueueAnswer,
+    #[serde(flatten)]
+    in_queue: InQueueAnswer,
     #[serde(flatten)]
     rules: RulesAnswer,
     #[serde(flatten)]
@@ -225,7 +229,7 @@ fn read_with(
             repository(owner: $owner, name: $name) {{
                 viewerPermission {ALLOWED}
                 pullRequest(number: $number) {{
-                    {} {} {STATE} reviewDecision isMergeQueueEnabled {RULES} {MESSAGES}
+                    {} {} {STATE} reviewDecision {QUEUE} {IN_QUEUE} {RULES} {MESSAGES}
                     mergedAt mergedBy {{ __typename login avatarUrl(size: 80) }}
                     viewerCanUpdate viewerCanClose viewerCanReopen
                     body {NEWEST_COMMITS} {} {} {} {}
@@ -251,33 +255,35 @@ fn read_with(
     let (pull, checks) = full.pull.read(api, Some(number))?;
     let stack = full.whole_stack.into_iter().flat_map(StackAnswer::in_order);
     let (mut states, mut rules) = (HashMap::new(), HashMap::new());
+    let mut queues = HashMap::new();
     let stack: Vec<_> = stack
         .map(|stacked| {
             let pull = stacked.brief.read();
             states.insert(pull.number, stacked.merge_state_status);
             rules.insert(pull.number, stacked.rules);
+            queues.insert(pull.number, stacked.queue);
             pull
         })
         .collect();
     let lowest = merging_before(&stack, number).next();
     let rules = lowest.and_then(|lowest| rules.remove(&lowest.number));
+    let queue = lowest.and_then(|lowest| queues.get(&lowest.number));
+    let queue = merge_queue::read(queue.unwrap_or(&full.queue), full.in_queue, &about.me);
+    let is_queued = queue.as_ref().is_some_and(|queue| queue.place.is_some());
     let own = Own {
         state: full.merge_state_status,
         decision: full.review_decision,
         checks: &checks,
     };
-    // It would go into the queue, which isn't shown yet.
-    let may_merge = may_merge && !full.is_merge_queue_enabled;
     let ways = merge::ways(
         &about.repository.allowed,
         rules.unwrap_or(full.rules),
         full.messages,
     );
-    let mergeable = (may_merge && pull.is_up_for_review()).then(|| {
+    let has_way = queue.is_some() || !ways.is_empty();
+    let mergeable = (may_merge && pull.is_up_for_review() && !is_queued).then(|| {
         match mergeable::mergeable(api, repository, &pull, &own, &stack, &states) {
-            Mergeable::Ready | Mergeable::Unknown if ways.is_empty() => {
-                Mergeable::Blocked(Block::NoWay)
-            }
+            Mergeable::Ready | Mergeable::Unknown if !has_way => Mergeable::Blocked(Block::NoWay),
             mergeable => mergeable,
         }
     });
@@ -315,16 +321,18 @@ fn read_with(
         remarks,
         stack,
         mergeable,
+        queue,
         ways,
         merged: full.merged_at.map(|at| MergedBy {
             name: login(full.merged_by).into(),
             at: at.into(),
         }),
-        can: (StateChange::open_to(&pull).iter().copied())
+        can: (StateChange::open_to(&pull, is_queued).iter().copied())
             .filter(|change| match change {
                 StateChange::MarkReady | StateChange::ConvertToDraft => full.viewer_can_update,
                 StateChange::Close => full.viewer_can_close,
                 StateChange::Reopen => full.viewer_can_reopen,
+                StateChange::LeaveQueue => may_merge,
             })
             .collect(),
         pull,

@@ -1,7 +1,7 @@
 use gpui::{TestAppContext, size};
 use model::{
-    Block, CommitOnForge, ForgeBackend as _, ForgeProblem, MergeMethod, Mergeable, PullRequest,
-    PullRequestLists, PullRequestState, PullRequests, StateChange, WriteProblem,
+    Block, CommitOnForge, ForgeBackend as _, ForgeProblem, MergeMethod, MergeQueue, Mergeable,
+    PullRequest, PullRequestLists, PullRequestState, PullRequests, StateChange, WriteProblem,
     fixtures::{FailingRead, pull_requests, reading},
 };
 
@@ -400,4 +400,70 @@ fn with_no_way_to_merge_the_form_only_says_why(cx: &mut TestAppContext) {
     page.press(&secondary("enter"));
     page.press("escape");
     assert!(!page.has("merge-form") && !page.has("not-changed"));
+}
+
+fn with_queue(full: &mut PullRequest) {
+    full.queue = Some(MergeQueue::default());
+}
+
+#[gpui::test]
+fn the_queue_takes_it_without_a_method_or_a_message_and_gives_it_back(cx: &mut TestAppContext) {
+    let mut page = Shown::with(with_queue, cx);
+    page.press("m");
+    assert!(!page.has("segment:Squash") && !page.has("message:Title"));
+    page.press(&secondary("enter"));
+    assert!(page.has("stands:In the merge queue") && !page.has("merge-form"));
+    assert!(page.read_there().queued().is_some());
+    assert_eq!(page.merged(), None);
+    page.press("m");
+    assert!(!page.has("merge-form"), "it's in there already");
+    page.click("button:Leave the queue");
+    assert!(page.has("stands:Ready to merge") && page.has("button:Merge"));
+}
+
+#[gpui::test]
+fn the_form_for_the_queue_has_the_keyboard_until_it_s_put_away(cx: &mut TestAppContext) {
+    let mut page = Shown::with(with_queue, cx);
+    page.press("m");
+    page.press("tab escape");
+    assert!(!page.has("merge-form"));
+    page.press("?");
+    assert!(page.has("key-list"));
+}
+
+#[gpui::test]
+fn one_the_queue_didn_t_take_says_why_in_the_form(cx: &mut TestAppContext) {
+    let mut page = Shown::with(with_queue, cx);
+    page.forge.fail_writes(Some(WriteProblem::Unanswered));
+    page.forge.lose_writes();
+    page.press("m");
+    page.press(&secondary("enter"));
+    assert!(page.has("button:Try again") && !page.has("not-changed"));
+    page.press("escape");
+    assert!(page.has("not-changed"));
+}
+
+/// One with a rule against each way still goes through its queue.
+#[gpui::test]
+fn the_queue_needs_no_way_to_merge(cx: &mut TestAppContext) {
+    let no_ways = |full: &mut PullRequest| {
+        with_queue(full);
+        full.ways.clear();
+    };
+    let mut page = Shown::with(no_ways, cx);
+    page.click("button:Merge");
+    page.press(&secondary("enter"));
+    assert!(page.has("stands:In the merge queue"));
+}
+
+#[gpui::test]
+fn it_only_goes_the_way_the_form_said(cx: &mut TestAppContext) {
+    let mut page = Shown::new(cx);
+    page.press("m");
+    page.forge.add_queue(&page.repository, page.pull.number);
+    page.press(&secondary("enter"));
+    assert_eq!(page.merged(), None);
+    assert!(page.has("button:Try again") && !page.has("message:Title"));
+    page.press(&secondary("enter"));
+    assert!(page.has("stands:In the merge queue"));
 }

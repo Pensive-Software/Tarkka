@@ -14,6 +14,8 @@ use crate::{
     text_area::text_area,
 };
 
+const MUTED: ColorRole = |colors| colors.text_muted;
+
 /// The parts of the message of the commit it makes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MessagePart {
@@ -25,6 +27,7 @@ pub enum MessagePart {
 pub struct MergeForm {
     id: ElementId,
     title: SharedString,
+    queue: Option<SharedString>,
     makes: Option<SharedString>,
     room: Size<Pixels>,
     methods: Vec<[&'static str; 2]>,
@@ -57,6 +60,7 @@ impl MergeForm {
         Self {
             id: id.into(),
             title: title.into(),
+            queue: None,
             makes: None,
             room,
             methods: Vec::new(),
@@ -75,6 +79,12 @@ impl MergeForm {
             on_cancel: None,
             on_merge: None,
         }
+    }
+
+    /// Says which merge queue it goes through. That comes first, so a short window shows it.
+    pub fn queue(mut self, queue: Option<impl Into<SharedString>>) -> Self {
+        self.queue = queue.map(Into::into);
+        self
     }
 
     /// Says which commits its base gets.
@@ -194,16 +204,15 @@ impl MergeForm {
     }
 
     fn lines(&self) -> Vec<FormLine> {
-        let muted: ColorRole = |colors| colors.text_muted;
         let failed: ColorRole = |colors| colors.diff_removed;
         let makes = self.makes.clone();
-        let makes = makes.map(|text| FormLine::new(IconName::GitMerge, muted, text));
+        let makes = makes.map(|text| FormLine::new(IconName::GitMerge, MUTED, text));
         let unsent = match self.unsent {
             0 => None,
             1 => Some("1 comment you haven't sent stays unsent".into()),
             count => Some(format!("{count} comments you haven't sent stay unsent")),
         };
-        let unsent = unsent.map(|text| FormLine::new(IconName::MessageSquare, muted, text));
+        let unsent = unsent.map(|text| FormLine::new(IconName::MessageSquare, MUTED, text));
         let pushed = self.pushed.as_ref().map(|(pushed, show)| {
             FormLine::unseen_commits(pushed).button(show, &self.on_show_commits)
         });
@@ -246,6 +255,8 @@ impl RenderOnce for MergeForm {
         let stuck = self.blocked.is_some() || self.pushed.is_some();
         let methods = self.method_control(window);
         let lines = self.lines();
+        let queue = self.queue.take();
+        let queue = queue.map(|text| FormLine::new(IconName::GitMerge, MUTED, text).draw(cx));
         let density = cx.density();
         let pulls = std::mem::take(&mut self.pulls);
         let pulls = (pulls.len() > 1).then(|| {
@@ -289,6 +300,7 @@ impl RenderOnce for MergeForm {
         let merge = clicks(merge, self.on_merge);
         FormPanel::new(self.id, "merge-form", self.title, self.room)
             .stuck(stuck || self.failed.is_some())
+            .children(queue)
             .children(methods)
             .children(pulls)
             .children(message)

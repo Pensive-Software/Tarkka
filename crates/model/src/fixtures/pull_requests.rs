@@ -648,11 +648,12 @@ pub fn unsaid(pull: PullRequestSummary) -> PullRequest {
         threads: Vec::new(),
         remarks: Vec::new(),
         stack: Vec::new(),
-        can: StateChange::open_to(&pull).to_vec(),
+        can: StateChange::open_to(&pull, false).to_vec(),
         mergeable: (pull.is_up_for_review()).then_some(match pull.conflicts {
             true => Mergeable::Blocked(Block::Conflicts),
             false => Mergeable::Ready,
         }),
+        queue: None,
         ways: vec![
             Merge {
                 method: MergeMethod::Squash,

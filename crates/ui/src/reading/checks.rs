@@ -64,7 +64,7 @@ fn summary(counts: Checks) -> Option<String> {
     })
 }
 
-fn icon(id: impl Into<ElementId>, state: CheckState, cx: &App) -> AnyElement {
+pub(super) fn check_icon(id: impl Into<ElementId>, state: CheckState, cx: &App) -> AnyElement {
     let colors = &cx.theme().colors;
     match state {
         CheckState::Running => Spinner::new(id)
@@ -124,7 +124,7 @@ impl ReadingView {
                 div()
                     .debug_selector(|| "checks-mark".into())
                     .flex_none()
-                    .child(icon("checks-running", state, cx)),
+                    .child(check_icon("checks-running", state, cx)),
             )
             .child(div().debug_selector(|| "checks-text".into()).child(summary))
             .child(arrow(list.open, cx))
@@ -237,7 +237,7 @@ impl ReadingView {
             .id(("check", at))
             .debug_selector(|| format!("check:{}", check.name))
             .tooltip(text_tooltip(format!("{}: {how}", check.name).into()))
-            .child(icon(("check-running", at), check.state, cx))
+            .child(check_icon(("check-running", at), check.state, cx))
             .child(name.text_color(colors.text_strong));
         let row = match place {
             Place::Beside => row,

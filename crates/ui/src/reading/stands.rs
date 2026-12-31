@@ -3,16 +3,20 @@
 use std::time::SystemTime;
 
 use model::{
-    Block, Mergeable, PullRequest, PullRequestState, PullRequestSummary, UnderBlock, merging_before,
+    Block, Mergeable, PullRequest, PullRequestState, PullRequestSummary, QueuePlace, UnderBlock,
+    merging_before,
 };
 
-use crate::age::ago;
+use crate::age::{about, ago};
 
 /// More pull requests than this are counted instead of named.
 const MOST_NAMED: usize = 3;
 
 /// Such as "Merged", with what that word leaves out.
 pub(super) fn stands(full: &PullRequest, now: SystemTime) -> (&'static str, Option<String>) {
+    if let Some(place) = full.queued() {
+        return ("In the merge queue", in_queue(place));
+    }
     match (full.pull.state, full.mergeable) {
         (PullRequestState::Merged, _) => ("Merged", merged(full, now)),
         (PullRequestState::Closed, _) => ("Closed", Some("Not merged".into())),
@@ -25,6 +29,28 @@ pub(super) fn stands(full: &PullRequest, now: SystemTime) -> (&'static str, Opti
         (_, Some(Mergeable::Ready)) => ("Ready to merge", ready(full)),
         (_, Some(Mergeable::Blocked(block))) => ("Can't merge yet", Some(why_blocked(block, full))),
     }
+}
+
+/// Such as "1st, checks running, about 4 minutes left".
+fn in_queue(place: QueuePlace) -> Option<String> {
+    let parts = [
+        place.position.map(ordinal),
+        place.checking.then(|| "checks running".into()),
+        place.left.map(|left| format!("{} left", about(left))),
+    ];
+    let parts: Vec<_> = parts.into_iter().flatten().collect();
+    (!parts.is_empty()).then(|| parts.join(", "))
+}
+
+fn ordinal(number: usize) -> String {
+    let ending = match (number % 100, number % 10) {
+        (11..=13, _) => "th",
+        (_, 1) => "st",
+        (_, 2) => "nd",
+        (_, 3) => "rd",
+        _ => "th",
+    };
+    format!("{number}{ending}")
 }
 
 fn merged(full: &PullRequest, now: SystemTime) -> Option<String> {
@@ -75,14 +101,27 @@ pub(super) fn why_blocked(block: Block, full: &PullRequest) -> String {
     }
 }
 
-/// The open ones that can't merge before it does, such as "#421 and #424".
+/// The open ones above it in its stack, such as "#421 and #424".
 pub(super) fn above(full: &PullRequest) -> Option<String> {
     let mut stack = full.stack.iter();
     stack.find(|it| it.number == full.pull.number)?;
-    let above = stack.filter(|it| it.state == PullRequestState::Open);
-    let above: Vec<_> = above.collect();
-    let count = |count| format!("The {count} above it in its stack");
-    (!above.is_empty()).then(|| named(&above, count))
+    named_if_open(stack, |count| format!("The {count} above it in its stack"))
+}
+
+/// The other open ones in its stack. Drafts are among them, since they can be in the merge queue.
+pub(super) fn others(full: &PullRequest) -> Option<String> {
+    let others = (full.stack.iter()).filter(|it| it.number != full.pull.number);
+    named_if_open(others, |count| format!("The {count} others in its stack"))
+}
+
+fn named_if_open<'a>(
+    pulls: impl Iterator<Item = &'a PullRequestSummary>,
+    count: impl FnOnce(usize) -> String,
+) -> Option<String> {
+    let open: Vec<_> = pulls
+        .filter(|it| it.state == PullRequestState::Open)
+        .collect();
+    (!open.is_empty()).then(|| named(&open, count))
 }
 
 fn named(pulls: &[&PullRequestSummary], count: impl FnOnce(usize) -> String) -> String {

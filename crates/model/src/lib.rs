@@ -21,6 +21,7 @@ mod git_problem;
 mod language_server;
 mod live_pull_request;
 mod load;
+mod merge_queue;
 mod merging;
 mod notice;
 mod notices;
@@ -82,6 +83,7 @@ pub use live_pull_request::{
     LivePullRequest, NotSaved, OnPage, PendingComment, PendingId, ReviewSent, SAVE_AGAIN_AFTER,
 };
 pub use load::{Load, ReadError};
+pub use merge_queue::{MergeQueue, QueuePlace};
 pub use merging::{
     Block, Merge, MergeMethod, MergePlan, Mergeable, MergedBy, UnderBlock, merging_before,
 };

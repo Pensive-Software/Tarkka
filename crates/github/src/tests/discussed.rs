@@ -22,7 +22,7 @@ fn nodes(page: &mut Value) -> Vec<Value> {
     nodes
 }
 
-fn failed(kind: &str, message: &str) -> Value {
+pub(super) fn failed(kind: &str, message: &str) -> Value {
     json!({ "data": { "changed": null }, "errors": [{ "type": kind, "message": message }] })
 }
 

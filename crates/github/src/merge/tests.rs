@@ -4,25 +4,18 @@ use model::{ForgeBackend, TokenSource};
 use serde_json::Value;
 
 use super::*;
-use crate::test_support::{api, github_with, ok};
+use crate::{
+    GitHub,
+    test_support::{api, github_with, ok},
+};
 
 const HEADLINE: &str = "Ring the bell at noon (#12)";
 
-/// As [`merging_when`], where nothing is under it.
+/// Merges number 12 the way `way` says, where nothing is under it, as [`asking`] has it.
 fn merging(started: Reply, going: &[Reply], way: Merge) -> Result<Option<MergeMethod>> {
     merging_when(before(Value::Null), &[], started, going, way)
 }
 
-/// What's read of number 12 right before it merges.
-fn before(stack: Value) -> Value {
-    json!({
-        "number": 12, "state": "OPEN", "isDraft": false, "baseRefName": "main", "stack": stack,
-    })
-}
-
-/// Merges number 12 and those `under` it on a GitHub that says `pull` of it right before. There, the
-/// repository was renamed since it was found. It answers the first request with `started`, and then
-/// each time it's asked how that goes with the next of `going`, the last again and again.
 fn merging_when(
     pull: Value,
     under: &[usize],
@@ -30,7 +23,58 @@ fn merging_when(
     going: &[Reply],
     way: Merge,
 ) -> Result<Option<MergeMethod>> {
-    let (going, sent) = (going.to_vec(), way.clone());
+    let expected = match way.method {
+        MergeMethod::Rebase => json!({ "merge_method": "rebase", "merge_action": "direct_merge" }),
+        _ if way.title.is_empty() => json!({
+            "merge_method": "squash", "merge_action": "direct_merge", "commit_message": "",
+        }),
+        _ => json!({
+            "merge_method": "squash", "merge_action": "direct_merge",
+            "commit_title": HEADLINE, "commit_message": "",
+        }),
+    };
+    asking(
+        pull,
+        under,
+        started,
+        going,
+        expected,
+        |github, repository, plan| github.merge(repository, plan, &way),
+    )
+}
+
+/// What's read of number 12 right before it merges.
+fn before(stack: Value) -> Value {
+    json!({
+        "number": 12, "state": "OPEN", "isDraft": false, "baseRefName": "main",
+        "isMergeQueueEnabled": false, "stack": stack,
+    })
+}
+
+/// The same when `stack` is what was read of its stack, the first to merge first.
+fn before_in(stack: &[Value]) -> Value {
+    let entries = stack.iter().enumerate();
+    let entries: Vec<_> = entries
+        .map(|(at, pull)| json!({ "position": at + 1, "pullRequest": pull }))
+        .collect();
+    before(json!({ "entries": { "nodes": entries } }))
+}
+
+/// Has `ask` ask about number 12 and those `under` it on a GitHub that says `pull` of it right before.
+/// There, the repository was renamed since it was found. It answers the first request, which has to be
+/// `expected` for the newest commit, with `started`. Then it answers each time it's asked how that
+/// goes with the next of `going`, the last again and again.
+fn asking<T>(
+    pull: Value,
+    under: &[usize],
+    started: Reply,
+    going: &[Reply],
+    mut expected: Value,
+    ask: impl FnOnce(&GitHub, &ForgeRepository, &MergePlan) -> Result<T>,
+) -> Result<T> {
+    let going = going.to_vec();
+    let queue = expected["merge_action"] == "merge_queue";
+    expected["sha"] = "bead".into();
     let asked = Mutex::new(0);
     let api = api(move |request| match request {
         Request::Query(body) => {
@@ -49,19 +93,6 @@ fn merging_when(
         Request::Put(path, input) => {
             assert_eq!(path, "repos/harbor/boats/pulls/12/merge-async");
             let input: Value = serde_json::from_str(&input)?;
-            let expected = match sent.method {
-                MergeMethod::Rebase => json!({
-                    "merge_method": "rebase", "sha": "bead", "merge_action": "direct_merge",
-                }),
-                _ if sent.title.is_empty() => json!({
-                    "merge_method": "squash", "sha": "bead", "merge_action": "direct_merge",
-                    "commit_message": "",
-                }),
-                _ => json!({
-                    "merge_method": "squash", "sha": "bead", "merge_action": "direct_merge",
-                    "commit_title": HEADLINE, "commit_message": "",
-                }),
-            };
             assert_eq!(input, expected);
             Ok(started.clone())
         }
@@ -73,8 +104,9 @@ fn merging_when(
         commit: "bead".into(),
         target: "main".into(),
         under: under.to_vec(),
+        queue,
     };
-    github.merge(&repository, &plan, &way)
+    ask(&github, &repository, &plan)
 }
 
 fn way(method: MergeMethod) -> Merge {
@@ -100,6 +132,10 @@ fn pending() -> Reply {
 
 fn merged() -> Reply {
     ok(json!({ "status": "merged", "details": {} }))
+}
+
+fn queued() -> Reply {
+    ok(json!({ "status": "enqueued", "details": {} }))
 }
 
 fn failed(message: &str) -> Value {
@@ -171,8 +207,7 @@ fn a_limit_ends_the_wait_and_it_may_have_merged() {
 
 #[test]
 fn one_that_only_got_into_the_merge_queue_hasn_t_merged() {
-    let queued = ok(json!({ "status": "enqueued", "details": {} }));
-    merging(pending(), &[queued], squash()).unwrap_err();
+    merging(pending(), &[queued()], squash()).unwrap_err();
 }
 
 /// GitHub refused each like this on 2026-12-29.
@@ -219,15 +254,10 @@ fn one_that_merged_already_isn_t_asked_for_again() {
 
 #[test]
 fn a_stack_that_isn_t_as_shown_doesn_t_merge() {
-    let under = |state: &str, draft: bool| json!({ "number": 9, "state": state, "isDraft": draft, "baseRefName": "main" });
+    let under = |state: &str, draft: bool| json!({ "number": 9, "state": state, "isDraft": draft, "baseRefName": "main", "isMergeQueueEnabled": false });
     let own = before(Value::Null);
     let merge = |stack: &[Value], shown: &[usize]| {
-        let entries = stack.iter().enumerate();
-        let entries: Vec<_> = entries
-            .map(|(at, pull)| json!({ "position": at + 1, "pullRequest": pull }))
-            .collect();
-        let pull = before(json!({ "entries": { "nodes": entries } }));
-        merging_when(pull, shown, pending(), &[merged()], squash())
+        merging_when(before_in(stack), shown, pending(), &[merged()], squash())
     };
     let open = under("OPEN", false);
     merge(&[open.clone(), own.clone()], &[9]).unwrap();
@@ -240,6 +270,42 @@ fn a_stack_that_isn_t_as_shown_doesn_t_merge() {
         (vec![open], &[]),
     ] {
         let error = merge(&stack, shown).unwrap_err();
+        assert_eq!(error.downcast_ref(), Some(&WriteProblem::MergesOtherwise));
+    }
+}
+
+/// Merging right away instead would go past the queue.
+#[test]
+fn a_queued_one_is_done_once_it_s_in_the_queue() {
+    let enqueue = |end| {
+        let mut pull = before(Value::Null);
+        pull["isMergeQueueEnabled"] = true.into();
+        enqueuing(pull, &[], &[pending(), end])
+    };
+    enqueue(queued()).unwrap();
+    enqueue(merged()).unwrap();
+    enqueue(ok(failed("It has a conflict."))).unwrap_err();
+}
+
+fn enqueuing(pull: Value, under: &[usize], going: &[Reply]) -> Result<()> {
+    let expected = json!({ "merge_action": "merge_queue" });
+    asking(pull, under, pending(), going, expected, GitHub::enqueue)
+}
+
+/// The queue is that of the lowest one, whose base is the branch they all end up on.
+#[test]
+fn a_queue_that_was_turned_on_or_off_since_is_not_what_was_shown() {
+    let on = |queue: bool| {
+        let mut lowest = before(Value::Null);
+        lowest["number"] = 9.into();
+        lowest["isMergeQueueEnabled"] = queue.into();
+        before_in(&[lowest, before(Value::Null)])
+    };
+    merging_when(on(false), &[9], pending(), &[merged()], squash()).unwrap();
+    enqueuing(on(true), &[9], &[queued()]).unwrap();
+    let turned_on = merging_when(on(true), &[9], pending(), &[merged()], squash());
+    let turned_off = enqueuing(on(false), &[9], &[queued()]);
+    for error in [turned_on.unwrap_err(), turned_off.unwrap_err()] {
         assert_eq!(error.downcast_ref(), Some(&WriteProblem::MergesOtherwise));
     }
 }

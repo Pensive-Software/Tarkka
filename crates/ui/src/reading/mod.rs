@@ -256,7 +256,7 @@ pub(crate) struct ReadingView {
     writing: Option<Writing>,
     dropped: Dropped,
     more: Popover<standing::More>,
-    closing: Popover<standing::Closing>,
+    confirm: Popover<standing::Confirm>,
     focus_handle: FocusHandle,
     _find: Subscription,
 }
@@ -324,7 +324,7 @@ impl ReadingView {
             writing: None,
             dropped: Dropped::default(),
             more: Popover::default(),
-            closing: Popover::default(),
+            confirm: Popover::default(),
             focus_handle: cx.focus_handle(),
             _find: typed,
         };
@@ -437,8 +437,8 @@ impl Focusable for ReadingView {
 impl Render for ReadingView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.follow_documents(cx);
-        self.follow_closing(window, cx);
-        self.follow_merging(cx);
+        self.follow_confirm(window, cx);
+        self.follow_merging(window, cx);
         self.fold_list(window, cx);
         if let Some(was) = self.put_away.take()
             && was.contains_focused(window, cx)
@@ -506,7 +506,7 @@ impl Render for ReadingView {
             .child(title)
             .children(under_title)
             .child(content)
-            .children(self.closing_dialog(window, cx))
+            .children(self.confirm_dialog(window, cx))
     }
 }
 

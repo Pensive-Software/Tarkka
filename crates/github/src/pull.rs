@@ -14,6 +14,7 @@ use crate::{
     api::Api,
     checks::{self, RollupAnswer},
     merge::RULES,
+    merge_queue::QUEUE,
     mergeable::STATE,
     pages::NodesAnswer,
 };
@@ -159,7 +160,7 @@ pub(crate) fn stack_of(stacked: &str) -> String {
 
 /// What to read of everything in its stack, for a [`StackAnswer`] of [`crate::mergeable::InStackAnswer`].
 pub(crate) fn whole_stack() -> String {
-    let stacked = format!("{} {STATE} {RULES}", brief_fields());
+    let stacked = format!("{} {STATE} {QUEUE} {RULES}", brief_fields());
     format!("wholeStack: {}", stack_of(&stacked))
 }
 

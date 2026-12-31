@@ -1,10 +1,10 @@
 //! Writes on a pull request: comments, replies, and the review they're sent with. Also makes it a
-//! draft, closes it, or takes that back.
+//! draft, closes it, or takes that back, and takes it out of the merge queue.
 //!
 //! GitHub keeps comments that aren't sent in a pending review, one for each person and pull request.
 //! It starts one by itself for the first comment, and drops it with the last unless it has a summary.
 
-use anyhow::{Context as _, Result, bail};
+use anyhow::{Context as _, Result, bail, ensure};
 use model::{
     DiffLine, ForgeId, NewComment, NewReview, ReviewComment, ReviewThread, StateChange, Verdict,
     WriteProblem,
@@ -16,6 +16,7 @@ use crate::{
     api::{Api, perhaps_changed},
     full::{ReviewCommentAnswer, ReviewThreadAnswer, comment_fields, thread_fields},
     pages::NodesAnswer,
+    pull::{StackAnswer, stack_of},
 };
 
 /// GitHub's documentation doesn't say, so this is what it took when tried. Its diffs show as many
@@ -227,13 +228,52 @@ pub(crate) fn send_review(
 }
 
 pub(crate) fn change_state(api: &Api, pull: &ForgeId, to: StateChange) -> Result<()> {
-    let mutation = match to {
-        StateChange::MarkReady => "markPullRequestReadyForReview",
-        StateChange::ConvertToDraft => "convertPullRequestToDraft",
-        StateChange::Close => "closePullRequest",
-        StateChange::Reopen => "reopenPullRequest",
+    let (mutation, id) = match to {
+        StateChange::LeaveQueue => return leave_queue(api, pull),
+        StateChange::MarkReady => ("markPullRequestReadyForReview", "pullRequestId"),
+        StateChange::ConvertToDraft => ("convertPullRequestToDraft", "pullRequestId"),
+        StateChange::Close => ("closePullRequest", "pullRequestId"),
+        StateChange::Reopen => ("reopenPullRequest", "pullRequestId"),
     };
-    change(api, mutation, json!({ "pullRequestId": pull.0 }))
+    change(api, mutation, json!({ id: pull.0 }))
+}
+
+/// GitHub only takes the lowest one of a stack out of the queue, and all those above it with it. For
+/// another one it says that the branch it's based on has no queue.
+fn leave_queue(api: &Api, pull: &ForgeId) -> Result<()> {
+    #[derive(Deserialize)]
+    struct PullAnswer {
+        /// `None` once it was deleted.
+        node: Option<InStackAnswer>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct InStackAnswer {
+        merge_queue_entry: Option<IgnoredAny>,
+        stack: Option<StackAnswer<QueuedAnswer>>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct QueuedAnswer {
+        id: String,
+        merge_queue_entry: Option<IgnoredAny>,
+    }
+    const ENTRY: &str = "mergeQueueEntry { id }";
+    let stack = stack_of(&format!("id {ENTRY}"));
+    let query = format!(
+        "query Queued($id: ID!) {{ node(id: $id) {{ ... on PullRequest {{ {ENTRY} {stack} }} }} }}"
+    );
+    let answer: PullAnswer = api.ask(&query, json!({ "id": pull.0 }))?;
+    let own = answer.node.context(WriteProblem::Gone)?;
+    let mut stack = own.stack.into_iter().flat_map(StackAnswer::in_order);
+    let lowest = stack.find(|it| it.merge_queue_entry.is_some());
+    // One that was just added may not show it yet, so when none does, GitHub decides.
+    ensure!(
+        own.merge_queue_entry.is_some() || lowest.is_none(),
+        "it isn't in the merge queue, though others in its stack are"
+    );
+    let lowest = lowest.map_or(pull.0.clone(), |it| it.id);
+    change(api, "dequeuePullRequest", json!({ "id": lowest }))
 }
 
 fn start_review(api: &Api, pull: &ForgeId) -> Result<String> {

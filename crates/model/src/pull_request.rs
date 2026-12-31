@@ -10,7 +10,10 @@ use std::{
 
 use gpui::SharedString;
 
-use crate::{Merge, MergePlan, Mergeable, MergedBy, Remark, ReviewThread, merging_before};
+use crate::{
+    Merge, MergePlan, MergeQueue, Mergeable, MergedBy, QueuePlace, Remark, ReviewThread,
+    merging_before,
+};
 
 /// What a forge calls one of its things, such as a comment. Only its backend can read it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -72,12 +75,19 @@ pub enum StateChange {
     ConvertToDraft,
     Close,
     Reopen,
+    /// Everything in its stack leaves with it.
+    LeaveQueue,
 }
 
 impl StateChange {
-    /// Those that would change something about `pull`, whether or not the person may.
-    pub fn open_to(pull: &PullRequestSummary) -> &'static [Self] {
+    /// Those that would change something about `pull`, whether or not the person may. `queued` is
+    /// whether it's in the merge queue, which would merge a draft all the same.
+    pub fn open_to(pull: &PullRequestSummary, queued: bool) -> &'static [Self] {
         match pull.state {
+            PullRequestState::Open if queued && pull.draft => {
+                &[Self::LeaveQueue, Self::MarkReady, Self::Close]
+            }
+            PullRequestState::Open if queued => &[Self::LeaveQueue, Self::Close],
             PullRequestState::Open if pull.draft => &[Self::MarkReady, Self::Close],
             PullRequestState::Open => &[Self::ConvertToDraft, Self::Close],
             PullRequestState::Merged => &[],
@@ -235,6 +245,7 @@ impl PullRequestSummary {
             StateChange::ConvertToDraft => self.draft = true,
             StateChange::Close => self.state = PullRequestState::Closed,
             StateChange::Reopen => self.state = PullRequestState::Open,
+            StateChange::LeaveQueue => {}
         }
     }
 
@@ -265,8 +276,10 @@ pub struct PullRequest {
     pub stack: Vec<PullRequestSummary>,
     /// What the person may do to it as it is now.
     pub can: Vec<StateChange>,
-    /// `None` when it isn't up for review, or the person may not merge it.
+    /// `None` when it isn't up for review, it's in the merge queue, or the person may not merge it.
     pub mergeable: Option<Mergeable>,
+    /// `None` when it merges without one.
+    pub queue: Option<MergeQueue>,
     /// Each way its repository lets it merge, with the message its forge would write. The one the forge
     /// offers first comes first.
     pub ways: Vec<Merge>,
@@ -298,8 +311,23 @@ impl PullRequest {
         for pull in in_stack.chain([&mut self.pull]) {
             pull.change(change);
         }
-        self.can = StateChange::open_to(&self.pull).to_vec();
-        self.mergeable = self.pull.is_up_for_review().then_some(Mergeable::Unknown);
+        if let (StateChange::Close | StateChange::LeaveQueue, Some(queue)) =
+            (change, &mut self.queue)
+        {
+            queue.place = None;
+        }
+        let may_leave = self.can.contains(&StateChange::LeaveQueue);
+        self.follow_state();
+        if !may_leave {
+            self.can.retain(|&can| can != StateChange::LeaveQueue);
+        }
+    }
+
+    /// Has what may be done to it follow from its state and its place in the queue.
+    pub(crate) fn follow_state(&mut self) {
+        let queued = self.queued().is_some();
+        self.can = StateChange::open_to(&self.pull, queued).to_vec();
+        self.mergeable = (self.pull.is_up_for_review() && !queued).then_some(Mergeable::Unknown);
     }
 
     /// The branch its commits end up on. In a stack that's the base of the lowest one that hasn't
@@ -319,7 +347,22 @@ impl PullRequest {
             under: merging_before(&self.stack, number)
                 .map(|pull| pull.number)
                 .collect(),
+            queue: self.queue.is_some(),
         }
+    }
+
+    pub fn queued(&self) -> Option<QueuePlace> {
+        self.queue.as_ref()?.place
+    }
+
+    /// Has it as it is once the person added it to the merge queue.
+    pub(crate) fn enqueue(&mut self) {
+        let queue = self.queue.get_or_insert_default();
+        queue.place = Some(QueuePlace {
+            mine: true,
+            ..QueuePlace::default()
+        });
+        self.follow_state();
     }
 
     /// Has it as it is once the person merged it, with everything under it.

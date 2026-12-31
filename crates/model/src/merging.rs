@@ -77,6 +77,8 @@ pub struct MergePlan {
     pub target: SharedString,
     /// The numbers of those under it that merge with it, the first to merge first.
     pub under: Vec<usize>,
+    /// Whether it goes through a merge queue.
+    pub queue: bool,
 }
 
 /// Who merged a pull request, and when.

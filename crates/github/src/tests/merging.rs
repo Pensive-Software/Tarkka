@@ -1,8 +1,10 @@
 //! What GitHub says of a pull request and those under it, and what that comes to.
 
-use model::{MergedBy, UnderBlock};
+use std::time::Duration;
 
-use super::*;
+use model::{MergedBy, QueuePlace, UnderBlock};
+
+use super::{queued::entry, *};
 
 /// Number 3 and what's under it on an invented GitHub, for someone who may write.
 struct Asked {
@@ -191,10 +193,47 @@ fn someone_who_can_only_read_isn_t_told_about_merging() {
     assert_eq!(reader.mergeable(), None);
 }
 
+fn queue(seconds: u64) -> Value {
+    json!({
+        "isMergeQueueEnabled": true,
+        "mergeQueue": { "nextEntryEstimatedTimeToMerge": seconds },
+    })
+}
+
 #[test]
-fn one_that_would_go_into_a_queue_isn_t_told_about_merging() {
-    let queued = Asked::new("CLEAN").with(json!({ "isMergeQueueEnabled": true }));
-    assert_eq!(queued.mergeable(), None);
+fn a_stack_goes_through_the_queue_of_the_branch_it_ends_up_on() {
+    let merged = with(up(4, "CLEAN"), json!({ "state": "MERGED" }));
+    let lowest = with(up(1, "CLEAN"), queue(638));
+    let stacked = Asked::new("CLEAN").on(&[merged, lowest, up(2, "CLEAN")]);
+    let full = stacked.read();
+    let wait = full.queue.as_ref().and_then(|queue| queue.wait);
+    assert_eq!(wait, Some(Duration::from_secs(638)));
+    assert_eq!(full.mergeable, Some(Mergeable::Ready));
+    assert_eq!(Asked::new("CLEAN").read().queue, None);
+}
+
+#[test]
+fn anyone_sees_its_place_but_only_someone_who_may_merge_takes_it_out() {
+    let queued = |permission, state| Asked {
+        permission,
+        ..Asked::new("UNKNOWN").with(entry("noor", state))
+    };
+    let full = queued("READ", "AWAITING_CHECKS").read();
+    let place = QueuePlace {
+        position: Some(1),
+        checking: true,
+        left: Some(Duration::from_secs(323)),
+        mine: false,
+    };
+    assert_eq!(full.queued(), Some(place));
+    let leave = StateChange::LeaveQueue;
+    assert!(!full.can.contains(&leave));
+    for state in ["LOCKED", "MERGEABLE", "UNMERGEABLE"] {
+        assert!(!queued("READ", state).read().queued().unwrap().checking);
+    }
+    let full = queued("WRITE", "QUEUED").read();
+    assert!(!full.queued().unwrap().checking);
+    assert_eq!((full.can.first(), full.mergeable), (Some(&leave), None));
 }
 
 #[test]
@@ -235,7 +274,14 @@ fn only_ways_the_branch_it_ends_up_on_allows_are_offered() {
     );
     assert_eq!(ways(on(only.clone())), [MergeMethod::MergeCommit]);
     let none = json!([{ "type": "PULL_REQUEST", "parameters": { "allowedMergeMethods": [] } }]);
-    let none = on(base(false, none)).read();
+    let none = base(false, none);
+    let queued = on(with(none.clone(), queue(638)));
+    assert_eq!(
+        queued.mergeable(),
+        Some(Mergeable::Ready),
+        "the queue has its own"
+    );
+    let none = on(none).read();
     let blocked = Mergeable::Blocked(Block::NoWay);
     assert_eq!((none.ways, none.mergeable), (vec![], Some(blocked)));
 

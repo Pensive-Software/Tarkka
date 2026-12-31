@@ -13,6 +13,7 @@ mod find;
 mod full;
 mod list;
 mod merge;
+mod merge_queue;
 mod mergeable;
 mod pages;
 mod pictures;
@@ -137,6 +138,10 @@ impl ForgeBackend for GitHub {
         merge: &Merge,
     ) -> Result<Option<MergeMethod>> {
         merge::merge(&self.api, repository, plan, merge)
+    }
+
+    fn enqueue(&self, repository: &ForgeRepository, plan: &MergePlan) -> Result<()> {
+        merge::enqueue(&self.api, repository, plan)
     }
 }
 
