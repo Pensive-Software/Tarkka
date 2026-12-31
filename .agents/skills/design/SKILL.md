@@ -13,7 +13,8 @@ Sets up a design session whose boards use the app's own values. Boards are scree
 1. Read `docs/design.md` for the feel every draft aims for.
 2. Read the `theme` crate. It is the only source of colors, fonts and sizes.
 3. The session's topic comes with the invocation ($ARGUMENTS in Claude Code). If there is none, ask for one before making anything.
-4. Write `target/design/<topic>/tokens.css` from the crate. Git ignores `target/`.
+4. Look at how the app does it today, in its code and with `cargo mocks <filter>`. Say so if it already does part of what's asked, and draw what's new in the real screen.
+5. Write `target/design/<topic>/tokens.css` from the crate. Git ignores `target/`.
    - `--<field>` for each color role
    - `--font_<field>` for each font
    - a `[data-density="<preset in lower case>"]` block per density preset, with `--<field>` for its sizes and `--<role>_size`, `--<role>_line_height` and `--<role>_weight` for each text role. The default preset's block also matches `:root`.
@@ -21,23 +22,22 @@ Sets up a design session whose boards use the app's own values. Boards are scree
 
 ## Drafting
 
-- Draw each board as its own HTML file next to `tokens.css`. It links `tokens.css` and loads the theme's fonts from Google Fonts. One board per file keeps a change to one board from resending the others.
-- Boards use only the variables and classes in `tokens.css`. A value the crate doesn't have is a proposal, so label it on the board.
-- Draw screens at the window size the `tarkka` crate opens. The inline frame is 728px wide, so draw a 1:1 crop of the window around what the board is about, or the whole window with `zoom` and the scale written on the board.
-- Fit the crop to the frame. The frame is narrower in a side pane or on a phone, so a script sets the crop's `zoom` from the frame's width and its height to match, and the board writes the scale it's showing at.
-- When a board weighs a choice, make it one interactive board rather than a board per option. Each open question gets a row of chips with one chip per option, so the user flips between them on the same screen. Keep the chips outside the drawn window, so they don't read as part of the app.
-- Use plain blocks for the parts of a screen the board isn't about, not screenshots. An embedded image is resent with every render.
-- Draw only what GPUI can render. Solid and linear-gradient fills, borders, box shadows, flex and grid are safe. For anything else, check GPUI's styling source at the tag pinned in the root `Cargo.toml` before calling it unsupported, and label on the board what would need hand-built work.
-- Draw motion as a looping animation, with each step's duration and easing written on the board and a button that slows it down. GPUI animates by changing an element's style every frame, so opacity, position, size and color are safe. Only SVGs take a transform, so label any scale or rotation of anything else as hand-built work.
+What to draw, how many boards and how to lay them out is up to you. These are the things you can't tell from the code:
+
+- **Where it's seen.** Boards show inline in a chat, 728px wide, and narrower in a side pane or on a phone. A whole window has to be cropped or scaled to fit there, so write the scale on it.
+- **Which values.** Use the ones in `tokens.css`. Go beyond them when the design needs it, and mark it on the board, so the user knows they'd be approving something new.
+- **What can be built.** GPUI draws solid and linear-gradient fills, borders, box shadows, flex and grid. It animates opacity, position, size and color, and only SVGs can scale or rotate. Check its source at the tag pinned in the root `Cargo.toml` before you rule anything else in or out, and mark what would take hand-built work.
+- **How choices get made.** The user picks by looking, one thing at a time, and a page of options at once is too much. `questions.html`, next to this file, asks that way and ends in text they copy into the chat. It shows small drawings side by side, or one at full size that the options switch. Ask what changes how it looks or works, and settle the rest yourself.
 
 ## Showing a board
 
-1. Build the page to send: the board with its `tokens.css` link replaced by a `<style>` holding the file. Both tools take one self-contained page.
+1. Put the page in one file, with `tokens.css` inlined and the theme's fonts from Google Fonts. Both tools take only that.
 2. Check it with `html_preview`. Read the PNG and the console, and fix overlaps, clipping and wrapping before the user sees it.
-3. Show it with `html_render`, at the `contentHeight` the preview returned. Leave the page itself without a background. The board's window draws its own surface.
-4. Keep the message with it concise. The user is looking at the board and may not read the text, so anything they need to decide goes on the board as chips, with your pick selected. Use the text for what the board can't show, such as an alternative you considered and why you dropped it, or a choice that isn't obvious from looking.
+3. Show it with `html_render`, at the `contentHeight` the preview returned, with no background of its own.
+4. Keep the message short. The user looks at the board and may skip the text, so what they have to decide belongs on the board.
+5. What they write next to their picks counts as much as the picks. If it questions the layout itself, draw that anew instead of asking the next detail.
 
-Without these tools, render each board to a PNG with a headless browser, give the paths, and say which boards animate, because a PNG can't show it.
+Without these tools, render each board to a PNG with a headless browser and give the paths.
 
 ## Building an approved draft
 

@@ -1,0 +1,212 @@
+<!doctype html>
+<!-- Asks one design question at a time, and ends in a text the user pastes in the chat. Fill in the
+     parts marked FILL IN and leave the rest. Outside the pictures it uses the chat's own variables. -->
+<html>
+<head>
+<meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* FILL IN: tokens.css, with `.ask-picture` in place of `:root`, and the styles of the drawings. */
+</style>
+<style>
+* { box-sizing: border-box }
+.ask {
+  --strong: var(--foreground, #e8e8e8); --quiet: var(--muted-foreground, #9a9a9a); --line: var(--border, #3a3a3a);
+  --hover: var(--secondary, #2a2a2a); --page: var(--background, #161616);
+  font: 13px/19px var(--font-sans, Inter, sans-serif); color: var(--strong);
+}
+:where(.ask) button { appearance: none; font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: left }
+.ask h2 { font-size: 19px; line-height: 26px; font-weight: 600; margin: 14px 0 2px }
+.ask h3 { font-size: 13px; font-weight: 600; margin: 20px 0 0 }
+.ask-muted { color: var(--quiet); margin: 0 0 14px }
+.ask-top { display: flex; align-items: center; gap: 10px; height: 24px; color: var(--quiet) }
+.ask-dots { display: flex; gap: 4px; flex: 1 }
+.ask-dots button { flex: 1; height: 14px; display: flex; align-items: center }
+.ask-dots i { height: 3px; width: 100%; border-radius: 2px; background: var(--line) }
+.ask-dots .ask-done i { background: var(--quiet) }
+.ask-dots .ask-now i { background: var(--strong) }
+.ask-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px }
+@media (max-width: 560px) { .ask-options { grid-template-columns: minmax(0, 1fr) } }
+.ask-option { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; cursor: pointer }
+.ask-option:hover, .ask-option:focus-visible { border-color: var(--quiet); outline: 0 }
+.ask-option.ask-on { border-color: var(--strong); box-shadow: 0 0 0 1px var(--strong) }
+.ask-frame { display: block; position: relative; overflow: hidden; border-bottom: 1px solid var(--line) }
+.ask-picture { position: absolute; left: 0; top: 0 }
+.ask-full { margin-bottom: 12px; border: 1px solid var(--line); border-radius: 10px }
+.ask-caption { display: flex; gap: 10px; padding: 11px 12px 12px }
+.ask-caption b { display: block; font-weight: 600 }
+.ask-caption small { font-size: inherit; color: var(--quiet) }
+.ask-letter { flex: none; width: 20px; height: 20px; border: 1px solid var(--line); border-radius: 5px; font-size: 11px; font-weight: 600; text-align: center }
+.ask-on .ask-letter { background: var(--strong); color: var(--page) }
+.ask-row { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; margin-top: 14px; color: var(--quiet) }
+.ask-row p { margin: 0; flex: 1 1 300px }
+.ask-button, .ask-chip { border: 1px solid var(--line); border-radius: 7px; padding: 4px 11px; color: var(--strong) }
+.ask-button:hover, .ask-chip:hover { background: var(--hover) }
+.ask-button.ask-main { background: var(--strong); color: var(--page); font-weight: 600 }
+.ask-chip { padding: 2px 9px; font-size: 12px; color: var(--quiet) }
+.ask-chip.ask-on { color: var(--strong); border-color: var(--strong) }
+.ask-list { border-top: 1px solid var(--line); margin-top: 8px }
+.ask-list > * { display: flex; flex-wrap: wrap; width: 100%; gap: 4px 12px; padding: 7px 0; border-bottom: 1px solid var(--line) }
+.ask-list .ask-asked { flex: 1 1 240px; color: var(--quiet) }
+.ask textarea { display: block; width: 100%; margin-top: 8px; padding: 9px 11px; font: inherit; color: inherit; background: none; border: 1px solid var(--line); border-radius: 8px; resize: vertical }
+</style>
+</head>
+<body>
+<div class="ask"></div>
+<script>
+// FILL IN: what the picks are about, as in "My picks for the merge form".
+const TOPIC = 'the merge form'
+// FILL IN: how wide the drawings are before they're scaled to fit. A question can have its own `width`.
+const WIDTH = 445
+// FILL IN: the questions that change how it looks or works. `mine` is the option you'd pick. `picture`
+// gives the HTML of a drawing `height` high, and can look at `picked` to build on earlier answers.
+// `full` shows one drawing over the whole width, which the options switch. Use it for a whole screen, or
+// where a small picture hides the difference.
+const QUESTIONS = [
+  {
+    title: 'How does it open?', about: 'One sentence on what to look at.', height: 200, full: false, mine: 0, why: 'One sentence.',
+    options: [
+      { name: 'Over the page', says: 'What it means in use.', picture: picked => '' },
+      { name: 'In the column', says: 'What it means in use.', picture: picked => '' },
+    ],
+  },
+]
+// FILL IN: what most people would leave to you, with your pick first. They're set already.
+const SMALL = [{ title: 'Escape', options: ['Closes it', 'Asks first'] }]
+</script>
+<script>
+const page = document.querySelector('.ask')
+const answers = QUESTIONS.map(() => null)
+const small = SMALL.map(() => 0)
+/// The option each full-size question shows.
+const shown = QUESTIONS.map(it => it.mine)
+const letter = at => 'ABCDEF'[at]
+let at = 0, note = ''
+
+/// The option of each question as it stands, which is yours until it's answered.
+const picked = () => answers.map((it, i) => typeof it === 'number' ? it : QUESTIONS[i].mine)
+
+function said(i) {
+  const { mine, options } = QUESTIONS[i]
+  switch (answers[i]) {
+    case null: return 'no answer yet'
+    case 'none': return 'none of these'
+    case 'you': return `you decide (${letter(mine)}: ${options[mine].name})`
+    default: return `${letter(answers[i])}: ${options[answers[i]].name}`
+  }
+}
+
+function result() {
+  const lines = [`My picks for ${TOPIC}`]
+  QUESTIONS.forEach((it, i) => lines.push(`${i + 1}. ${it.title} ${said(i)}`))
+  SMALL.forEach((it, i) => lines.push(`${it.title}: ${it.options[small[i]]}`))
+  if (note.trim()) lines.push(`Also: ${note.trim()}`)
+  return lines.join('\n')
+}
+
+function progress() {
+  const dots = QUESTIONS.map((_, i) => {
+    const state = i === at ? 'ask-now' : answers[i] === null ? '' : 'ask-done'
+    return `<button data-go="${i}" class="${state}" aria-label="Question ${i + 1}"><i></i></button>`
+  })
+  const where = at < QUESTIONS.length ? `${at + 1} of ${QUESTIONS.length}` : 'Done'
+  const back = `<button data-go="${at - 1}" style="${at ? '' : 'visibility:hidden'}">Back</button>`
+  return `<div class="ask-top">${back}<div class="ask-dots">${dots.join('')}</div>${where}</div>`
+}
+
+function question({ title, about, height, width = WIDTH, full, mine, why, options }) {
+  const frame = (it, kind = '') => `<span class="ask-frame ${kind}" data-width="${width}">
+    <span class="ask-picture" style="width:${width}px;height:${height}px">${it.picture(picked())}</span></span>`
+  const isOn = i => i === (full ? shown[at] : answers[at])
+  // No `<button>`, since a drawing can have one of its own.
+  const listed = options.map((it, i) => `
+    <div role="button" tabindex="0" class="ask-option ${isOn(i) ? 'ask-on' : ''}" data-${full ? 'show' : 'answer'}="${i}">${full ? '' : frame(it)}
+      <span class="ask-caption"><span class="ask-letter">${letter(i)}</span><span><b>${it.name}</b><small>${it.says}</small></span></span>
+    </div>`)
+  const pick = full ? `<button class="ask-button ask-main" data-answer="${shown[at]}">Pick ${letter(shown[at])}</button>` : ''
+  return `<h2>${title}</h2><p class="ask-muted">${about}</p>
+    ${full ? frame(options[shown[at]], 'ask-full') : ''}<div class="ask-options">${listed.join('')}</div>
+    <div class="ask-row"><p>I'd pick ${letter(mine)}. ${why}</p>${pick}
+      <button class="ask-button" data-answer="you">You decide</button>
+      <button class="ask-button" data-answer="none">None of these</button></div>`
+}
+
+function end() {
+  const asked = QUESTIONS.map((it, i) =>
+    `<button data-go="${i}"><span class="ask-asked">${it.title}</span>${said(i)}</button>`)
+  const chips = SMALL.map((it, i) => {
+    const options = it.options.map((name, j) =>
+      `<button class="ask-chip ${small[i] === j ? 'ask-on' : ''}" data-small="${i}" data-option="${j}">${name}</button>`)
+    return `<div><span class="ask-asked">${it.title}</span>${options.join('')}</div>`
+  })
+  return `<h2>${answers.includes(null) ? 'Some are still open' : "That's all of them"}</h2>
+    <p class="ask-muted">Press one to change it.</p><div class="ask-list">${asked.join('')}</div>
+    ${chips.length ? `<h3>Small ones, set the way I'd do them</h3><div class="ask-list">${chips.join('')}</div>` : ''}
+    <h3>Send them to me</h3>
+    <textarea class="ask-note" rows="2" placeholder="Anything to add? It goes along with your picks."></textarea>
+    <textarea class="ask-result" readonly></textarea>
+    <div class="ask-row"><button class="ask-button ask-main" data-copy>Copy</button><span class="ask-copied">Then paste it in the chat.</span></div>`
+}
+
+function draw() {
+  const asks = at < QUESTIONS.length
+  page.innerHTML = progress() + (asks ? question(QUESTIONS[at]) : end())
+  if (!asks) {
+    page.querySelector('.ask-note').value = note
+    showResult()
+  }
+  fit()
+}
+
+/// As high as all of its lines, so none is cut off.
+function showResult() {
+  const text = page.querySelector('.ask-result')
+  text.value = result()
+  text.style.height = 'auto'
+  text.style.height = text.scrollHeight + 2 + 'px'
+}
+
+function fit() {
+  for (const frame of page.querySelectorAll('.ask-frame')) {
+    const picture = frame.firstElementChild, zoom = frame.clientWidth / frame.dataset.width
+    picture.style.zoom = zoom
+    frame.style.height = parseFloat(picture.style.height) * zoom + 'px'
+  }
+}
+
+function copy() {
+  const text = page.querySelector('.ask-result')
+  text.focus()
+  text.select()
+  // The chat's frame has no access to `navigator.clipboard`.
+  page.querySelector('.ask-copied').textContent = document.execCommand('copy')
+    ? 'Copied. Paste it in the chat.'
+    : "It's selected. Copy it, then paste it in the chat."
+}
+
+page.addEventListener('click', event => {
+  const button = event.target.closest('[data-go], [data-answer], [data-show], [data-option], [data-copy]')
+  if (!button) return
+  const { go, answer, show, small: which, option, copy: copies } = button.dataset
+  if (answer !== undefined) {
+    answers[at] = answer in QUESTIONS[at].options ? +answer : answer
+    at = answers.includes(null) ? at + 1 : QUESTIONS.length
+  } else if (go !== undefined) at = +go
+  else if (show !== undefined) shown[at] = +show
+  else if (which !== undefined) small[which] = +option
+  else if (copies !== undefined) return copy()
+  draw()
+})
+page.addEventListener('keydown', event => {
+  if (event.key === 'Enter' && event.target.matches('.ask-option')) event.target.click()
+})
+page.addEventListener('input', event => {
+  if (event.target.className !== 'ask-note') return
+  note = event.target.value
+  showResult()
+})
+addEventListener('resize', fit)
+draw()
+</script>
+</body>
+</html>
