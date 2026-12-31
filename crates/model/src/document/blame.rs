@@ -9,9 +9,10 @@ use text::SourceStamp;
 use super::{Document, DocumentSide};
 use crate::{Blame, Blamed, FileOrigin, Load};
 
-/// Each side's, once asked for.
 #[derive(Default)]
 pub(super) struct DocumentBlame {
+    /// Whether it's been asked for, even while neither side is in a commit.
+    wanted: bool,
     base: Option<Asked>,
     new: Option<Asked>,
 }
@@ -46,7 +47,15 @@ impl Document {
     }
 
     pub(crate) fn wants_blame(&self) -> bool {
-        self.blame.base.is_some() || self.blame.new.is_some()
+        self.blame.wanted
+    }
+
+    /// Has a side whose blame couldn't be read asked about again.
+    pub(crate) fn want_blame(&mut self) {
+        self.blame.wanted = true;
+        for side in [&mut self.blame.base, &mut self.blame.new] {
+            side.take_if(|it| matches!(it.blame, Load::Failed(_)));
+        }
     }
 
     /// What to ask Git about `side`, unless it's been asked. What's known stays until the answer
@@ -55,14 +64,20 @@ impl Document {
         let file = self.blamed(side)?;
         let text = self.side_stamp(side);
         let asked = self.blame.side(side);
-        let known = asked.take_if(|it| it.text == text && !matches!(it.blame, Load::Failed(_)));
-        let same = known.as_ref().is_some_and(|it| it.file == file);
+        let known = asked.take_if(|it| it.text == text);
+        if known.as_ref().is_some_and(|it| it.file == file) {
+            *asked = known;
+            return None;
+        }
+        let blame = known.map(|it| it.blame);
         *asked = Some(Asked {
             file: file.clone(),
             text,
-            blame: known.map_or(Load::Loading, |it| it.blame),
+            blame: blame
+                .filter(|it| it.ready().is_some())
+                .unwrap_or(Load::Loading),
         });
-        (!same).then_some(file)
+        Some(file)
     }
 
     /// Takes the `answer` to what [`Self::ask_blame`] gave, unless it's been asked again since.

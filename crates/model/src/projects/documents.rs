@@ -370,7 +370,7 @@ impl Projects {
                         // A file that's back on disk is analyzed again.
                         this.attach_language_server(&worktree, &document, cx);
                         if document.read(cx).wants_blame() {
-                            this.read_blame(&worktree, &document, cx);
+                            this.follow_blame(&worktree, &document, cx);
                         }
                     })
                     .ok();

@@ -2302,15 +2302,31 @@ fn deleting_never_follows_a_link() {
     assert_eq!(fs::read_to_string(&file).unwrap(), "elsewhere\n");
 }
 
-/// The newest commit's, of `file`.
-fn blame_of_file(repo: &Repo) -> Blame {
+fn blame_since(repo: &Repo, path: &str, since: Option<String>) -> Result<Blame> {
     let file = Blamed {
         commit: repo.rev_parse("HEAD"),
-        path: "file".into(),
-        since: None,
+        path: path.into(),
+        since,
     };
-    let git = GitCli::from_env();
-    git.blame(&repo.path(), Trust::Trusted, &file).unwrap()
+    GitCli::from_env().blame(&repo.path(), Trust::Trusted, &file)
+}
+
+/// The newest commit's, of `file`.
+fn blame_of_file(repo: &Repo) -> Blame {
+    blame_since(repo, "file", None).unwrap()
+}
+
+/// Commits `file`, then a change to all of its lines that blame passes over. Returns both commits.
+fn commit_and_ignore_a_change(repo: &Repo) -> [String; 2] {
+    repo.write("file", "a\nb\n");
+    repo.commit_all("Write it");
+    let wrote = repo.rev_parse("HEAD");
+    repo.write("file", "  a\n  b\n");
+    repo.commit_all("Indent it");
+    let indented = repo.rev_parse("HEAD");
+    fs::write(repo.path().join("ignored"), &indented).unwrap();
+    repo.run(&["config", "blame.ignoreRevsFile", "ignored"]);
+    [wrote, indented]
 }
 
 #[test]
@@ -2327,25 +2343,38 @@ fn a_line_has_who_wrote_it_and_when() {
 }
 
 #[test]
-fn commits_the_repository_ignores_are_passed_over() {
+fn blame_follows_a_rename() {
     let repo = Repo::new();
-    repo.write("file", "a\nb\n");
+    repo.write("file", "a\nb\nc\n");
     repo.commit_all("Write it");
     let wrote = repo.rev_parse("HEAD");
-    repo.write("file", "  a\n  b\n");
-    repo.commit_all("Indent it");
-    assert_ne!(blame_of_file(&repo).line(0).unwrap().sha, wrote);
-    let ignored = repo.path().join("ignored");
-    fs::write(&ignored, repo.rev_parse("HEAD")).unwrap();
-    repo.run(&["config", "blame.ignoreRevsFile", "ignored"]);
-    assert_eq!(blame_of_file(&repo).line(0).unwrap().sha, wrote);
+    repo.run(&["mv", "file", "renamed"]);
+    repo.commit_all("Rename it");
+    let blame = blame_since(&repo, "renamed", None).unwrap();
+    assert_eq!(blame.line(0).unwrap().sha, wrote);
+}
 
-    fs::remove_file(ignored).unwrap();
-    assert_eq!(
-        blame_of_file(&repo).line(0).unwrap().sha,
-        repo.rev_parse("HEAD"),
-        "without it"
-    );
+#[test]
+fn commits_the_repository_ignores_are_passed_over() {
+    let repo = Repo::new();
+    let [wrote, _] = commit_and_ignore_a_change(&repo);
+    assert_eq!(blame_of_file(&repo).line(0).unwrap().sha, wrote);
+}
+
+#[test]
+fn the_lines_an_ignored_commit_added_are_its_own_since_the_one_before() {
+    let repo = Repo::new();
+    let [wrote, indented] = commit_and_ignore_a_change(&repo);
+    let blame = blame_since(&repo, "file", Some(wrote)).unwrap();
+    assert_eq!(blame.line(0).unwrap().sha, indented);
+}
+
+#[test]
+fn a_missing_list_of_ignored_commits_ignores_none() {
+    let repo = Repo::new();
+    let [_, indented] = commit_and_ignore_a_change(&repo);
+    fs::remove_file(repo.path().join("ignored")).unwrap();
+    assert_eq!(blame_of_file(&repo).line(0).unwrap().sha, indented);
 }
 
 /// It could be any program, and its lines aren't the ones that are shown.

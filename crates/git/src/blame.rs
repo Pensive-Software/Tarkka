@@ -30,10 +30,16 @@ pub(crate) fn blame(cli: &Runner<'_>, file: &Blamed) -> Result<Blame> {
         args.extend([revisions.as_str().into(), "--".into(), (&file.path).into()]);
         cli.git(&args)
     };
-    // Git gives up when it can't read the list of commits to pass over that `blame.ignoreRevsFile`
-    // names, as in a repository without one when the user's own config names it.
-    let printed = run(&[]).or_else(|error| run(&["--no-ignore-revs-file"]).map_err(|_| error))?;
-    parse(&printed).context("couldn't read what `git blame` printed")
+    const IGNORE_NONE: &[&str] = &["--no-ignore-revs-file"];
+    let printed = match &file.since {
+        // A commit that's passed over leaves the lines it added to what came before `since`.
+        Some(_) => run(IGNORE_NONE),
+        // Git gives up when it can't read the list of commits to pass over that
+        // `blame.ignoreRevsFile` names, as in a repository without one when the user's own config
+        // names it.
+        None => run(&[]).or_else(|_| run(IGNORE_NONE)),
+    };
+    parse(&printed?).context("couldn't read what `git blame` printed")
 }
 
 /// Reads `--porcelain`: for each line, its commit's id, then what's known of the commit the first
