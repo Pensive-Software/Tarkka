@@ -46,7 +46,9 @@ pub use writes::skipped_conflicted;
 use crate::{
     Backend, Changes, Claims, Failure, FileChange, FileKey, GitBackend, Load, Origin, PackageFile,
     Popped, RecentProject, Repository, RunConfig, Source, TomlFile, Unmerged, Version,
-    WorktreeFiles, clock, generation::Generation, queue::Queue,
+    WorktreeFiles, clock,
+    generation::{Generation, Ticket},
+    queue::Queue,
 };
 
 /// A repository Tarkka has opened.
@@ -466,12 +468,22 @@ impl Projects {
         cx.spawn(async move |this, cx| {
             let files = read.await?;
             this.update(cx, |this, cx| {
-                let state = this.read_worktree(&worktree, cx);
-                if state.is_some_and(|state| state.file_reads.current() == ticket) {
-                    this.insert_files(&worktree, files, cx);
-                }
+                this.finish_listing(&worktree, ticket, files, cx)
             })
         })
+    }
+
+    fn finish_listing(
+        &mut self,
+        worktree: &Path,
+        ticket: Ticket<FilesRead>,
+        files: WorktreeFiles,
+        cx: &mut App,
+    ) {
+        let state = self.read_worktree(worktree, cx);
+        if state.is_some_and(|state| state.file_reads.current() == ticket) {
+            self.insert_files(worktree, files, cx);
+        }
     }
 
     /// Creates an empty file at `path` in `worktree`, then lists the files and reads the changes

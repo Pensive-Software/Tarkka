@@ -145,3 +145,18 @@ async fn a_save_redraws_only_the_views_on_its_worktree(cx: &mut TestAppContext) 
     assert_eq!(notified[1].get(), 0);
     assert_eq!(projects_notified.get(), 0);
 }
+
+#[gpui::test]
+fn a_listing_that_finishes_after_a_newer_one_started_is_dropped(cx: &mut gpui::App) {
+    let mut projects = Projects::new(Arc::new(FakeGit::default()));
+    let root = Path::new(fixtures::TARKKA_ROOT);
+    let start = |projects: &mut Projects, cx: &mut gpui::App| {
+        projects.update_worktree(root, cx, |state, _| state.file_reads.advance())
+    };
+    let older = start(&mut projects, cx);
+    let newer = start(&mut projects, cx);
+    projects.finish_listing(root, newer, fixtures::worktree_files(), cx);
+    projects.finish_listing(root, older, WorktreeFiles::default(), cx);
+    let files = projects.read_worktree(root, cx).unwrap().files().unwrap();
+    assert_eq!(**files, fixtures::worktree_files());
+}

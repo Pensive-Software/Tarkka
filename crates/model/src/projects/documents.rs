@@ -18,7 +18,7 @@ use futures::{
 use gpui::{App, AppContext as _, Context, Entity, EntityId, Task, WeakEntity};
 use language::LanguageId;
 
-use super::{Projects, WorktreeState};
+use super::{Projects, WorktreeState, writes::Touches};
 use crate::{
     ChangedFile, Document, DocumentEvent, FileKey, FileVersions, Load, Notice, Notices, Origin,
     Source, document::Contents,
@@ -251,9 +251,16 @@ impl Projects {
                 git,
             )
         });
-        let changes_in = worktree.to_path_buf();
+        let saved_in = worktree.to_path_buf();
         cx.subscribe(&document, move |this, _, event, cx| match event {
-            DocumentEvent::Saved => this.read_changes(changes_in.clone(), cx).detach(),
+            DocumentEvent::Saved { created } => {
+                let touches = if *created {
+                    Touches::Files
+                } else {
+                    Touches::Git
+                };
+                this.read_after(saved_in.clone(), touches, cx).detach()
+            }
             DocumentEvent::Changed(_) | DocumentEvent::ReadAgain => {}
         })
         .detach();

@@ -106,8 +106,12 @@ impl Projects {
         let done = self.run(
             operation,
             |this, failure, cx| {
-                let write =
-                    this.write(&from, failure, Touches::Git, cx, move |git, from, trust| {
+                let write = this.write(
+                    &from,
+                    failure,
+                    Touches::Files,
+                    cx,
+                    move |git, from, trust| {
                         ensure!(!keeps_edits, "{} has unsaved edits", folder.display());
                         git.remove_worktree(from, trust, &folder, loss)?;
                         let Some(branch) = branch else {
@@ -120,7 +124,8 @@ impl Projects {
                         }
                         git.delete_branch(from, trust, &branch, base.as_deref(), Loss::Refuse)
                             .context("The worktree is deleted, but its branch isn't")
-                    });
+                    },
+                );
                 this.then_read_repository(project, write, cx)
             },
             |()| Says::Done,

@@ -1,4 +1,5 @@
-//! Git commands that change a repository, one at a time, each followed by a read of the changes.
+//! Git commands that change a repository, one at a time, each followed by a read of what it may
+//! have changed.
 
 use std::{
     path::{Path, PathBuf},
@@ -22,9 +23,10 @@ const BACKGROUND_FETCH_EVERY: Duration = Duration::from_secs(5 * 60);
 /// What a write can change, so what's read again after it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Touches {
-    /// Only what Git keeps, such as the index and the branches.
+    /// Only what Git keeps, such as the index and the branches. A commit counts, although a hook
+    /// can add a file, since listing the files can be slow in a big repository.
     Git,
-    /// Which files are in the worktree too. Listing them can be slow in a big repository.
+    /// Which files are in the worktree too, another worktree inside it included.
     Files,
 }
 
@@ -218,8 +220,8 @@ impl Projects {
     }
 
     /// Shows a change to Git's index in the cached changes with `show`, then makes it with
-    /// `write`, after any write before it, and reads the changes again. Nothing is written before
-    /// the changes are first read.
+    /// `write`, after any write before it, and reads what it `touches` again. Nothing is written
+    /// before the changes are first read.
     fn write_index(
         &mut self,
         worktree: &Path,
@@ -500,7 +502,7 @@ impl Projects {
         let write = self.write(
             worktree,
             "Couldn't create worktree".into(),
-            Touches::Git,
+            Touches::Files,
             cx,
             move |git, worktree, trust| git.add_worktree(worktree, trust, &folder, &checkout),
         );

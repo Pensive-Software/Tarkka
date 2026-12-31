@@ -58,7 +58,7 @@ impl TextFile {
                 screen.step(*step, cx)
             }),
             cx.subscribe(&document, move |screen, _, event, cx| {
-                if let DocumentEvent::Saved = event {
+                if let DocumentEvent::Saved { .. } = event {
                     screen.stage_again(&saved, cx)
                 }
             }),

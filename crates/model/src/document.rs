@@ -32,8 +32,9 @@ use history::{Edit, History};
 pub enum DocumentEvent {
     /// One ordered text transaction; consumers must match its `before` stamp.
     Changed(TextChange),
-    /// The text on disk now matches the document.
-    Saved,
+    /// The text on disk now matches the document. The save `created` the file if it was gone, as when
+    /// undo brings back the text of a deleted one.
+    Saved { created: bool },
     /// The committed text or the file was read again and had changed. The diff for it isn't in yet.
     ReadAgain,
 }
@@ -567,10 +568,11 @@ impl Document {
     fn written(&mut self, revision: usize, result: Result<Save<Version>>, cx: &mut Context<Self>) {
         match result {
             Ok(Save::Written(text)) => {
+                let created = self.on_disk == Version::Missing;
                 self.set_on_disk(Version::Text(text));
                 self.saved_revision = revision;
                 self.semantic_saved();
-                cx.emit(DocumentEvent::Saved);
+                cx.emit(DocumentEvent::Saved { created });
             }
             Ok(Save::ChangedOnDisk(on_disk)) => {
                 self.conflict = Some(on_disk);

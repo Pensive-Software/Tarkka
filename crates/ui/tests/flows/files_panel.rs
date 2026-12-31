@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{path::Path, time::Duration};
 
 use gpui::TestAppContext;
 use model::{
@@ -128,4 +128,22 @@ fn a_file_or_folder_opens_in_the_file_manager(cx: &mut TestAppContext) {
         let shown = Path::new(TARKKA_ROOT).join(path);
         assert_eq!(window.in_file_manager(), Some(shown));
     }
+}
+
+#[gpui::test]
+fn a_file_undo_brings_back_is_listed_again(cx: &mut TestAppContext) {
+    let mut app = App::new(cx);
+    app.user_settings("editor.save = \"auto\"\n");
+    let mut window = app.open_editor(TARKKA, "README.md");
+    window.deactivate();
+    app.outside_tarkka(|git| git.lose_file(Path::new(TARKKA_ROOT), "README.md"));
+    window.activate();
+    window.click("rail:Files");
+    assert!(!window.shows("row:README.md"));
+
+    window.click("content");
+    window.press(Key::Undo);
+    window.wait(Duration::from_secs(2));
+    assert!(app.on_disk(TARKKA_ROOT, "README.md"));
+    assert!(window.shows("row:README.md"));
 }

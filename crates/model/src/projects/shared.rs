@@ -6,7 +6,7 @@ use std::path::Path;
 use anyhow::{Result, anyhow, bail};
 use gpui::{Context, Task};
 
-use super::{ProjectId, Projects, ProjectsEvent};
+use super::{ProjectId, Projects, ProjectsEvent, writes::Touches};
 use crate::{
     Notice, Notices, Origin, PACKAGE_FILE, PROJECT_FILE, PackageFile, ProjectFile, Rename,
     RunConfig, TomlFile, Version,
@@ -67,7 +67,7 @@ impl Projects {
         cx.spawn(async move |this, cx| {
             written.await?;
             let themes = this.update(cx, |this, cx| {
-                this.read_changes(root, cx).detach();
+                this.read_after(root, Touches::Files, cx).detach();
                 this.read_themes(project, cx)
             })?;
             themes.await
@@ -193,7 +193,7 @@ impl Projects {
         cx.spawn(async move |this, cx| {
             written.await?;
             let read = this.update(cx, |this, cx| {
-                this.read_changes(root, cx).detach();
+                this.read_after(root, Touches::Files, cx).detach();
                 this.read_run_configs(project, cx)
             })?;
             read.await

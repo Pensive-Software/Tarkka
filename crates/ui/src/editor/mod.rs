@@ -229,7 +229,7 @@ impl Editor {
             let edited = cx.subscribe(document, |this, _, event, cx| match event {
                 DocumentEvent::Changed(change) => this.text_changed(change, cx),
                 DocumentEvent::ReadAgain => this.undecided = true,
-                DocumentEvent::Saved => {}
+                DocumentEvent::Saved { .. } => {}
             });
             [observed, edited]
         });
