@@ -1,6 +1,7 @@
 //! A changed file open in the main view: its text, the committed text it's compared with, and,
 //! for an uncommitted file, editing with undo and saving it back to the worktree.
 
+mod blame;
 mod diff;
 mod history;
 mod semantic;
@@ -64,6 +65,7 @@ pub struct Document {
     diff: DocumentDiff,
     syntax: syntax::DocumentSyntax,
     semantic: semantic::DocumentSemantic,
+    blame: blame::DocumentBlame,
     history: History,
     saves: Queue,
     save_timer: Option<Task<()>>,
@@ -223,6 +225,7 @@ impl Document {
             diff: DocumentDiff::new(contents.diff),
             syntax: syntax::DocumentSyntax::default(),
             semantic: semantic::DocumentSemantic::default(),
+            blame: blame::DocumentBlame::default(),
             history: History::default(),
             saves: Queue::notifying_when_idle(),
             save_timer: None,

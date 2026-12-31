@@ -2301,3 +2301,60 @@ fn deleting_never_follows_a_link() {
     }
     assert_eq!(fs::read_to_string(&file).unwrap(), "elsewhere\n");
 }
+
+/// The newest commit's, of `file`.
+fn blame_of_file(repo: &Repo) -> Blame {
+    let file = Blamed {
+        commit: repo.rev_parse("HEAD"),
+        path: "file".into(),
+        since: None,
+    };
+    let git = GitCli::from_env();
+    git.blame(&repo.path(), Trust::Trusted, &file).unwrap()
+}
+
+#[test]
+fn a_line_has_who_wrote_it_and_when() {
+    let repo = Repo::new();
+    repo.commit(1_700_000_000);
+    let blame = blame_of_file(&repo);
+    let commit = blame.line(0).unwrap();
+    assert_eq!(commit.sha, repo.rev_parse("HEAD"));
+    assert_eq!(commit.title, "1700000000 +0000");
+    assert_eq!(commit.author, "Tarkka");
+    assert_eq!(commit.email, "tarkka@example.com");
+    assert_eq!(commit.written, at(1_700_000_000));
+}
+
+#[test]
+fn commits_the_repository_ignores_are_passed_over() {
+    let repo = Repo::new();
+    repo.write("file", "a\nb\n");
+    repo.commit_all("Write it");
+    let wrote = repo.rev_parse("HEAD");
+    repo.write("file", "  a\n  b\n");
+    repo.commit_all("Indent it");
+    assert_ne!(blame_of_file(&repo).line(0).unwrap().sha, wrote);
+    let ignored = repo.path().join("ignored");
+    fs::write(&ignored, repo.rev_parse("HEAD")).unwrap();
+    repo.run(&["config", "blame.ignoreRevsFile", "ignored"]);
+    assert_eq!(blame_of_file(&repo).line(0).unwrap().sha, wrote);
+
+    fs::remove_file(ignored).unwrap();
+    assert_eq!(
+        blame_of_file(&repo).line(0).unwrap().sha,
+        repo.rev_parse("HEAD"),
+        "without it"
+    );
+}
+
+/// It could be any program, and its lines aren't the ones that are shown.
+#[test]
+fn a_text_conversion_isnt_run() {
+    let repo = Repo::new();
+    repo.write(".gitattributes", "file diff=converted\n");
+    repo.write("file", "a\nb\n");
+    repo.commit_all("Write it");
+    repo.run(&["config", "diff.converted.textconv", "echo"]);
+    assert_eq!(blame_of_file(&repo).line_count(), 2);
+}

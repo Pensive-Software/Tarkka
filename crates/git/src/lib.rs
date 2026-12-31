@@ -1,5 +1,6 @@
 //! A `GitBackend` that runs the `git` command line.
 
+mod blame;
 mod changes;
 mod checkout;
 mod command;
@@ -29,10 +30,10 @@ use std::{
 
 use anyhow::{Context as _, Result};
 use model::{
-    Branch, ChangedFile, Changes, Checkout, CommitChanges, Comparison, ConflictSide, ConflictSides,
-    Earlier, FileVersions, FolderContents, GitBackend, GitProblem, Head, Identity, Loss, Merged,
-    Popped, Prompts, PullRequestCommits, Reconcile, RemoteBranch, Repository, Restore, Restored,
-    Source, TomlFile, Trust, Unmerged, Version, Worktree, WorktreeFiles,
+    Blame, Blamed, Branch, ChangedFile, Changes, Checkout, CommitChanges, Comparison, ConflictSide,
+    ConflictSides, Earlier, FileVersions, FolderContents, GitBackend, GitProblem, Head, Identity,
+    Loss, Merged, Popped, Prompts, PullRequestCommits, Reconcile, RemoteBranch, Repository,
+    Restore, Restored, Source, TomlFile, Trust, Unmerged, Version, Worktree, WorktreeFiles,
 };
 
 /// The key in a repository's Git config that holds its project id.
@@ -179,6 +180,10 @@ impl GitBackend for GitCli {
         commits: &[&str],
     ) -> Result<HashSet<PathBuf>> {
         changes::changed_paths(&self.at(worktree, trust)?, commits)
+    }
+
+    fn blame(&self, worktree: &Path, trust: Trust, file: &Blamed) -> Result<Blame> {
+        blame::blame(&self.at(worktree, trust)?, file)
     }
 
     fn pull_request_changes(

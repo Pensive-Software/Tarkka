@@ -11,9 +11,9 @@ use anyhow::Result;
 use gpui::SharedString;
 
 use crate::{
-    Branch, Changes, ConflictSide, FileChange, FileVersions, FolderContents, ForgeRepository,
-    GitProblem, Loss, PullRequestSummary, RemoteBranch, Source, TomlFile, Trust, Unmerged, Version,
-    Worktree, WorktreeFiles,
+    Blame, Blamed, Branch, Changes, ConflictSide, FileChange, FileVersions, FolderContents,
+    ForgeRepository, GitProblem, Loss, PullRequestSummary, RemoteBranch, Source, TomlFile, Trust,
+    Unmerged, Version, Worktree, WorktreeFiles,
 };
 
 /// Calls block, so models run them off the UI thread. Each call that runs Git takes the
@@ -74,6 +74,10 @@ pub trait GitBackend: Send + Sync + Debug {
         trust: Trust,
         commits: &[&str],
     ) -> Result<HashSet<PathBuf>>;
+
+    /// Reads which commit each line of `file` is from, following its renames. That can take seconds
+    /// for a long file with a long history. Fails when the commit doesn't have it.
+    fn blame(&self, worktree: &Path, trust: Trust, file: &Blamed) -> Result<Blame>;
 
     /// Lists what a pull request changes, from where its branch left the base to its head, and
     /// downloads its commits first when the repository lacks them. Only the download needs a

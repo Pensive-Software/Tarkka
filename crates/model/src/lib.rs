@@ -2,6 +2,7 @@
 
 mod backend;
 mod binary_conflict;
+mod blame;
 mod changes;
 mod claims;
 mod clock;
@@ -45,6 +46,7 @@ mod worktree_files;
 
 pub use backend::{Backend, Failure};
 pub use binary_conflict::BinaryConflict;
+pub use blame::{Blame, Blamed, LineCommit};
 pub use changes::{
     Base, Changes, Commit, FileChange, FileKey, FileStatus, InProgress, Joining, LeftBy, Merging,
     Picked, Rebasing, Replayed, Settling, Source, Staging, Stash, Stopped, Upstream, git_order,

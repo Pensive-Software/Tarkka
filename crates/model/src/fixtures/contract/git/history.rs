@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use crate::{Changes, Commit, Earlier, FileChange, FileStatus, GitBackend, Source, Trust};
+use crate::{Blamed, Changes, Commit, Earlier, FileChange, FileStatus, GitBackend, Source, Trust};
 use Trust::Trusted;
 
 use super::support::{as_ruled, changes, checked_versions, files_in, find};
@@ -145,4 +145,48 @@ pub(super) fn changed_paths_are_those_of_every_commit_asked_for(
     let files = files.flat_map(|files| files.to_vec());
     assert_eq!(read(&shas), files.map(|file| file.path).collect());
     assert!(read(&[]).is_empty(), "it read a commit it wasn't asked for");
+}
+
+pub(super) fn each_line_is_from_the_commit_that_last_changed_it(
+    backend: &dyn GitBackend,
+    worktree: &Path,
+) {
+    let path = Path::new("blamed.txt");
+    let commit = |text: &str| {
+        backend.write_file(worktree, path, text.as_bytes()).unwrap();
+        backend
+            .set_staged(worktree, Trusted, &[path.into()], true)
+            .unwrap();
+        let allowed = changes(backend, worktree).can_commit();
+        let committed = backend.commit(worktree, Trusted, text);
+        let newest = || changes(backend, worktree).commits[0].sha.to_string();
+        as_ruled(committed, allowed, "committing").then(newest)
+    };
+    let Some(first) = commit("one\ntwo\n") else {
+        return;
+    };
+    let second = commit("one\nTWO\nthree").unwrap();
+    let blame = |commit: &str, since: Option<&str>, trust| {
+        let file = Blamed {
+            commit: commit.into(),
+            path: path.into(),
+            since: since.map(Into::into),
+        };
+        let blame = backend.blame(worktree, trust, &file).unwrap();
+        let line = |index| Some(blame.line(index)?.sha.to_string());
+        (0..blame.line_count()).map(line).collect::<Vec<_>>()
+    };
+    let (one, two) = (Some(first.clone()), Some(second.clone()));
+    let both = [one.clone(), two.clone(), two.clone()];
+    assert_eq!(blame(&second, None, Trusted), both);
+    assert_eq!(blame(&second, None, Trust::Restricted), both);
+    assert_eq!(blame(&first, None, Trusted), [one.clone(), one]);
+    let since_first = [None, two.clone(), two];
+    assert_eq!(blame(&second, Some(&first), Trusted), since_first);
+    let missing = Blamed {
+        commit: second,
+        path: "never-there.txt".into(),
+        since: None,
+    };
+    assert!(backend.blame(worktree, Trusted, &missing).is_err());
 }

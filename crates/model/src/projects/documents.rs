@@ -366,9 +366,12 @@ impl Projects {
                         continue;
                     };
                     document.update(cx, |document, cx| document.refresh(stamp, versions, cx));
-                    // A file that's back on disk is analyzed again.
                     this.update(cx, |this, cx| {
-                        this.attach_language_server(&worktree, &document, cx)
+                        // A file that's back on disk is analyzed again.
+                        this.attach_language_server(&worktree, &document, cx);
+                        if document.read(cx).wants_blame() {
+                            this.read_blame(&worktree, &document, cx);
+                        }
                     })
                     .ok();
                 }

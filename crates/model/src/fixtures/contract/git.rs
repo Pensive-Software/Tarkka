@@ -84,6 +84,7 @@ macro_rules! git_contract {
                 a_base_the_repository_lacks_is_reported_and_guessed,
                 a_commit_is_read_by_itself_listed_or_not,
                 changed_paths_are_those_of_every_commit_asked_for,
+                each_line_is_from_the_commit_that_last_changed_it,
             },
             commits::{
                 committing_takes_what_is_staged,

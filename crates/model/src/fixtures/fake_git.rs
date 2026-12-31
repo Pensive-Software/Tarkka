@@ -1,6 +1,7 @@
 //! A `GitBackend` that keeps each sample worktree's files, index and HEAD in memory, starting from
 //! the samples, along with the repositories' branches and stashes.
 
+mod blame;
 mod leftovers;
 mod pull_requests;
 mod rebase;
@@ -23,11 +24,12 @@ use gpui::SharedString;
 use super::states::State;
 use super::{BranchCommit, changes};
 use crate::{
-    Base, Branch, ChangedFile, Changes, Checkout, CommitChanges, Comparison, ConflictSide,
-    ConflictSides, Earlier, FileSource, FileVersions, FixtureGap, FolderContents, GitBackend,
-    GitProblem, Head, InProgress, LeftBy, Loss, Merged, Popped, Prompts, PullRequestCommits,
-    Rebasing, Reconcile, RemoteBranch, Repository, Restore, Restored, Source, Stash, TomlFile,
-    Tracking, Trust, Unmerged, Upstream, Version, Worktree, WorktreeFiles, clock, git_order,
+    Base, Blame, Blamed, Branch, ChangedFile, Changes, Checkout, CommitChanges, Comparison,
+    ConflictSide, ConflictSides, Earlier, FileSource, FileVersions, FixtureGap, FolderContents,
+    GitBackend, GitProblem, Head, InProgress, LeftBy, Loss, Merged, Popped, Prompts,
+    PullRequestCommits, Rebasing, Reconcile, RemoteBranch, Repository, Restore, Restored, Source,
+    Stash, TomlFile, Tracking, Trust, Unmerged, Upstream, Version, Worktree, WorktreeFiles, clock,
+    git_order,
 };
 pub(super) use rebase::BeforeRebase;
 pub(super) use worktree::{ConflictStages, Described, FakeWorktree, Recorded, SetAside, Tree, set};
@@ -137,7 +139,9 @@ pub enum FailingRead {
     Commit,
     /// The paths that several commits change.
     ChangedPaths,
-    /// Either, since there's no Git to ask.
+    /// Which commit each line of every file is from.
+    Blame,
+    /// All of them, since there's no Git to ask.
     NoGit,
 }
 
@@ -823,6 +827,17 @@ impl GitBackend for FakeGit {
                 paths.extend(commit.files.iter().map(|file| file.path.clone()));
             }
             Ok(paths)
+        })
+    }
+
+    fn blame(&self, worktree: &Path, trust: Trust, file: &Blamed) -> Result<Blame> {
+        self.note_trust("blame", worktree, trust)?;
+        let path = file.path.display();
+        self.refuse(FailingRead::Blame, worktree, &format!("blame {path}"))?;
+        let sample = changes::editor_sample(worktree, &file.path).map(|(old, _)| old);
+        self.in_worktree(worktree, |state| {
+            let blame = state.blame(file, sample.as_ref());
+            blame.with_context(|| format!("no such path '{path}' in {}", file.commit))
         })
     }
 
