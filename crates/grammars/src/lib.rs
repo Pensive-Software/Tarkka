@@ -2,7 +2,10 @@
 //!
 //! They're a crate of their own so that only the binaries that call [`install`] link the grammar
 //! tables, which come to about 150 MB. Every other crate's tests build and link without them.
-#![cfg(not(target_arch = "wasm32"))]
+
+/// The C functions the parsers call, which the browser has none of.
+#[cfg(target_arch = "wasm32")]
+use arborium_sysroot as _;
 
 macro_rules! bundled {
     ($($name:literal => $module:ident),* $(,)?) => {
@@ -13,6 +16,19 @@ macro_rules! bundled {
     };
 }
 
+#[cfg(target_arch = "wasm32")]
+bundled! {
+    "bash" => arborium_bash,
+    "ini" => arborium_ini,
+    "json" => arborium_json,
+    "lua" => arborium_lua,
+    "markdown" => arborium_markdown,
+    "rust" => arborium_rust,
+    "toml" => arborium_toml,
+    "yaml" => arborium_yaml,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 bundled! {
     "ada" => arborium_ada,
     "agda" => arborium_agda,

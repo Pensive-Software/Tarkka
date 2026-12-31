@@ -23,7 +23,7 @@ compile_error!("the browser build is a demo build: build it with `--features dem
 fn main() {
     #[cfg(not(any(target_family = "wasm", feature = "demo")))]
     update::answer_installer();
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(any(not(target_family = "wasm"), feature = "web-grammars"))]
     grammars::install();
     #[cfg(target_family = "wasm")]
     {

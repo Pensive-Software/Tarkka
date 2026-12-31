@@ -1,16 +1,16 @@
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(not(target_arch = "wasm32"), feature = "web-grammars"))]
 mod grammars;
 mod java;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(not(target_arch = "wasm32"), feature = "web-grammars"))]
 mod native;
 #[cfg(test)]
 mod tests;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(not(target_arch = "wasm32"), feature = "web-grammars"))]
 pub use grammars::{
     GrammarLookup, LANGUAGES as TREE_SITTER_LANGUAGES, install as install_grammars,
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(not(target_arch = "wasm32"), feature = "web-grammars"))]
 pub use native::CompiledGrammar;
 
 use std::{
@@ -25,14 +25,14 @@ use text::{InvalidOffset, SourceStamp, TextChange, TextSnapshot};
 use crate::{Capability, ProviderRegistration, Selection, TokenSpan};
 
 const JAVA: &str = "java-syntax";
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(not(target_arch = "wasm32"), feature = "web-grammars"))]
 const TREE_SITTER: &str = "tree-sitter";
 const MAX_SPANS: usize = 65_536;
 
 pub(super) fn registration(language: &str) -> Option<ProviderRegistration> {
     let id = match language {
         "java" => JAVA,
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(any(not(target_arch = "wasm32"), feature = "web-grammars"))]
         id if grammars::LANGUAGES.contains(&id) => TREE_SITTER,
         _ => return None,
     };
@@ -66,7 +66,7 @@ pub struct SyntaxState {
 
 enum Provider {
     Java(java::Java),
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(any(not(target_arch = "wasm32"), feature = "web-grammars"))]
     Native(native::Native),
 }
 
@@ -76,7 +76,7 @@ impl Provider {
             JAVA if selection.language.as_str() == "java" => {
                 Some(Self::Java(java::Java::default()))
             }
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(any(not(target_arch = "wasm32"), feature = "web-grammars"))]
             TREE_SITTER => native::Native::new(selection.language.as_str()).map(Self::Native),
             _ => None,
         }
@@ -131,7 +131,7 @@ impl SyntaxState {
                 .and_then(|before| edit_chain(before, stamp, changes));
             let complete = match provider {
                 Provider::Java(java) => java.parse(snapshot, edits, cancel),
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(any(not(target_arch = "wasm32"), feature = "web-grammars"))]
                 Provider::Native(native) => native.parse(snapshot, edits, cancel),
             };
             if !complete {
@@ -141,7 +141,7 @@ impl SyntaxState {
         }
         Ok(match provider {
             Provider::Java(java) => java.tokens(snapshot, ranges, cancel),
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(any(not(target_arch = "wasm32"), feature = "web-grammars"))]
             Provider::Native(native) => native.tokens(snapshot, ranges, cancel),
         })
     }

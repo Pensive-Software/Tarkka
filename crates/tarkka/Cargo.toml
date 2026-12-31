@@ -36,6 +36,7 @@ serde.workspace = true
 update.workspace = true
 
 [target.'cfg(target_family = "wasm")'.dependencies]
+grammars = { workspace = true, optional = true }
 log.workspace = true
 model = { workspace = true, features = ["fixtures"] }
 web-sys = { workspace = true, features = ["Location", "UrlSearchParams", "Window"] }
@@ -49,6 +50,9 @@ runtime-shaders = ["gpui_platform/runtime_shaders"]
 # rendered at launch on the desktop. `cargo demo` and the browser build turn it on. The desktop app
 # never does, and the browser build is never released.
 demo = ["ui/mocks", "model/fixtures", "dep:image", "dep:mock"]
+# Colors the sample projects' code in the browser too. It takes a C compiler that builds for the
+# browser, so only the website's demo turns it on.
+web-grammars = ["dep:grammars"]
 
 [build-dependencies]
 embed-resource.workspace = true
