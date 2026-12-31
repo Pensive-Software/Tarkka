@@ -2,9 +2,12 @@
 
 use std::time::Duration;
 
-use model::{MergedBy, QueuePlace, UnderBlock};
+use model::{DropReason, Dropped, MergedBy, QueuePlace, UnderBlock};
 
-use super::{queued::entry, *};
+use super::{
+    queued::{entry, left, queue_itself},
+    *,
+};
 
 /// Number 3 and what's under it on an invented GitHub, for someone who may write.
 struct Asked {
@@ -234,6 +237,46 @@ fn anyone_sees_its_place_but_only_someone_who_may_merge_takes_it_out() {
     let full = queued("WRITE", "QUEUED").read();
     assert!(!full.queued().unwrap().checking);
     assert_eq!((full.can.first(), full.mergeable), (Some(&leave), None));
+}
+
+#[test]
+fn how_it_left_the_queue_is_told_unless_the_person_knows() {
+    let asked = || Asked::new("CLEAN").with(queue(638));
+    let dropped = |changes| asked().with(changes).read().queue.unwrap().dropped;
+    let tide = || json!({ "__typename": "Bot", "login": "tide" });
+    for (reason, by, why) in [
+        ("failed_checks", queue_itself(), DropReason::ChecksFailed),
+        (
+            "checks_timed_out",
+            queue_itself(),
+            DropReason::ChecksTookTooLong,
+        ),
+        ("merge_conflict", queue_itself(), DropReason::Conflicts),
+        ("stack_invalidated", queue_itself(), DropReason::Under),
+        ("manual", queue_itself(), DropReason::Closed),
+        ("manual", tide(), DropReason::TakenOut("tide".into())),
+        (
+            "manual",
+            person("github-merge-queue"),
+            DropReason::TakenOut("github-merge-queue".into()),
+        ),
+        (
+            "manual",
+            person("noor"),
+            DropReason::TakenOut("noor".into()),
+        ),
+        ("queue_cleared", queue_itself(), DropReason::Other),
+    ] {
+        let at = at(&day(9));
+        assert_eq!(dropped(left(reason, by)), Some(Dropped { at, why }));
+    }
+    assert_eq!(dropped(left("manual", person("vera"))), None);
+    assert_eq!(dropped(left("merged", queue_itself())), None);
+    let back = with(
+        left("failed_checks", queue_itself()),
+        entry("vera", "QUEUED"),
+    );
+    assert_eq!(dropped(back), None);
 }
 
 #[test]

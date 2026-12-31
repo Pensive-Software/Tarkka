@@ -45,6 +45,8 @@ const CATCH_UP_AFTER: Duration = Duration::from_secs(60);
 /// How long until a comment is tried again by itself once the forge couldn't be reached.
 pub const SAVE_AGAIN_AFTER: Duration = Duration::from_secs(30);
 
+const UNREAD: &str = "Couldn't read the pull request";
+
 /// How much is known of a pull request.
 #[derive(Clone)]
 pub enum KnownPullRequest {
@@ -192,7 +194,13 @@ impl LivePullRequest {
                 };
                 let read = reading.await;
                 let read = this.update(cx, |this, cx| {
-                    this.take(read?, cx);
+                    match read {
+                        Ok(full) => this.take(full, cx),
+                        Err(error) => {
+                            this.keep_looking_despite(&error, cx);
+                            return Err(error);
+                        }
+                    }
                     let failed = |comment: &PendingComment| {
                         (comment.failed.as_ref()).is_some_and(|failed| !failed.deleting)
                     };
@@ -224,16 +232,24 @@ impl LivePullRequest {
     }
 
     /// Unlike [`Self::read`], this doesn't try to save the comments that failed. GitHub would refuse
-    /// them again when it just did because the pull request has newer commits.
+    /// them again when it just did because the pull request has newer commits. When reading fails
+    /// the same way again and again, only the first time is reported.
     fn refresh(&mut self, cx: &mut Context<Self>) {
         self.queue.push(
             async move |this, cx| {
-                let Ok(reading) = this.update(cx, |this, cx| this.call_read(cx)) else {
+                let reading = this.update(cx, |this, cx| {
+                    let failure = Failure::quiet(UNREAD);
+                    this.call_read_or(failure.unless_known(this.looking.failed_like()), cx)
+                });
+                let Ok(reading) = reading else {
                     return;
                 };
-                if let Ok(full) = reading.await {
-                    this.update(cx, |this, cx| this.take(full, cx)).ok();
-                }
+                let read = reading.await;
+                this.update(cx, |this, cx| match read {
+                    Ok(full) => this.take(full, cx),
+                    Err(error) => this.keep_looking_despite(&error, cx),
+                })
+                .ok();
             },
             cx,
         );
@@ -488,6 +504,8 @@ impl LivePullRequest {
     /// each one that has nothing left to save.
     fn take(&mut self, mut full: PullRequest, cx: &mut Context<Self>) {
         self.find_review(&full, cx);
+        self.tell_of_drop(&full, cx);
+        self.keep_queued(&mut full, cx.background_executor().now());
         self.find_change(&full, cx);
         let is_pending = |thread: &_| There::of(thread).is_some_and(|there| there.pending);
         let (pending, threads): (Vec<_>, Vec<_>) = full.threads.into_iter().partition(is_pending);
@@ -550,9 +568,13 @@ impl LivePullRequest {
     }
 
     fn call_read(&self, cx: &mut App) -> Task<Result<PullRequest>> {
+        self.call_read_or(Failure::quiet(UNREAD), cx)
+    }
+
+    fn call_read_or(&self, failure: Failure, cx: &mut App) -> Task<Result<PullRequest>> {
         let (repository, number) = (self.repository.clone(), self.known.pull().number);
-        self.call(
-            "Couldn't read the pull request",
+        self.backend.call(
+            failure,
             move |forge| forge.pull_request(&repository, number),
             cx,
         )

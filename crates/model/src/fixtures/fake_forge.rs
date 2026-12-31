@@ -6,7 +6,7 @@ use std::{
     path::Path,
     sync::{
         Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
 
@@ -17,11 +17,11 @@ use super::{
     pull_requests::{ME, busy, discussed, merged, unsaid},
 };
 use crate::{
-    Block, CommentOnForge, DiffLine, ForgeBackend, ForgeId, ForgeProblem, ForgeRepository,
-    ForgeSignIn, Merge, MergeMethod, MergePlan, MergeQueue, Mergeable, MergedBy, NewComment,
-    NewReview, NextPart, PullRequest, PullRequestPart, PullRequestState, PullRequestSummary,
-    PullRequests, Remark, ReviewComment, ReviewPlace, ReviewThread, StateChange, ThreadOnForge,
-    UnderBlock, Verdict, WriteProblem, merging_before,
+    Block, CommentOnForge, DiffLine, DropReason, Dropped, ForgeBackend, ForgeId, ForgeProblem,
+    ForgeRepository, ForgeSignIn, Merge, MergeMethod, MergePlan, MergeQueue, Mergeable, MergedBy,
+    NewComment, NewReview, NextPart, PullRequest, PullRequestPart, PullRequestState,
+    PullRequestSummary, PullRequests, Remark, ReviewComment, ReviewPlace, ReviewThread,
+    StateChange, ThreadOnForge, UnderBlock, Verdict, WriteProblem, merging_before,
 };
 
 /// The only host it knows. Every repository there has the same pull requests.
@@ -42,6 +42,8 @@ pub struct FakeForge {
     /// What the person merged, and how.
     merges: Mutex<Vec<(usize, Merge)>>,
     merging_by: Mutex<Option<MergeMethod>>,
+    reads: AtomicUsize,
+    late: AtomicUsize,
 }
 
 #[derive(Debug)]
@@ -175,6 +177,8 @@ impl FakeForge {
             pictures_read: Mutex::default(),
             merges: Mutex::default(),
             merging_by: Mutex::default(),
+            reads: AtomicUsize::default(),
+            late: AtomicUsize::default(),
         }
     }
 
@@ -253,6 +257,16 @@ impl FakeForge {
         *self.failing_reads.lock().expect("not poisoned") = problem;
     }
 
+    /// How often any one pull request was read, or tried to be.
+    pub fn reads(&self) -> usize {
+        self.reads.load(Ordering::Relaxed)
+    }
+
+    /// The next `reads` of one in the merge queue don't show it there yet.
+    pub fn show_queue_late(&self, reads: usize) {
+        self.late.store(reads, Ordering::Relaxed);
+    }
+
     /// What was merged, in order, without those under it.
     pub fn merges(&self) -> Vec<(usize, Merge)> {
         self.merges.lock().expect("not poisoned").clone()
@@ -268,12 +282,31 @@ impl FakeForge {
         }
     }
 
-    /// Takes those of `numbers` out of the merge queue that are in it, and gives whether any was.
-    fn take_out(&self, numbers: &[usize]) -> bool {
+    /// Has `number` leave the merge queue without merging, and those above it with it.
+    pub fn drop_from_queue(&self, number: usize, why: DropReason) {
+        let stack = self.pulls.lock().expect("not poisoned").stack_of(number);
+        let above = stack.iter().skip_while(|pull| pull.number != number);
+        let above: Vec<_> = above.skip(1).map(|pull| pull.number).collect();
+        let for_those = match &why {
+            DropReason::Closed | DropReason::TakenOut(_) => why.clone(),
+            _ => DropReason::Under,
+        };
+        self.take_out(&[number], Some(why));
+        self.take_out(&above, Some(for_those));
+    }
+
+    /// Takes those of `numbers` out of the merge queue that are in it, and gives whether any was. `why`
+    /// is what it says of that.
+    fn take_out(&self, numbers: &[usize], why: Option<DropReason>) -> bool {
         let mut said = self.said.lock().expect("not poisoned");
         let all = said.iter_mut().map(|said| &mut said.full);
         let queued = all.filter(|it| numbers.contains(&it.pull.number) && it.queued().is_some());
-        queued.map(leave_queue).count() > 0
+        let taken = queued.map(|full| {
+            leave_queue(full);
+            let queue = full.queue.as_mut().expect("it was in one");
+            queue.dropped = why.clone().map(|why| Dropped { at: as_of(), why });
+        });
+        taken.count() > 0
     }
 
     fn change(&self, number: usize, change: impl FnOnce(&mut PullRequest)) {
@@ -473,6 +506,7 @@ impl ForgeBackend for FakeForge {
     }
 
     fn pull_request(&self, _: &ForgeRepository, number: usize) -> Result<PullRequest> {
+        self.reads.fetch_add(1, Ordering::Relaxed);
         self.refuse()?;
         if let Some(problem) = self.failing_reads.lock().expect("not poisoned").clone() {
             return Err(problem.into());
@@ -500,7 +534,13 @@ impl ForgeBackend for FakeForge {
                 }
             }
             said.full.stack = pulls.stack_of(number);
-            return Ok(with_those_under(said.full.clone()));
+            let mut full = said.full.clone();
+            let late = self.late.load(Ordering::Relaxed);
+            if full.queued().is_some() && late > 0 {
+                self.late.store(late - 1, Ordering::Relaxed);
+                leave_queue(&mut full);
+            }
+            return Ok(with_those_under(full));
         }
         let discussed = discussed();
         let full = match *pull == discussed.pull {
@@ -659,14 +699,10 @@ impl ForgeBackend for FakeForge {
         drop(pulls);
         match change {
             StateChange::LeaveQueue => {
-                ensure!(self.take_out(&[number]), "it isn't in the queue");
-                self.take_out(&Vec::from_iter(stack.iter().map(|it| it.number)));
+                ensure!(self.take_out(&[number], None), "it isn't in the queue");
+                self.take_out(&Vec::from_iter(stack.iter().map(|it| it.number)), None);
             }
-            StateChange::Close => {
-                let above = stack.iter().map(|it| it.number);
-                let above = above.skip_while(|it| *it != number).skip(1);
-                self.take_out(&Vec::from_iter(above.chain([number])));
-            }
+            StateChange::Close => self.drop_from_queue(number, DropReason::Closed),
             _ => {}
         }
         unanswered.map_or(Ok(()), |problem| Err(problem.into()))
@@ -722,6 +758,7 @@ impl ForgeBackend for FakeForge {
                 self.change(number, |full| {
                     full.enqueue();
                     let queue = full.queue.as_mut().expect("its base has one");
+                    queue.dropped = None;
                     let place = queue.place.as_mut().expect("it was just added");
                     place.position = Some(at + 1);
                 });

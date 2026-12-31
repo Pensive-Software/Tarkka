@@ -74,9 +74,9 @@ struct Shown {
 }
 
 impl Shown {
-    /// Only an error folds into the badge, so only an error shows the time left until it does.
+    /// All but a success fold into the badge, so those show the time left until they do.
     fn shows_timer(&self) -> bool {
-        self.notice.severity == Severity::Error
+        self.notice.severity != Severity::Success
     }
 }
 

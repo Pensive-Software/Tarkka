@@ -71,6 +71,7 @@ fn repository_with(permission: &str, pull: Value) -> Value {
 fn messages() -> Value {
     json!({
         "mergeQueueEntry": null,
+        "lastQueued": { "nodes": [] },
         "mergeTitle": "Merge pull request #12 from ferry/bell",
         "mergeBody": "Ring the bell\r\nat noon",
         "squashTitle": "Ring the bell at noon (#12)",

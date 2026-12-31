@@ -5,7 +5,8 @@ use std::{
 
 use gpui::TestAppContext;
 use model::{
-    ForgeBackend as _, ForgeCli, ForgeProblem, Mergeable, StateChange, TokenSource,
+    DropReason, ForgeBackend as _, ForgeCli, ForgeProblem, MergeQueue, Mergeable, StateChange,
+    TokenSource,
     fixtures::{
         FakeForge, TARKKA, TARKKA_ROOT, as_of,
         pull_requests::{busy, unsaid},
@@ -456,4 +457,27 @@ fn each_time_it_opens_it_looks_again_until_github_knows(cx: &mut TestAppContext)
     assert!(window.shows("stands:Open"));
     window.wait(until_it_gave_up);
     assert!(window.shows("stands:Draft"));
+}
+
+#[gpui::test]
+fn one_you_queued_tells_you_when_it_s_dropped_wherever_you_are(cx: &mut TestAppContext) {
+    let mut open = busy().open.into_iter();
+    let mut full = unsaid(open.find(|pull| pull.number == 913).unwrap());
+    full.mergeable = Some(Mergeable::Ready);
+    full.queue = Some(MergeQueue::default());
+    let forge = Arc::new(FakeForge::of(full));
+    let mut window = App::new(cx).with_forge(forge.clone()).open(TARKKA);
+    window.activate();
+    window.click("rail:Pull requests");
+    window.click("pull:913");
+    window.click("button:Merge");
+    window.press(Key::ConfirmSecondary);
+    assert!(window.shows("stands:In the merge queue"));
+    window.press(Key::Dismiss);
+    window.click("rail:Files");
+
+    forge.drop_from_queue(913, DropReason::ChecksFailed);
+    assert!(!window.shows("toast"));
+    window.wait(Duration::from_secs(60));
+    assert!(window.shows("toast"));
 }

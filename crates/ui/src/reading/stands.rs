@@ -17,16 +17,17 @@ pub(super) fn stands(full: &PullRequest, now: SystemTime) -> (&'static str, Opti
     if let Some(place) = full.queued() {
         return ("In the merge queue", in_queue(place));
     }
+    let dropped = || dropped(full, now);
     match (full.pull.state, full.mergeable) {
         (PullRequestState::Merged, _) => ("Merged", merged(full, now)),
         (PullRequestState::Closed, _) => ("Closed", Some("Not merged".into())),
         _ if full.pull.draft => ("Draft", Some("Not up for review yet".into())),
-        (_, None) => ("Open", None),
+        (_, None) => ("Open", dropped()),
         (_, Some(Mergeable::Unknown)) => (
             "Open",
-            Some("GitHub hasn't said yet if it can merge".into()),
+            dropped().or_else(|| Some("GitHub hasn't said yet if it can merge".into())),
         ),
-        (_, Some(Mergeable::Ready)) => ("Ready to merge", ready(full)),
+        (_, Some(Mergeable::Ready)) => ("Ready to merge", dropped().or_else(|| ready(full))),
         (_, Some(Mergeable::Blocked(block))) => ("Can't merge yet", Some(why_blocked(block, full))),
     }
 }
@@ -51,6 +52,15 @@ fn ordinal(number: usize) -> String {
         _ => "th",
     };
     format!("{number}{ending}")
+}
+
+fn dropped(full: &PullRequest, now: SystemTime) -> Option<String> {
+    let dropped = full.queue.as_ref()?.dropped.as_ref()?;
+    let when = format!("Dropped from the merge queue {}", ago(now, dropped.at));
+    Some(match dropped.why.words() {
+        Some(why) => format!("{when}. {why}"),
+        None => when,
+    })
 }
 
 fn merged(full: &PullRequest, now: SystemTime) -> Option<String> {

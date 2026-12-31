@@ -3,7 +3,7 @@
 
 use std::{fmt::Debug, hash::Hash, sync::Arc};
 
-use anyhow::Result;
+use anyhow::{Error, Result};
 use gpui::{App, SharedString, Task};
 
 use crate::{Claims, Notice, Notices, Origin};
@@ -98,7 +98,9 @@ impl<B: ?Sized + Send + Sync + 'static> Backend<B> {
         let origin = self.origin;
         cx.spawn(async move |cx| {
             let result = running.await;
-            if let Err(error) = &result {
+            if let Err(error) = &result
+                && !failure.is_known(error)
+            {
                 let claimed = failure.claimed();
                 let notice = Notice::failed(failure.title, origin, error);
                 cx.update(|cx| {
@@ -116,6 +118,8 @@ impl<B: ?Sized + Send + Sync + 'static> Backend<B> {
     }
 }
 
+type IsKnown = Box<dyn Fn(&Error) -> bool>;
+
 /// How a failed call is reported: under its title, and as a toast unless a control on screen
 /// claims it when the call fails.
 pub struct Failure {
@@ -125,6 +129,8 @@ pub struct Failure {
     claimed: Option<Box<dyn Fn() -> bool>>,
     /// Whether it takes the place of the last failure with its title.
     replaces: bool,
+    /// Whether the person was told of an error before, asked when the call fails.
+    known: Option<IsKnown>,
 }
 
 impl Failure {
@@ -140,6 +146,7 @@ impl Failure {
             title: title.into(),
             claimed: Some(Box::new(move || claims.claimed(&key))),
             replaces: false,
+            known: None,
         }
     }
 
@@ -150,7 +157,21 @@ impl Failure {
             title: title.into(),
             claimed: None,
             replaces: true,
+            known: None,
         }
+    }
+
+    /// Reports nothing when the error is `known`, such as when the last try failed like that too. The
+    /// person may have dismissed that one.
+    pub fn unless_known(self, known: impl Fn(&Error) -> bool + 'static) -> Self {
+        Self {
+            known: Some(Box::new(known)),
+            ..self
+        }
+    }
+
+    fn is_known(&self, error: &Error) -> bool {
+        self.known.as_ref().is_some_and(|known| known(error))
     }
 
     fn claimed(&self) -> bool {
@@ -176,6 +197,7 @@ impl From<SharedString> for Failure {
             title,
             claimed: None,
             replaces: false,
+            known: None,
         }
     }
 }

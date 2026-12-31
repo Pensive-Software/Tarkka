@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use model::{
-    MergeQueue, MergedBy, StateChange,
+    DropReason, Dropped, MergeQueue, MergedBy, StateChange,
     fixtures::{
         as_of,
         pull_requests::{discussed, stack},
@@ -125,6 +125,29 @@ fn one_in_the_queue_says_what_s_known_of_its_place() {
         };
         assert_eq!(note_at(place), said);
     }
+}
+
+#[test]
+fn a_dropped_one_says_so_until_something_else_is_in_the_way() {
+    let mut full = discussed();
+    let mut dropped = |mergeable, why| {
+        let at = as_of() - Duration::from_secs(4 * 60);
+        full.queue = Some(MergeQueue {
+            dropped: Some(Dropped { at, why }),
+            ..MergeQueue::default()
+        });
+        full.mergeable = mergeable;
+        note(&full)
+    };
+    let said = "Dropped from the merge queue 4m ago";
+    for mergeable in [Some(Mergeable::Ready), Some(Mergeable::Unknown), None] {
+        assert_eq!(dropped(mergeable, DropReason::Other), said);
+    }
+    let failed = dropped(Some(Mergeable::Ready), DropReason::ChecksFailed);
+    assert_eq!(failed, format!("{said}. A check failed"));
+    let blocked = Some(Mergeable::Blocked(Block::Conflicts));
+    let conflicts = dropped(blocked, DropReason::Conflicts);
+    assert_eq!(conflicts, "It conflicts with main");
 }
 
 #[test]

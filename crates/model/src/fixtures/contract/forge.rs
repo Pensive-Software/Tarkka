@@ -5,9 +5,9 @@ use std::path::PathBuf;
 use anyhow::Result;
 
 use crate::{
-    Checks, DiffLine, ForgeBackend, ForgeId, ForgeProblem, ForgeRepository, MergePlan, NewComment,
-    NewReview, PullRequest, PullRequestState, PullRequestSummary, ReviewPlace, ReviewThread,
-    StateChange, Verdict, WriteProblem,
+    Checks, DiffLine, DropReason, ForgeBackend, ForgeId, ForgeProblem, ForgeRepository, MergePlan,
+    NewComment, NewReview, PullRequest, PullRequestState, PullRequestSummary, ReviewPlace,
+    ReviewThread, StateChange, Verdict, WriteProblem,
 };
 
 /// What the backend under test has to read, which the checks compare its answers with.
@@ -414,7 +414,7 @@ fn one_in_the_merge_queue_has_a_place_until_it_leaves(backend: &dyn ForgeBackend
     let before = read_stack(backend, served);
     for full in &before {
         let queue = full.queue.as_ref().expect("its base has a queue");
-        assert_eq!(queue.place, None);
+        assert_eq!((queue.place, &queue.dropped), (None, &None));
         assert!(full.mergeable.is_some());
         assert!(!full.can.contains(&StateChange::LeaveQueue));
     }
@@ -495,6 +495,10 @@ fn closing_one_takes_it_and_those_above_out_of_the_merge_queue(
         backend.change_state(&middle.pull.id, change).unwrap();
         let after = read_stack(backend, served);
         assert_eq!(places(&after), [Some(1), None, None]);
+        for full in &after[1..] {
+            let dropped = full.queue.as_ref().unwrap().dropped.as_ref();
+            assert_eq!(dropped.unwrap().why, DropReason::Closed);
+        }
     }
 }
 

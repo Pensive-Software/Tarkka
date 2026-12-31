@@ -57,6 +57,16 @@ pub(super) fn entry(by: &str, state: &str) -> Value {
     } })
 }
 
+pub(super) fn left(reason: &str, by: Value) -> Value {
+    let left = json!({ "createdAt": day(9), "reason": reason, "actor": by });
+    json!({ "lastQueued": { "nodes": [left] } })
+}
+
+/// Who takes one out that can't stay in the queue.
+pub(super) fn queue_itself() -> Value {
+    json!({ "__typename": "Bot", "login": "github-merge-queue" })
+}
+
 impl Default for Queued {
     fn default() -> Self {
         Self(go_through_one().map(|(answer, _)| with(answer, nothing_said())))
@@ -92,7 +102,7 @@ impl Queued {
             .iter_mut()
             .enumerate()
         {
-            let added = json!({ "mergeStateStatus": "UNKNOWN" });
+            let added = json!({ "lastQueued": { "nodes": [{}] }, "mergeStateStatus": "UNKNOWN" });
             *pull = with(with(pull.take(), added), entry("vera", "QUEUED"));
             pull["mergeQueueEntry"]["position"] = (at + 1).into();
         }
@@ -113,11 +123,11 @@ impl Queued {
                 if self.0[at]["mergeQueueEntry"].is_null() {
                     return failed("UNPROCESSABLE", "Failed to remove PR #2");
                 }
-                self.take_out(at);
+                self.take_out(at, person("vera"));
                 json!({})
             }
             "closePullRequest" => {
-                self.take_out(at);
+                self.take_out(at, queue_itself());
                 json!({ "state": "CLOSED" })
             }
             "reopenPullRequest" => json!({ "state": "OPEN" }),
@@ -130,11 +140,11 @@ impl Queued {
     }
 
     /// Those above `at` leave with it.
-    fn take_out(&mut self, at: usize) {
+    fn take_out(&mut self, at: usize, by: Value) {
         let queued = self.0[at..].iter_mut();
         for pull in queued.filter(|pull| !pull["mergeQueueEntry"].is_null()) {
             let out = json!({ "mergeQueueEntry": null, "mergeStateStatus": "CLEAN" });
-            *pull = with(pull.take(), out);
+            *pull = with(with(pull.take(), out), left("manual", by.clone()));
         }
     }
 }

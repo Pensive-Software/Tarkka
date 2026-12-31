@@ -1,5 +1,5 @@
-//! The app's notices: warnings and errors held until dismissed, and the errors and successes
-//! waiting to show as toasts.
+//! The app's notices: warnings and errors held until dismissed, and those waiting to show as toasts,
+//! which are errors, successes and the warnings that [`Notices::toast`] posts.
 
 use std::{
     cmp::Reverse,
@@ -59,6 +59,11 @@ impl Notices {
 
     pub fn post(notice: Notice, cx: &mut App) {
         Self::global(cx).update(cx, |notices, cx| notices.report(notice, cx));
+    }
+
+    /// Toasts `notice` whatever its severity, for what the person waits to hear of.
+    pub fn toast(notice: Notice, cx: &mut App) {
+        Self::global(cx).update(cx, |notices, cx| notices.add(notice, true, cx));
     }
 
     /// Successes toast and fade. Warnings only go to the held list, so a noisy source can't take
@@ -150,7 +155,7 @@ impl Notices {
         &self.toasts
     }
 
-    /// Done toasting: an error stays held, a success is gone.
+    /// Done toasting: an error or a warning stays held, a success is gone.
     pub fn fold(&mut self, id: u64, cx: &mut Context<Self>) {
         self.toasts.retain(|(toast, _)| *toast != id);
         self.paused.remove(&id);

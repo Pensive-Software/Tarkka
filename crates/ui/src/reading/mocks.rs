@@ -9,9 +9,9 @@ use gpui::{
 };
 use mock::Mock;
 use model::{
-    Block, CheckState, CommentsOn, CommitOnForge, DiffLine, ForgeCli, ForgeId, ForgeProblem,
-    LivePullRequest, MergeQueue, Mergeable, MergedBy, Projects, PullRequest, PullRequestState,
-    QueuePlace, ReviewThread, StateChange, TokenSource, Verdict, WriteProblem,
+    Block, CheckState, CommentsOn, CommitOnForge, DiffLine, DropReason, Dropped, ForgeCli, ForgeId,
+    ForgeProblem, LivePullRequest, MergeQueue, Mergeable, MergedBy, Projects, PullRequest,
+    PullRequestState, QueuePlace, ReviewThread, StateChange, TokenSource, Verdict, WriteProblem,
     fixtures::{
         self, FakeForge, FakeGit, RefusedWrite,
         reading::{self, ChangedFile},
@@ -410,6 +410,7 @@ fn add_queue(full: &mut PullRequest, place: Option<(usize, bool, u64)>) {
             left: minutes(left),
             mine: true,
         }),
+        dropped: None,
     });
 }
 
@@ -758,6 +759,18 @@ pub(crate) fn mocks() -> Vec<Mock> {
             from_git(FakeGit::default(), first, |_, _, _| {}, window, cx)
         })
         .size(720., 480.),
+        mock_window::mock("reading", "pull_request_dropped", |window, cx| {
+            let dropped = |full: &mut PullRequest| {
+                full.queue = Some(MergeQueue {
+                    dropped: Some(Dropped {
+                        at: fixtures::as_of() - Duration::from_secs(4 * 60),
+                        why: DropReason::ChecksFailed,
+                    }),
+                    ..MergeQueue::default()
+                });
+            };
+            from_git(FakeGit::default(), dropped, |_, _, _| {}, window, cx)
+        }),
         mock_window::fixed("reading", "pull_request_merged_small", |window, cx| {
             from_git(FakeGit::default(), merge, |_, _, _| {}, window, cx)
         })

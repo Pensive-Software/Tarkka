@@ -115,6 +115,22 @@ fn an_errors_timer_runs_down_by_the_executors_clock_and_holds_under_the_pointer(
 }
 
 #[gpui::test]
+fn a_toast_shows_its_time_left_unless_it_s_a_success(cx: &mut TestAppContext) {
+    crate::test_support::init(cx);
+    let (_, cx) = cx.add_window_view(NoticeOverlay::new);
+    for (severity, timed) in [(Severity::Success, false), (Severity::Warning, true)] {
+        let notice = Notice {
+            severity,
+            ..Notice::done("Left the queue", Origin::Forge)
+        };
+        cx.update(|_, cx| Notices::toast(notice, cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("toast:Left the queue").is_some());
+        assert_eq!(cx.debug_bounds("toast-timer").is_some(), timed);
+    }
+}
+
+#[gpui::test]
 fn copying_a_notice_gives_its_paths_in_full(cx: &mut TestAppContext) {
     crate::test_support::init(cx);
     cx.update(|cx| {

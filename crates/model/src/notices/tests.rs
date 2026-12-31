@@ -36,6 +36,15 @@ fn each_severity_goes_where_it_belongs(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_warning_the_person_waits_for_toasts_and_is_held(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        Notices::toast(notice(Severity::Warning, "It left"), cx);
+        let notices = Notices::global(cx).read(cx);
+        assert_eq!((notices.toasts().len(), notices.counts()), (1, (0, 1)));
+    });
+}
+
+#[gpui::test]
 fn a_notice_shown_on_its_control_is_held_without_a_toast(cx: &mut TestAppContext) {
     let notices = cx.new(|_| Notices::default());
     notices.update(cx, |notices, cx| {

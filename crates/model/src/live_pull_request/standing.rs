@@ -4,11 +4,13 @@ use std::rc::Rc;
 
 use anyhow::{Error, Result};
 use gpui::{AsyncApp, Context, EventEmitter, WeakEntity};
+use web_time::Instant;
 
 use super::{KnownPullRequest, LivePullRequest};
 use crate::{
-    ForgeBackend, ForgeProblem, Merge, MergeMethod, MergePlan, PullRequest, PullRequestState,
-    PullRequestSummary, QueuePlace, StateChange, WriteProblem, clock,
+    DropReason, Dropped, ForgeBackend, ForgeProblem, Merge, MergeMethod, MergePlan, Notice,
+    Notices, Origin, PullRequest, PullRequestState, PullRequestSummary, QueuePlace, Severity,
+    StateChange, WriteProblem, clock,
 };
 
 /// Something the person asks of the whole pull request.
@@ -133,11 +135,24 @@ impl LivePullRequest {
             return Err(error);
         }
         // It may have gone through, or been refused because of what someone else did.
-        let read = this.update(cx, |this, cx| this.call_read(cx))?.await;
-        let went_through = this.update(cx, |this, cx| {
-            let Ok(full) = read else { return false };
-            this.take(full, cx);
-            this.is_done(asked)
+        let read = this.update(cx, |this, cx| {
+            let is_unanswered = error.downcast_ref() == Some(&WriteProblem::Unanswered);
+            if asked == Asked::Enqueue && is_unanswered {
+                let now = cx.background_executor().now();
+                this.looking.expect_place(false, now);
+            }
+            this.call_read(cx)
+        })?;
+        let read = read.await;
+        let went_through = this.update(cx, |this, cx| match read {
+            Ok(full) => {
+                this.take(full, cx);
+                this.is_done(asked)
+            }
+            Err(error) => {
+                this.keep_looking_despite(&error, cx);
+                false
+            }
         })?;
         match went_through {
             true => Ok(None),
@@ -168,6 +183,15 @@ impl LivePullRequest {
         if let Some(method) = method {
             cx.emit(MergedWith(method));
         }
+        match asked {
+            Asked::Enqueue => {
+                let now = cx.background_executor().now();
+                self.looking.expect_place(true, now)
+            }
+            // It stays in the queue.
+            Asked::Change(StateChange::MarkReady | StateChange::ConvertToDraft) => {}
+            _ => self.looking.expect_no_place(),
+        }
         self.read(cx).detach();
     }
 
@@ -185,6 +209,53 @@ impl LivePullRequest {
     fn is_done(&self, asked: Asked) -> bool {
         let queued = self.known.full().and_then(|full| full.queued());
         is_done(asked, self.known.pull(), queued)
+    }
+
+    /// Call it with everything that's read, before that's known. Tells the person that what they added
+    /// to the merge queue left it, wherever they are by now.
+    pub(super) fn tell_of_drop(&self, full: &PullRequest, cx: &mut Context<Self>) {
+        let queued = self.known.full().and_then(|known| known.queued());
+        let is_mine = queued.is_some_and(|place| place.mine) || self.looking.expects_place();
+        let closes_it = |it: &Changing| it.asked == Asked::Change(StateChange::Close);
+        let is_expected = match full.pull.state {
+            PullRequestState::Open => false,
+            PullRequestState::Merged => true,
+            PullRequestState::Closed => self.changing.as_ref().is_some_and(closes_it),
+        };
+        if is_mine
+            && !is_expected
+            && let Some(dropped) = self.dropped_since(full)
+        {
+            let notice = Notice {
+                severity: match dropped.why {
+                    // Someone meant it to leave.
+                    DropReason::Closed | DropReason::TakenOut(_) => Severity::Warning,
+                    _ => Severity::Error,
+                },
+                origin: Origin::Forge,
+                title: format!("#{} was dropped from the merge queue", full.pull.number).into(),
+                detail: dropped.why.words().map(Into::into),
+            };
+            Notices::toast(notice, cx);
+        }
+    }
+
+    /// How it left the queue, unless that's known from before it was added again.
+    fn dropped_since<'a>(&self, full: &'a PullRequest) -> Option<&'a Dropped> {
+        let known = self.known.full().and_then(|known| known.queue.as_ref());
+        let dropped = full.queue.as_ref()?.dropped.as_ref()?;
+        (known?.dropped.as_ref() != Some(dropped)).then_some(dropped)
+    }
+
+    /// Has `full` in the queue for the first few reads after the person added it, though the forge
+    /// doesn't show it there yet.
+    pub(super) fn keep_queued(&mut self, full: &mut PullRequest, now: Instant) {
+        let without = full.queue.as_ref().is_some_and(|it| it.place.is_none())
+            && full.pull.state == PullRequestState::Open
+            && self.dropped_since(full).is_none();
+        if self.looking.is_only_late(without, now) {
+            full.enqueue();
+        }
     }
 }
 

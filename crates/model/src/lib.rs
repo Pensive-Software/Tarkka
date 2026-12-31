@@ -83,7 +83,7 @@ pub use live_pull_request::{
     LivePullRequest, NotSaved, OnPage, PendingComment, PendingId, ReviewSent, SAVE_AGAIN_AFTER,
 };
 pub use load::{Load, ReadError};
-pub use merge_queue::{MergeQueue, QueuePlace};
+pub use merge_queue::{DropReason, Dropped, MergeQueue, QueuePlace};
 pub use merging::{
     Block, Merge, MergeMethod, MergePlan, Mergeable, MergedBy, UnderBlock, merging_before,
 };

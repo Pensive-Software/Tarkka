@@ -14,7 +14,7 @@ The base is neutral gray, and Tarkka is dark by default. Tarkka Light keeps the 
 
 ## Quiet until something matters
 
-An idle window shows no progress bar and no notice badge. Errors can interrupt you, and so can long work finishing. Warnings wait in the badge, so a noisy source can't take over the screen.
+An idle window shows no progress bar and no notice badge. Errors can interrupt you, and so can long work finishing. Warnings wait in the badge, so a noisy source can't take over the screen. One about something you wait for, such as your pull request leaving the merge queue, shows as a toast too.
 
 ## Close to the work
 

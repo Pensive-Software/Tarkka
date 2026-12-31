@@ -24,6 +24,19 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                                 .into_any_element(),
                         ),
                         (
+                            "Warning",
+                            Toast::new(
+                                "warning",
+                                Tone::Warning,
+                                "#418 was dropped from the merge queue",
+                            )
+                            .tag(Tag::new("GitHub"))
+                            .detail("It or one under it was closed")
+                            .copies("#418 was dropped from the merge queue")
+                            .timer(Duration::from_secs(20), Duration::from_secs(15), None)
+                            .into_any_element(),
+                        ),
+                        (
                             "Neutral, with an action",
                             Toast::new("action", Tone::Neutral, "Closed cargo test")
                                 .counting_note("Its shell stops in 8 seconds")
