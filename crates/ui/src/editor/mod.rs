@@ -84,7 +84,7 @@ pub(crate) struct Place {
     goal: Option<Goal>,
     revealed: Vec<Range<usize>>,
     /// The rows `scroll_top` counts, which another mode lays out differently.
-    mode: Mode,
+    laid_out_as: Mode,
     scroll_top: ListOffset,
     scroll_x: Pixels,
     /// The answers to its conflicts, and the revision of the text they're for.
@@ -94,6 +94,10 @@ pub(crate) struct Place {
 pub struct Editor {
     document: Option<Entity<Document>>,
     mode: Mode,
+    /// Whether there was nothing to fold around when the file or the mode was last shown, and
+    /// `None` until the diff that tells is in. It stays as the diff changes, so typing neither
+    /// folds nor unfolds the text around the cursor.
+    unchanged: Option<bool>,
     /// Unchanged lines opened from folds in Changes mode, by line.
     revealed: Vec<Range<usize>>,
     /// A conflicted file's conflicts, which show as their sides in the three panes, and inline
@@ -151,6 +155,7 @@ impl Editor {
         Self {
             document: None,
             mode: Mode::default(),
+            unchanged: None,
             revealed: Vec::new(),
             conflicts: Conflicts::default(),
             panes: PaneView::default(),
@@ -207,10 +212,12 @@ impl Editor {
         self.clear_hover(cx);
         self._document = document.as_ref().map(|document| {
             let observed = cx.observe(document, |this, _, cx| {
-                if this.rows_from != this.lines_stamp(cx) {
-                    this.update_rows(cx);
-                } else {
+                if this.rows_from == this.lines_stamp(cx) {
                     cx.notify();
+                } else if this.unchanged.is_none() {
+                    this.reveal_cursor(cx);
+                } else {
+                    this.update_rows(cx);
                 }
             });
             let edited = cx.subscribe(document, |this, _, event, cx| {
@@ -240,6 +247,7 @@ impl Editor {
         self.link = None;
         self.definition = None;
         self.goal = None;
+        self.unchanged = None;
         self.revealed.clear();
         let revision = (self.document.as_ref()).map_or(0, |it| editing::revision(it.read(cx)));
         let given = place.as_ref().map(|place| place.given.clone());
@@ -250,13 +258,14 @@ impl Editor {
         self.rows_from = None;
         self.scroll.stop();
         self.list.reset(0);
-        let scroll_top = place
-            .filter(|_| start.is_none())
-            .and_then(|place| self.return_to(place, cx));
+        let place = place.filter(|_| start.is_none());
+        if let Some(place) = &place {
+            self.return_to(place, cx);
+        }
         self.search_text(cx);
         self.reveal_cursor(cx);
-        if let Some(scroll_top) = scroll_top {
-            self.list.scroll_to(scroll_top);
+        if let Some(place) = place.filter(|place| place.laid_out_as == self.laid_out_as()) {
+            self.list.scroll_to(place.scroll_top);
             self.autoscroll = false;
             self.unshown = None;
         }
@@ -268,21 +277,20 @@ impl Editor {
             selection: self.selection.clone(),
             goal: self.goal,
             revealed: self.revealed.clone(),
-            mode: self.mode,
+            laid_out_as: self.laid_out_as(),
             scroll_top: self.list.logical_scroll_top(),
             scroll_x: self.scroll_x,
             given: self.conflicts.given(),
         }
     }
 
-    /// Returns where to scroll, unless the mode changed since.
-    fn return_to(&mut self, place: Place, cx: &App) -> Option<ListOffset> {
-        self.selection = place.selection;
+    /// Everything but the scroll position, which needs the rows laid out first.
+    fn return_to(&mut self, place: &Place, cx: &App) {
+        self.selection = place.selection.clone();
         self.clamp_selection(cx);
         self.goal = place.goal;
-        self.revealed = place.revealed;
+        self.revealed = place.revealed.clone();
         self.scroll_x = place.scroll_x;
-        (place.mode == self.mode).then_some(place.scroll_top)
     }
 
     fn release_syntax_viewport(&mut self, cx: &mut App) {
@@ -299,8 +307,28 @@ impl Editor {
 
     pub fn set_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
         self.mode = mode;
+        self.unchanged = None;
         self.update_rows(cx);
         self.reveal_cursor(cx);
+    }
+
+    /// A file with nothing to fold around shows whole in Changes mode too.
+    fn laid_out_as(&self) -> Mode {
+        match self.mode {
+            Mode::Changes if self.unchanged == Some(true) => Mode::File,
+            mode => mode,
+        }
+    }
+
+    fn find_unchanged(&mut self, cx: &App) {
+        if self.unchanged.is_none()
+            && let Some(document) = &self.document
+        {
+            let document = document.read(cx);
+            let unchanged =
+                document.diff().changes.is_empty() && self.conflicts.framed().is_empty();
+            self.unchanged = document.is_diff_current().then_some(unchanged);
+        }
     }
 
     fn text<'a>(&self, cx: &'a App) -> Option<&'a Rope> {
@@ -323,6 +351,7 @@ impl Editor {
     fn update_rows(&mut self, cx: &mut Context<Self>) {
         self.rows_from = self.lines_stamp(cx);
         self.find_conflicts(cx);
+        self.find_unchanged(cx);
         self.panes.remember_names(self.conflicts.framed());
         self.leave_markers(cx);
         let panes = if self.wants_panes(cx) {
@@ -345,7 +374,7 @@ impl Editor {
                 rows(
                     document.diff(),
                     document.line_count(),
-                    self.mode,
+                    self.laid_out_as(),
                     &revealed,
                     Some(cursor),
                     sided.as_ref().map_or(&[], |sided| &sided.conflicts),

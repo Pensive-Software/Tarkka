@@ -8,6 +8,7 @@ mod own_text;
 mod pane_view;
 mod saving;
 mod syntax;
+mod unchanged;
 mod vertical;
 
 use std::{path::Path, sync::Arc, time::Duration};
@@ -39,8 +40,18 @@ async fn editor_in<'a>(
     path: &str,
     cx: &'a mut TestAppContext,
 ) -> (Entity<Editor>, Arc<FakeGit>, &'a mut VisualTestContext) {
+    editor_with(FakeGit::default(), root, source, path, cx).await
+}
+
+async fn editor_with<'a>(
+    git: FakeGit,
+    root: &str,
+    source: Source,
+    path: &str,
+    cx: &'a mut TestAppContext,
+) -> (Entity<Editor>, Arc<FakeGit>, &'a mut VisualTestContext) {
     crate::test_support::init(cx);
-    let git = Arc::new(FakeGit::default());
+    let git = Arc::new(git);
     let projects = cx.new(|cx| {
         let mut projects = fixtures::trusting(git.clone());
         projects.set_language_servers(Arc::new(FakeLanguageServers), cx);

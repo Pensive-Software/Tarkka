@@ -149,6 +149,18 @@ fn window_mocks() -> Vec<Mock> {
                 cx,
             )
         }),
+        // Opened from the Files panel, and still there beside the Changes panel.
+        mock_window::mock("project", "unchanged_file", |window, cx| {
+            framed_on(
+                fixtures::clean_projects(),
+                TARKKA,
+                in_main_view(|main_view, _, cx| {
+                    main_view.select_uncommitted_path("crates/ui/src/root.rs".as_ref(), cx)
+                }),
+                window,
+                cx,
+            )
+        }),
         mock_window::mock("project", "file_mode", |window, cx| {
             framed(
                 |view, _, cx| {
