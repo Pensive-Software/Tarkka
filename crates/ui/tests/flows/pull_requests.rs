@@ -427,7 +427,7 @@ fn closing_one_takes_it_off_the_list_and_tells_the_rest_of_its_stack(cx: &mut Te
     assert!(window.shows("stands:Closed"));
     window.type_text("]");
     assert!(
-        window.shows("closed:891"),
+        window.shows("stacked-Closed:891"),
         "the one above still has it open"
     );
     window.type_text("[");

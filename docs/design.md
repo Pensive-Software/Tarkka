@@ -10,7 +10,7 @@ When the code and the interface compete for attention, the code wins. Syntax col
 
 ## Color carries meaning
 
-The base is neutral gray, and Tarkka is dark by default. Tarkka Light keeps the grays neutral for a bright room, and Tarkka Paper turns them sepia, with brown ink, so no surface is white. Color shows up only when it tells you something. Green, red and amber report changes and how things went. Purple only marks a pull request that merged, as on GitHub. One blue marks interface signals. If taking a color away loses no information, take it away.
+The base is neutral gray, and Tarkka is dark by default. Tarkka Light keeps the grays neutral for a bright room, and Tarkka Paper turns them sepia, with brown ink, so no surface is white. Color shows up only when it tells you something. Green, red and amber report changes and how things went. A pull request that merged is purple, as on GitHub. One blue marks interface signals. If taking a color away loses no information, take it away.
 
 ## Quiet until something matters
 

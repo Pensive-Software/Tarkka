@@ -4,7 +4,7 @@ use std::{cell::Cell, rc::Rc};
 
 use components::{ListRow, SmoothScroll, draw_again};
 use gpui::{Bounds, Context, Div, Pixels, Window, div, prelude::*, relative};
-use model::{PullRequestState, PullRequestSummary, PullRequests};
+use model::{PullRequestSummary, PullRequests};
 use theme::{ActiveTheme, Typeset};
 
 use super::{
@@ -126,22 +126,13 @@ impl ReadingView {
                 .child(whole.clone())
         });
         let rows = stack.pulls.iter().enumerate().rev().map(|(at, pull)| {
-            let word = match pull.state {
-                PullRequestState::Merged => Some("merged"),
-                PullRequestState::Closed => Some("closed"),
-                PullRequestState::Open => pull.draft.then_some("draft"),
-            };
-            let word = word.map(|word| {
-                let word = div()
-                    .debug_selector(|| format!("{word}:{}", pull.number))
-                    .child(word);
-                word.typeset(density.small).text_color(colors.text_faint)
-            });
+            let icon = div()
+                .debug_selector(|| format!("stacked-{:?}:{}", pull.state, pull.number))
+                .child(pull_request_icon(pull, colors));
             let to = pull.clone();
             ListRow::new(("stacked", pull.number), pull.title.clone())
                 .narrow()
-                .leading(pull_request_icon(pull, colors))
-                .when_some(word, ListRow::trailing)
+                .leading(icon)
                 .selected(at == place)
                 .on_click(view_callback_with(
                     cx,
