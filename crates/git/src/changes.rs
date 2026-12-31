@@ -17,8 +17,8 @@ use crate::{command::Runner, merge, parse, stash};
 /// long-lived branch still reads quickly.
 const MAX_COMMITS: usize = 100;
 /// How many more commits are read than are listed, since Git counts them before [`parse::log`] puts
-/// them in order. A list that's cut off can still end with the wrong ones when a clock was wrong or
-/// more commits than this share a second.
+/// them in order. A list that's cut off can still show a commit above ones built on it when a clock was
+/// wrong or more commits than this share a second.
 const SPARE_COMMITS: usize = 50;
 /// An untracked file larger than this counts no lines, rather than being read to count them.
 const MAX_COUNTED_BYTES: u64 = 4 * 1024 * 1024;

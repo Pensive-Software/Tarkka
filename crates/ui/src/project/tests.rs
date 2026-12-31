@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{cell::Cell, rc::Rc, sync::Arc};
 
 use gpui::{TestAppContext, VisualTestContext};
 use model::{
@@ -204,75 +204,119 @@ async fn a_commit_that_couldnt_be_read_can_be_read_again(cx: &mut TestAppContext
 
 /// A file that only a commit of the tarkka sample's branch changes.
 const COMMITTED: &str = "crates/model/src/projects.rs";
+/// A file whose change is staged there, which no commit of the branch changes.
+const STAGED: &str = "crates/components/src/palette/row.rs";
 
-/// The Pull Requests page on a list where someone else's pull request changes [`COMMITTED`], with
-/// that one's number.
-async fn overlapping_pull(
-    cx: &mut TestAppContext,
-) -> (
-    Entity<Finder>,
-    usize,
-    Entity<Projects>,
-    Arc<FakeGit>,
-    &mut VisualTestContext,
-) {
-    allow_whole_window();
-    let (view, projects, git, cx) = project_window(cx).await;
-    let mut pulls = pull_requests::busy();
-    let me = pulls.me.clone();
-    let pull = pulls.open.iter_mut().find(|pull| pull.author != me);
-    let pull = pull.expect("someone else's");
-    pull.paths = [COMMITTED.into()].into_iter().collect();
-    let number = pull.number;
-    let finder = view.update(cx, |view, cx| {
-        let list = cx.new(|_| PullRequestList::read_whole(pulls, fixtures::as_of()));
-        let finder = cx.new(|cx| Finder::new(list, None, cx));
-        view.make_pull_requests(finder.clone(), cx);
-        finder
-    });
-    (finder, number, projects, git, cx)
+/// The Pull Requests page on a list where someone else's pull request changes one file of the
+/// branch's.
+struct OverlappingPull<'a> {
+    number: usize,
+    finder: Entity<Finder>,
+    projects: Entity<Projects>,
+    git: Arc<FakeGit>,
+    cx: &'a mut VisualTestContext,
 }
 
-fn nearby(finder: &Entity<Finder>, cx: &mut VisualTestContext) -> Vec<usize> {
-    finder.read_with(cx, |finder, cx| {
-        finder.nearby(cx).map(|(pull, _)| pull.number).collect()
-    })
+impl<'a> OverlappingPull<'a> {
+    async fn on(file: &str, cx: &'a mut TestAppContext) -> Self {
+        allow_whole_window();
+        let (view, projects, git, cx) = project_window(cx).await;
+        let mut pulls = pull_requests::busy();
+        let me = pulls.me.clone();
+        let pull = pulls.open.iter_mut().find(|pull| pull.author != me);
+        let pull = pull.expect("someone else's");
+        pull.paths = [file.into()].into_iter().collect();
+        let number = pull.number;
+        let finder = view.update(cx, |view, cx| {
+            let list = cx.new(|_| PullRequestList::read_whole(pulls, fixtures::as_of()));
+            let finder = cx.new(|cx| Finder::new(list, None, cx));
+            view.make_pull_requests(finder.clone(), cx);
+            finder
+        });
+        Self {
+            number,
+            finder,
+            projects,
+            git,
+            cx,
+        }
+    }
+
+    fn is_nearby(&mut self) -> bool {
+        self.cx.run_until_parked();
+        let number = self.number;
+        (self.finder).read_with(self.cx, |finder, cx| is_nearby(number, finder, cx))
+    }
+
+    /// Does `change` outside Tarkka, then has Tarkka read the changes again.
+    async fn outside(&mut self, change: impl FnOnce(&FakeGit, &Path) -> anyhow::Result<()>) {
+        let root = Path::new(TARKKA_ROOT);
+        change(&self.git, root).unwrap();
+        let read = (self.projects).update(self.cx, |projects, cx| {
+            projects.read_changes(root.into(), cx)
+        });
+        read.await.unwrap();
+    }
 }
 
-/// Has Tarkka read the changes again after someone made the empty file at `path`.
-async fn create_outside(
-    path: &str,
-    git: &FakeGit,
-    projects: &Entity<Projects>,
-    cx: &mut VisualTestContext,
-) {
-    let root = Path::new(TARKKA_ROOT);
-    git.create_file(root, Path::new(path)).unwrap();
-    let read = projects.update(cx, |projects, cx| projects.read_changes(root.into(), cx));
-    read.await.unwrap();
-    cx.run_until_parked();
+fn is_nearby(number: usize, finder: &Finder, cx: &App) -> bool {
+    finder.nearby(cx).any(|(pull, _)| pull.number == number)
+}
+
+fn create_file(git: &FakeGit, root: &Path) -> anyhow::Result<()> {
+    git.create_file(root, Path::new("more.md"))
+}
+
+fn commit(git: &FakeGit, root: &Path) -> anyhow::Result<()> {
+    git.commit(root, Trust::Trusted, "What was staged")
 }
 
 /// Stays inline: no sample pull request changes a file the sample branch does. Git refuses every
 /// read after the first, so a second one would lose what was found.
 #[gpui::test]
 async fn what_the_branch_committed_is_read_once_to_find_pull_requests(cx: &mut TestAppContext) {
-    let (finder, number, projects, git, cx) = overlapping_pull(cx).await;
-    cx.run_until_parked();
-    assert_eq!(nearby(&finder, cx), [number]);
-    git.fail(Some(FailingRead::ChangedPaths));
-    create_outside("more.md", &git, &projects, cx).await;
-    assert_eq!(nearby(&finder, cx), [number]);
+    let mut pull = OverlappingPull::on(COMMITTED, cx).await;
+    assert!(pull.is_nearby());
+    pull.git.fail(Some(FailingRead::ChangedPaths));
+    pull.outside(create_file).await;
+    assert!(pull.is_nearby());
 }
 
 /// Stays inline, as the one above does.
 #[gpui::test]
 async fn what_the_branch_committed_is_read_again_when_it_couldnt_be(cx: &mut TestAppContext) {
-    let (finder, number, projects, git, cx) = overlapping_pull(cx).await;
-    git.fail(Some(FailingRead::ChangedPaths));
-    cx.run_until_parked();
-    assert!(nearby(&finder, cx).is_empty());
-    git.fail(None);
-    create_outside("more.md", &git, &projects, cx).await;
-    assert_eq!(nearby(&finder, cx), [number]);
+    let mut pull = OverlappingPull::on(COMMITTED, cx).await;
+    pull.git.fail(Some(FailingRead::ChangedPaths));
+    assert!(!pull.is_nearby());
+    pull.git.fail(None);
+    pull.outside(create_file).await;
+    assert!(pull.is_nearby());
+}
+
+/// Stays inline, as the first one does.
+#[gpui::test]
+async fn a_pull_request_stays_nearby_while_its_file_is_committed(cx: &mut TestAppContext) {
+    let mut pull = OverlappingPull::on(STAGED, cx).await;
+    assert!(pull.is_nearby());
+    let left = Rc::new(Cell::new(false));
+    let (number, seen) = (pull.number, left.clone());
+    pull.cx.update(|_, cx| {
+        cx.observe(&pull.finder, move |finder, cx| {
+            seen.set(seen.get() || !is_nearby(number, finder.read(cx), cx));
+        })
+        .detach();
+    });
+    pull.outside(commit).await;
+    assert!(pull.is_nearby());
+    assert!(!left.get(), "it left until the new commit was read");
+}
+
+/// Stays inline, as the first one does.
+#[gpui::test]
+async fn pull_requests_arent_found_by_commits_from_before_a_failed_read(cx: &mut TestAppContext) {
+    let mut pull = OverlappingPull::on(COMMITTED, cx).await;
+    assert!(pull.is_nearby());
+    pull.git.fail(Some(FailingRead::ChangedPaths));
+    pull.outside(commit).await;
+    assert!(!pull.is_nearby());
 }

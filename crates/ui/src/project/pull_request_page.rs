@@ -31,7 +31,7 @@ pub(super) struct PullRequestPage {
     pub open: Option<OpenPullRequest>,
     /// Until the forge's limit ends.
     waiting: Option<Waiting>,
-    /// `None` when they couldn't be read, so the next change to the branch tries again.
+    /// `None` when they couldn't be read, so they're read again the next time the changes are.
     pub committed: Option<Committed>,
     _following: [Subscription; 4],
 }
