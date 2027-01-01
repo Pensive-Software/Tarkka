@@ -1,9 +1,9 @@
 //! Keeps the settings and theme globals in step with the config files, and saves the settings
 //! changed in the app.
 
-use std::{rc::Rc, sync::Arc};
+use std::{mem, rc::Rc, sync::Arc};
 
-use gpui::{App, AppContext, Entity};
+use gpui::{App, AppContext, Entity, Global};
 use model::{
     ConfigBackend, ConfigEvent, ConfigFiles, Notice, Notices, Origin, PROJECT_THEMES, ProjectId,
     Projects, ProjectsEvent, Severity,
@@ -119,9 +119,25 @@ fn load_project_themes(id: ProjectId, projects: &Entity<Projects>, cx: &mut App)
     apply_theme(cx);
 }
 
+/// What was wrong with the theme when it was last applied.
+#[derive(Default)]
+struct ThemeProblems(Vec<String>);
+
+impl Global for ThemeProblems {}
+
+/// Warns about each problem once, until it's gone, and then its warning goes too. So changing
+/// another setting doesn't repeat it, and switching theme leaves nothing behind.
 fn apply_theme(cx: &mut App) {
     let problems = theme::apply(cx);
-    warn("Theme problem", problems, cx);
+    let known = &mut cx.default_global::<ThemeProblems>().0;
+    let known = mem::replace(known, problems.clone());
+    Notices::global(cx).update(cx, |notices, cx| {
+        for fixed in known.iter().filter(|known| !problems.contains(known)) {
+            notices.withdraw(&warning("Theme problem", fixed.clone()), cx);
+        }
+    });
+    let new = problems.into_iter().filter(|found| !known.contains(found));
+    warn("Theme problem", new, cx);
     cx.refresh_windows();
 }
 
@@ -129,13 +145,16 @@ fn apply_theme(cx: &mut App) {
 /// repeat.
 pub(crate) fn warn(title: &'static str, problems: impl IntoIterator<Item = String>, cx: &mut App) {
     for problem in problems {
-        let notice = Notice {
-            severity: Severity::Warning,
-            origin: Origin::Config,
-            title: title.into(),
-            detail: Some(problem.into()),
-        };
-        Notices::post(notice, cx);
+        Notices::post(warning(title, problem), cx);
+    }
+}
+
+fn warning(title: &'static str, problem: String) -> Notice {
+    Notice {
+        severity: Severity::Warning,
+        origin: Origin::Config,
+        title: title.into(),
+        detail: Some(problem.into()),
     }
 }
 

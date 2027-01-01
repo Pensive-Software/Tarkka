@@ -145,6 +145,12 @@ impl Notices {
         cx.notify();
     }
 
+    /// Stops holding `notice`, whose cause is gone.
+    pub fn withdraw(&mut self, notice: &Notice, cx: &mut Context<Self>) {
+        self.held.retain(|held| held.notice != *notice);
+        cx.notify();
+    }
+
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.held.clear();
         cx.notify();

@@ -7,7 +7,7 @@ use settings::{AnySetting, Category, Choice, Control, Page, ProjectId, Scope, Se
 use strum::VariantArray;
 
 use crate::{
-    BUILT_IN, Density, DensityPreset, Theme, UserThemes, dp,
+    BUILT_IN, Density, DensityPreset, Theme, ThemeFonts, UserThemes, dp, fonts,
     theme::{BuiltIn, Folder, PROJECT_PREFIX, short_name},
 };
 
@@ -236,7 +236,7 @@ pub(crate) static UI_FONT: Setting<Option<SharedString>> = Setting {
     name: "Interface font",
     description: "Menus, labels and body text",
     default: None,
-    control: Control::OpenSelect(&|_, _| fonts(["Inter", "Geist"])),
+    control: Control::OpenSelect(&|_, _| font_choices(fonts::UI)),
 };
 
 pub(crate) static CODE_FONT: Setting<Option<SharedString>> = Setting {
@@ -244,11 +244,11 @@ pub(crate) static CODE_FONT: Setting<Option<SharedString>> = Setting {
     name: "Code font",
     description: "Code and diffs",
     default: None,
-    control: Control::OpenSelect(&|_, _| fonts(["JetBrains Mono", "Geist Mono"])),
+    control: Control::OpenSelect(&|_, _| font_choices(fonts::CODE)),
 };
 
 /// The theme's font, then the bundled ones. Any installed font works when written in the file.
-fn fonts(bundled: [&'static str; 2]) -> Vec<Choice<Option<SharedString>>> {
+fn font_choices(bundled: [&'static str; 2]) -> Vec<Choice<Option<SharedString>>> {
     [Choice::new(None, "From the theme")]
         .into_iter()
         .chain(bundled.map(|font| Choice::new(Some(font.into()), font)))
@@ -369,17 +369,29 @@ fn build(scope: Scope, cx: &App) -> (Theme, Density, Vec<String>) {
     let unread = held.any(|key| key.starts_with(PROJECT_PREFIX))
         && !user_themes.scopes().any(|read| read == scope);
     let from = if unread { Scope::Everywhere } else { scope };
-    let (mut theme, mut problems) = Theme::named_in(scope, &THEME.get_in(from, cx), user_themes);
+    let name = THEME.get_in(from, cx);
+    let (mut theme, mut problems) = Theme::named_in(scope, &name, user_themes);
     if let Some(code_colors) = CODE_COLORS.get_in(from, cx) {
         let (code, code_problems) = Theme::named_in(scope, &code_colors, user_themes);
         theme.colors.syntax = code.colors.syntax;
         problems.extend(code_problems);
     }
-    if let Some(font) = UI_FONT.get_in(scope, cx) {
-        theme.fonts.ui = font;
-    }
-    if let Some(font) = CODE_FONT.get_in(scope, cx) {
-        theme.fonts.code = font;
+    let bundled = ThemeFonts::default_pair();
+    for (role, font, setting, bundled) in [
+        ("the interface", &mut theme.fonts.ui, &UI_FONT, bundled.ui),
+        ("code", &mut theme.fonts.code, &CODE_FONT, bundled.code),
+    ] {
+        let mut asked_by = format!("Theme `{name}`");
+        if let Some(set) = setting.get_in(scope, cx) {
+            asked_by = format!("`{}`", setting.key);
+            *font = set;
+        }
+        if !fonts::is_installed(font, cx) {
+            problems.push(format!(
+                "{asked_by} names `{font}`, which isn't an installed font family, so {role} uses {bundled}"
+            ));
+            *font = bundled;
+        }
     }
     let mut density = DENSITY.get_in(scope, cx).density();
     if let Some(size) = CODE_SIZE.get_in(scope, cx) {

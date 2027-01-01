@@ -232,3 +232,25 @@ fn a_setting_the_file_gets_wrong_is_ignored_with_a_warning(cx: &mut TestAppConte
     });
     assert_eq!(config.settings(), "density = 3\n");
 }
+
+#[gpui::test]
+fn a_theme_problem_is_warned_about_once_and_only_until_its_gone(cx: &mut TestAppContext) {
+    let config = Arc::new(FakeConfig::new("theme = \"gone\"\n", &[]));
+    synced(&config, cx);
+    let counts = |cx: &mut TestAppContext| {
+        let notices = cx.update(Notices::global);
+        notices.read_with(cx, |notices, _| {
+            let held = notices.held().into_iter();
+            held.map(|held| held.count).collect::<Vec<_>>()
+        })
+    };
+    cx.update(|cx| {
+        let density = cx.global::<Settings>().find("density").unwrap();
+        density.step(1, Scope::Everywhere.into(), cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(counts(cx), [1]);
+    cx.update(|cx| theme::THEME.set("tarkka-light".into(), cx));
+    cx.run_until_parked();
+    assert_eq!(counts(cx), Vec::<usize>::new());
+}

@@ -1,5 +1,9 @@
-use gpui::TestAppContext;
-use std::path::PathBuf;
+use gpui::{
+    Bounds, DevicePixels, Font, FontId, FontMetrics, FontRun, GlyphId, LineLayout, NoopTextSystem,
+    PlatformTextSystem, RenderGlyphParams, Result, Size, TestAppContext, TestDispatcher,
+    TextRenderingMode,
+};
+use std::{borrow::Cow, io, path::PathBuf, sync::Arc};
 
 use settings::{AnySetting, ControlState, EditTarget, Note};
 
@@ -235,5 +239,110 @@ fn themes_and_fonts_can_be_ones_the_lists_dont_have_yet(cx: &mut TestAppContext)
             CODE_FONT.get_in(Scope::Everywhere, cx),
             Some("Fira Code".into())
         );
+    });
+}
+
+/// Finds the fonts in `found`, and lists only the first `listed` of them.
+struct Installed {
+    found: &'static [&'static str],
+    listed: usize,
+    drawing: NoopTextSystem,
+}
+
+impl PlatformTextSystem for Installed {
+    fn font_id(&self, font: &Font) -> Result<FontId> {
+        let found = self.found.iter().position(|family| font.family == *family);
+        found
+            .map(FontId)
+            .ok_or_else(|| io::Error::other("not installed").into())
+    }
+
+    fn all_font_names(&self) -> Vec<String> {
+        let listed = self.found[..self.listed].iter();
+        listed.map(ToString::to_string).collect()
+    }
+
+    fn add_fonts(&self, fonts: Vec<Cow<'static, [u8]>>) -> Result<()> {
+        self.drawing.add_fonts(fonts)
+    }
+
+    fn font_metrics(&self, font: FontId) -> FontMetrics {
+        self.drawing.font_metrics(font)
+    }
+
+    fn typographic_bounds(&self, font: FontId, glyph: GlyphId) -> Result<Bounds<f32>> {
+        self.drawing.typographic_bounds(font, glyph)
+    }
+
+    fn advance(&self, font: FontId, glyph: GlyphId) -> Result<Size<f32>> {
+        self.drawing.advance(font, glyph)
+    }
+
+    fn glyph_for_char(&self, font: FontId, ch: char) -> Option<GlyphId> {
+        self.drawing.glyph_for_char(font, ch)
+    }
+
+    fn glyph_raster_bounds(&self, glyph: &RenderGlyphParams) -> Result<Bounds<DevicePixels>> {
+        self.drawing.glyph_raster_bounds(glyph)
+    }
+
+    fn rasterize_glyph(
+        &self,
+        glyph: &RenderGlyphParams,
+        bounds: Bounds<DevicePixels>,
+    ) -> Result<(Size<DevicePixels>, Vec<u8>)> {
+        self.drawing.rasterize_glyph(glyph, bounds)
+    }
+
+    fn layout_line(&self, text: &str, size: Pixels, runs: &[FontRun]) -> LineLayout {
+        self.drawing.layout_line(text, size, runs)
+    }
+
+    fn recommended_rendering_mode(&self, font: FontId, size: Pixels) -> TextRenderingMode {
+        self.drawing.recommended_rendering_mode(font, size)
+    }
+}
+
+fn with_fonts(found: &'static [&'static str], listed: usize) -> TestAppContext {
+    let fonts = Arc::new(Installed {
+        found,
+        listed,
+        drawing: NoopTextSystem::new(),
+    });
+    let cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, fonts);
+    cx.update(crate::init);
+    cx
+}
+
+#[test]
+fn a_missing_font_gives_way_to_the_bundled_one_and_says_who_named_it() {
+    let bundled = ThemeFonts::default_pair();
+    // A browser has only the bundled fonts, so GPUI would panic if it looked for another.
+    for fonts in [&["Inter"], &["Helvetica"]] {
+        with_fonts(fonts, 1).update(|cx| {
+            let nord = "[fonts]\nui = \"Gone\"\n".to_string();
+            cx.default_global::<UserThemes>()
+                .load([("nord".to_string(), nord)], None);
+            Settings::load("theme = \"nord\"\nfonts.code = \"Lost\"\n", cx);
+            let problems = apply(cx);
+            assert_eq!(problems.len(), 2, "{problems:?}");
+            let blames = |who: &str, font: &str| {
+                let mut problems = problems.iter();
+                problems.any(|problem| problem.contains(who) && problem.contains(font))
+            };
+            assert!(blames("`nord`", "`Gone`"), "{problems:?}");
+            assert!(blames("`fonts.code`", "`Lost`"), "{problems:?}");
+            assert_eq!(cx.theme().fonts.ui, bundled.ui);
+            assert_eq!(cx.theme().fonts.code, bundled.code);
+        });
+    }
+}
+
+#[test]
+fn a_font_the_system_finds_without_listing_it_is_used() {
+    with_fonts(&["Helvetica", "menlo"], 1).update(|cx| {
+        Settings::load("fonts.code = \"menlo\"\n", cx);
+        assert_eq!(apply(cx), Vec::<String>::new());
+        assert_eq!(cx.theme().fonts.code, "menlo");
     });
 }
