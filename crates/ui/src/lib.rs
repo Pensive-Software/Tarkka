@@ -14,7 +14,6 @@ mod folder_dialog;
 mod fuzzy;
 mod grouped;
 mod images;
-mod languages;
 mod list_splice;
 #[cfg(feature = "mocks")]
 mod mock_browser;
@@ -24,6 +23,7 @@ mod notices;
 mod palette;
 mod people;
 mod picture;
+mod plugins;
 mod popover;
 mod project;
 mod projects_folder;
@@ -65,13 +65,13 @@ use theme::{Dp, dp};
 
 #[cfg(feature = "mocks")]
 pub use demo_window::open_demo_window;
-pub use languages::{
-    apply as apply_language_settings, declare_settings as declare_language_settings,
-    follow_language_servers,
-};
 #[cfg(feature = "mocks")]
 pub use mock_browser::MockThumbnails;
 pub use palette::{Keyword, NewRepository, PaletteEvent, PaletteView, Tab};
+pub use plugins::{
+    apply as apply_language_servers, declare_settings as declare_plugin_settings,
+    follow_language_servers, refresh_plugins, start_plugins,
+};
 pub use project::{base_branch::follow_base_branches, merge_commits::follow_merge_commits};
 pub use root::{Tarkka, open_window, save_on_quit};
 pub use terminal::options::declare_settings as declare_terminal_settings;

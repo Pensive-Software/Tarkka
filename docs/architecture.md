@@ -11,6 +11,8 @@ Tarkka is a Cargo workspace, and its crates are its layers. A crate can only use
 | `components` | Building blocks that render from props and the theme. |
 | `model` | Application state, and the traits that backends implement. |
 | `git`, `github`, `config`, `lsp`, `pty`, `update` | The backends: the `git` command, GitHub's API, Tarkka's own folders on disk, language servers, the user's shell, and updates to Tarkka itself. |
+| `plugin`, `plugin-protocol` | Plugins: finding them, running their WebAssembly in a process of its own, and the API they're built against. See [plugins.md](plugins.md). |
+| `sandbox` | Runs a program that can read only the folders it's given and reach no network, as language servers and plugins do. See [sandbox.md](sandbox.md). |
 | `disk` | File reads and writes that `git` and `config` share. |
 | `theme`, `settings` | Color, type and spacing roles, and the settings each crate declares. |
 | `text`, `language`, `markdown` | Text snapshots, syntax and Markdown. None of them knows GPUI or does I/O. |

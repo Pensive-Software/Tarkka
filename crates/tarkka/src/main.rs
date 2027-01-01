@@ -21,6 +21,14 @@ use model::{Projects, PullRequestLists, Runs, Terminals, Updates};
 compile_error!("the browser build is a demo build: build it with `--features demo`");
 
 fn main() {
+    // Each plugin server runs in a process of its own, which is this executable.
+    #[cfg(not(target_family = "wasm"))]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == lsp::PLUGIN_HOST_FLAG)
+    {
+        std::process::exit(lsp::run_plugin_host());
+    }
     #[cfg(not(any(target_family = "wasm", feature = "demo")))]
     update::answer_installer();
     #[cfg(any(not(target_family = "wasm"), feature = "web-grammars"))]
@@ -51,7 +59,7 @@ fn main() {
             theme::init(cx);
             ui::init(cx);
             settings(cx);
-            ui::declare_language_settings(&language_servers.providers(), cx);
+            ui::declare_plugin_settings(language_servers.clone(), cx);
             if pty.is_some() {
                 ui::declare_terminal_settings(cx);
             }
@@ -73,9 +81,12 @@ fn main() {
             match config {
                 Some(config) => config_sync::init(config, projects.clone(), cx),
                 // With nowhere to keep it, the list starts empty each launch.
-                None => projects.update(cx, |projects, cx| {
-                    projects.set_trusted_repositories(Default::default(), cx)
-                }),
+                None => {
+                    projects.update(cx, |projects, cx| {
+                        projects.set_trusted_repositories(Default::default(), cx)
+                    });
+                    ui::start_plugins(cx);
+                }
             }
             let desktop = cx.background_executor().spawn(async { desktop::read() });
             cx.spawn(async move |cx| {

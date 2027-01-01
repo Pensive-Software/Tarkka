@@ -40,7 +40,8 @@ fn load(files: &Entity<ConfigFiles>, projects: &Entity<Projects>, cx: &mut App) 
     });
     // The settings files were read just before, but the settings observer that passes their
     // choice of servers on runs later, after trust has started servers.
-    ui::apply_language_settings(projects, cx);
+    ui::apply_language_servers(projects, cx);
+    ui::start_plugins(cx);
     projects.update(cx, |projects, cx| {
         projects.set_trusted_repositories(trusted, cx)
     });

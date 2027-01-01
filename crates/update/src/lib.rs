@@ -12,6 +12,7 @@ use std::{env, sync::Arc};
 
 use model::UpdateBackend;
 
+pub use self::server::SERVER;
 use self::{installed::Installed, packaged::Packaged};
 
 /// What finds updates to the Tarkka running. There's none for one that Cargo built or installed.

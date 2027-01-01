@@ -10,13 +10,17 @@ use gpui::{App, Global, SharedString, UpdateGlobal};
 use serde::{Serialize, de::DeserializeOwned};
 use toml_edit::{DocumentMut, Item, TableLike};
 
-use crate::{AnySetting, EditTarget, Page, ProjectId, Scope, Scopes};
+use crate::{AnySetting, Category, EditTarget, Page, ProjectId, Scope, Scopes};
 
 #[derive(Default)]
 pub struct Settings {
     declared: Vec<Declared>,
     /// Keys that a second setting tried to declare.
     clashes: BTreeSet<&'static str>,
+    /// Keys that settings had before, each with the key it has now.
+    renamed: Vec<(&'static str, &'static str)>,
+    /// Tables whose settings come and go, where one that isn't declared isn't a mistake.
+    open_tables: Vec<&'static str>,
     /// Tables a project's file keeps for their own readers, with what's wrong with a value.
     project_tables: Vec<(&'static str, CheckTable)>,
     /// The user's settings file, which applies everywhere.
@@ -94,6 +98,65 @@ impl Settings {
             .add(page, Scopes::ProjectOnly, settings);
     }
 
+    /// Lists `cards` in `category` instead of the settings declared in it, each with whose files
+    /// can set it, and reads their values from the files loaded, for settings that come and go
+    /// while Tarkka runs. Returns what's wrong with those files that wasn't before, such as a
+    /// value a new setting can't have.
+    pub fn replace(
+        category: &'static Category,
+        cards: impl IntoIterator<Item = (Page, Scopes, Vec<&'static dyn AnySetting>)>,
+        cx: &mut App,
+    ) -> Vec<String> {
+        cx.default_global::<Settings>();
+        Settings::update_global(cx, |settings, cx| {
+            let before = settings.read_again(cx);
+            settings
+                .declared
+                .retain(|known| known.page.category != category);
+            for (page, scopes, card) in cards {
+                settings.add(page, scopes, card);
+            }
+            let mut problems = settings.read_again(cx);
+            // The rest was said when each file was loaded.
+            problems.retain(|problem| !before.contains(problem));
+            problems
+        })
+    }
+
+    /// Reads each file's text again, as after what's declared changed, and returns what's wrong
+    /// with them.
+    fn read_again(&mut self, cx: &App) -> Vec<String> {
+        let mut file = std::mem::take(&mut self.user);
+        let source = file.source.clone();
+        let mut problems = self.read(&mut file, &source, Scope::Everywhere, cx);
+        self.user = file;
+        for project in self.projects.keys().copied().collect::<Vec<_>>() {
+            let mut file = self.projects.remove(&project).unwrap_or_default();
+            let source = file.source.clone();
+            problems.extend(self.read(&mut file, &source, Scope::Project(project), cx));
+            self.projects.insert(project, file);
+        }
+        problems
+    }
+
+    /// Reads the table `name` without reporting settings in it that aren't declared, which might
+    /// be one day, such as those of a plugin that isn't installed now.
+    pub fn declare_open_table(name: &'static str, cx: &mut App) {
+        let store = cx.default_global::<Settings>();
+        if !store.open_tables.contains(&name) {
+            store.open_tables.push(name);
+        }
+    }
+
+    /// Reads `old`, a key from an earlier version of Tarkka, as `new`. Changing the setting
+    /// leaves only the new key in the file.
+    pub fn declare_renamed(old: &'static str, new: &'static str, cx: &mut App) {
+        let store = cx.default_global::<Settings>();
+        if !store.renamed.contains(&(old, new)) {
+            store.renamed.push((old, new));
+        }
+    }
+
     fn add(
         &mut self,
         page: Page,
@@ -155,13 +218,20 @@ impl Settings {
     }
 
     pub fn applies(&self, setting: &dyn AnySetting, scope: Scope) -> bool {
-        scope != Scope::Everywhere || !self.is_per_project(setting.key())
+        match self.scopes(setting.key()) {
+            Some(Scopes::ProjectOnly) => scope != Scope::Everywhere,
+            Some(Scopes::EverywhereOnly) => scope == Scope::Everywhere,
+            Some(Scopes::Both) | None => true,
+        }
     }
 
     fn is_per_project(&self, key: &str) -> bool {
-        self.declared
-            .iter()
-            .any(|known| known.setting.key() == key && known.scopes == Scopes::ProjectOnly)
+        self.scopes(key) == Some(Scopes::ProjectOnly)
+    }
+
+    fn scopes(&self, key: &str) -> Option<Scopes> {
+        let known = (self.declared.iter()).find(|known| known.setting.key() == key)?;
+        Some(known.scopes)
     }
 
     /// Keyed by the select's setting.
@@ -284,10 +354,19 @@ impl Settings {
     }
 
     pub(crate) fn edit(&mut self, scope: Scope, key: &'static str, value: Option<toml::Value>) {
-        match scope {
-            Scope::Everywhere => self.user.edit(key, value),
-            Scope::Project(project) => self.projects.entry(project).or_default().edit(key, value),
+        let file = match scope {
+            Scope::Everywhere => &mut self.user,
+            Scope::Project(project) => self.projects.entry(project).or_default(),
+        };
+        // It would come back when the new key's removed.
+        for (old, _) in self.renamed.iter().filter(|(_, new)| *new == key) {
+            file.edit(old, None);
         }
+        file.edit(key, value);
+    }
+
+    fn is_in_open_table(&self, path: &str) -> bool {
+        (path.split_once('.')).is_some_and(|(table, _)| self.open_tables.contains(&table))
     }
 
     /// Adds the entries of `table` that are valid settings in `scope` to `values`, and reports the
@@ -307,11 +386,22 @@ impl Settings {
                 prefix => format!("{prefix}.{name}"),
             };
             // A quoted key with a dot in it is one key, and no setting has one.
-            let setting = self.find(&path).filter(|_| !name.contains('.'));
+            let renamed = self.renamed.iter().find(|(old, _)| *old == path);
+            let key = renamed.map_or(path.as_str(), |(_, new)| new);
+            let setting = self.find(key).filter(|_| !name.contains('.'));
             match (setting, value) {
                 (Some(setting), value) => match setting.check(&value, scope, cx) {
                     Ok(()) if !self.applies(setting, scope) => {
-                        problems.push(format!("`{path}` can only be set for a project"));
+                        problems.push(match scope {
+                            Scope::Everywhere => format!("`{path}` can only be set for a project"),
+                            Scope::Project(_) => {
+                                format!("`{path}` can't be set for one project")
+                            }
+                        });
+                    }
+                    // Both can be there, and only the new one counts.
+                    Ok(()) if renamed.is_some() => {
+                        values.entry(setting.key()).or_insert(value);
                     }
                     Ok(()) => {
                         values.insert(setting.key(), value);
@@ -321,6 +411,7 @@ impl Settings {
                 (None, toml::Value::Table(table)) if !name.contains('.') => {
                     self.read_table(table, &path, scope, values, problems, cx);
                 }
+                (None, _) if self.is_in_open_table(&path) => {}
                 (None, _) => problems.push(format!("`{path}` isn't a setting")),
             }
         }

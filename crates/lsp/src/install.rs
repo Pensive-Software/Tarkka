@@ -4,20 +4,19 @@
 
 use std::{
     fs::{self, File},
-    io::{self, Read, Write},
+    io,
     path::{Component, Path, PathBuf},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use anyhow::{Context as _, Result, anyhow, bail};
+use plugin::install::{copy_limited, once};
 use sha2::{Digest, Sha256, Sha512};
 
 use crate::servers::{ServerCommand, ServerKind};
 
 const MAX_DOWNLOAD: u64 = 256 * 1024 * 1024;
 const MAX_UNPACKED: u64 = 512 * 1024 * 1024;
-/// How long to wait for another Tarkka installing the same release.
-const LOCK_WAIT: Duration = Duration::from_secs(180);
 
 #[derive(Clone, Debug)]
 struct Release {
@@ -56,12 +55,16 @@ impl Release {
         })
     }
 
-    fn installed(&self, directory: &Path) -> bool {
+    /// Whether `directory` has the files it needs to run.
+    fn is_whole(&self, directory: &Path) -> bool {
         directory.join(&self.executable).is_file()
             && (self.server != "tsgo" || directory.join("lib/lib.d.ts").is_file())
-            && fs::read_to_string(directory.join(".complete"))
-                .is_ok_and(|value| value == self.checksum)
     }
+}
+
+/// The version of `kind` Tarkka installs, if it has one for this machine.
+pub(crate) fn version(kind: ServerKind) -> Option<String> {
+    Some(Release::for_target(kind, target().ok()?).ok()?.version)
 }
 
 pub(crate) struct Installs {
@@ -87,62 +90,31 @@ impl Installs {
         if !self.directory.is_absolute() {
             bail!("the language server cache must be an absolute path");
         }
-        let parent = self.directory.join(&release.server).join(&release.version);
-        let destination = parent.join(&release.target);
-        let command = || kind.command(destination.join(&release.executable));
-        if release.installed(&destination) {
-            return Ok(command());
-        }
-        fs::create_dir_all(&parent)
-            .with_context(|| format!("Couldn't make {}", parent.display()))?;
-        let lock = File::options()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(parent.join(format!("{}.lock", release.target)))?;
-        let started = Instant::now();
-        loop {
-            match lock.try_lock() {
-                Ok(()) => break,
-                Err(fs::TryLockError::WouldBlock) if started.elapsed() < LOCK_WAIT => {
-                    std::thread::sleep(Duration::from_millis(50));
+        let destination = self
+            .directory
+            .join(&release.server)
+            .join(&release.version)
+            .join(&release.target);
+        once(
+            &destination,
+            &release.checksum,
+            |folder| release.is_whole(folder),
+            |folder, work| {
+                let archive = work.join("download");
+                fetch(&release.url, &archive)
+                    .with_context(|| format!("Couldn't download {}", release.url))?;
+                verify(&archive, &release.checksum)?;
+                extract(release, &archive, folder)?;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let executable = folder.join(&release.executable);
+                    fs::set_permissions(&executable, fs::Permissions::from_mode(0o755))?;
                 }
-                Err(error) => bail!("Couldn't lock the language server cache: {error}"),
-            }
-        }
-        // Another Tarkka may have finished it meanwhile.
-        if release.installed(&destination) {
-            return Ok(command());
-        }
-        let staging = tempfile::Builder::new()
-            .prefix(".install-")
-            .tempdir_in(&parent)?;
-        let archive = staging.path().join("download");
-        fetch(&release.url, &archive)
-            .with_context(|| format!("Couldn't download {}", release.url))?;
-        verify(&archive, &release.checksum)?;
-        let unpacked = staging.path().join("tool");
-        fs::create_dir(&unpacked)?;
-        extract(release, &archive, &unpacked)?;
-        let executable = unpacked.join(&release.executable);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&executable, fs::Permissions::from_mode(0o755))?;
-        }
-        if !executable.is_file()
-            || (release.server == "tsgo" && !unpacked.join("lib/lib.d.ts").is_file())
-        {
-            bail!("the {} archive is missing files", release.server);
-        }
-        fs::write(unpacked.join(".complete"), &release.checksum)?;
-        // Only an incomplete folder for this exact release is ever replaced.
-        if destination.exists() {
-            fs::remove_dir_all(&destination)?;
-        }
-        fs::rename(unpacked, &destination)?;
-        Ok(command())
+                Ok(())
+            },
+        )?;
+        Ok(kind.command(destination, &release.executable))
     }
 }
 
@@ -173,22 +145,6 @@ fn download(url: &str, destination: &Path) -> Result<()> {
     copy_limited(response.body_mut().as_reader(), &mut file, MAX_DOWNLOAD)?;
     file.sync_all()?;
     Ok(())
-}
-
-fn copy_limited(mut reader: impl Read, writer: &mut impl Write, limit: u64) -> Result<u64> {
-    let mut total = 0;
-    let mut buffer = [0; 64 * 1024];
-    loop {
-        let count = reader.read(&mut buffer)?;
-        if count == 0 {
-            return Ok(total);
-        }
-        total += count as u64;
-        if total > limit {
-            bail!("the language server archive is larger than allowed");
-        }
-        writer.write_all(&buffer[..count])?;
-    }
 }
 
 fn verify(archive: &Path, expected: &str) -> Result<()> {

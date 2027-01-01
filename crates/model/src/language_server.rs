@@ -5,13 +5,16 @@
 //! bytes in the snapshot a result is stamped with, never the server's own coordinates.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fmt::Debug,
     future::Future,
     ops::Range,
     path::{Path, PathBuf},
     pin::Pin,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     task::{Context, Poll},
 };
 
@@ -23,6 +26,8 @@ use futures::{
 };
 use language::TokenSpan;
 use text::{SourceStamp, TextSnapshot};
+
+use crate::Notice;
 
 /// A server a backend can start, and the languages it analyzes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,10 +43,12 @@ pub struct ServerProvider {
     pub group: LanguageGroup,
     /// What the user can choose about how it runs, such as how much it indexes.
     pub options: Vec<ServerOption>,
+    /// Changes when the server does, as when its plugin is replaced, so one running the old
+    /// version is started again.
+    pub revision: String,
 }
 
-/// Languages that share their servers, such as JavaScript and TypeScript, which Settings lists
-/// on one page.
+/// Languages that share their servers, such as JavaScript and TypeScript.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct LanguageGroup {
     /// Its key in settings, such as `typescript`.
@@ -70,17 +77,122 @@ impl ServerOption {
 /// The value of each of a server's options, by key.
 pub type ServerOptions = BTreeMap<String, String>;
 
+/// Where a plugin comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PluginSource {
+    /// Part of Tarkka, though Settings lists it as a plugin, as it does rust-analyzer.
+    Tarkka,
+    /// It comes with Tarkka, which downloads the version it was built for.
+    Bundled,
+    /// The user installed it.
+    Installed,
+}
+
+/// Which plugins the user wants, by ID, wherever they're asked for.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PluginChoices {
+    /// Turned off everywhere, in each project too, so there's no need to download them.
+    pub off: BTreeSet<String>,
+    /// Those that come with Tarkka whose copy in the plugins folder is used instead.
+    pub local: BTreeSet<String>,
+}
+
+/// A plugin, which Settings lists with its servers and the folders it reads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginSummary {
+    /// Its ID, such as `java`, which its settings are keyed by.
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub description: String,
+    pub source: PluginSource,
+    /// Whether it comes with Tarkka and there's a copy of it in the plugins folder, which can be
+    /// used instead.
+    pub has_local_copy: bool,
+    /// The provider IDs of its servers. It has none until it's downloaded.
+    pub servers: Vec<String>,
+    /// The folders outside the worktree its servers read.
+    pub folders: Vec<PluginFolder>,
+}
+
+/// A kind of folder a plugin's servers read, such as the JDKs installed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginFolder {
+    /// The kind's key, such as `jdks`.
+    pub kind: String,
+    /// What the kind is called, such as "Installed JDKs".
+    pub label: String,
+    /// What the plugin says it reads in them.
+    pub why: String,
+    /// The folders of the kind on this machine, which its servers read unless it's turned off.
+    pub found: Vec<PathBuf>,
+}
+
+/// Kinds of folder turned off, each as a plugin's ID and the kind's key.
+pub type FoldersOff = BTreeSet<(String, String)>;
+
 /// Nothing it does blocks: starting a server answers once it's running, and a running session's
 /// replies and events arrive on channels.
 pub trait LanguageServerBackend: Send + Sync + Debug {
-    /// Every server it can start.
+    /// Every server it can start, which changes only when [`Self::refresh_plugins`] is called.
     fn providers(&self) -> Vec<ServerProvider>;
 
     /// Starts the server `provider` names for the worktree at `worktree`, with `options` holding
     /// a value for each of its options, answering once it's installed, which can take minutes
     /// the first time, and its process runs. It then initializes in the background, and files
-    /// opened meanwhile wait for it.
-    fn start(&self, worktree: &Path, provider: &str, options: &ServerOptions) -> Starting;
+    /// opened meanwhile wait for it. `progress` hears about the work it does, such as setting up
+    /// as it starts and indexing once it runs, until the server stops.
+    fn start(
+        &self,
+        worktree: &Path,
+        provider: &str,
+        options: &ServerOptions,
+        progress: ProgressSender,
+    ) -> Starting;
+
+    /// The plugins its servers are from. A backend without plugins has one for each server.
+    fn plugins(&self) -> Vec<PluginSummary> {
+        let providers = self.providers().into_iter();
+        providers.map(PluginSummary::of_server).collect()
+    }
+
+    /// Finds the plugins installed again, as when one was added, replaced or removed, returning
+    /// what to tell the user. It reads the disk, so call it off the main thread.
+    fn refresh_plugins(&self, _choices: &PluginChoices) -> Vec<Notice> {
+        Vec::new()
+    }
+
+    /// Downloads the plugins that come with Tarkka and aren't here yet, returning whether there
+    /// are any to refresh for, and what to tell the user. It can take minutes, so call it off the
+    /// main thread.
+    fn fetch_plugins(&self, _choices: &PluginChoices) -> (bool, Vec<Notice>) {
+        (false, Vec::new())
+    }
+
+    /// Calls `changed` when a plugin may have been installed, replaced or removed, until what it
+    /// returns is dropped.
+    fn watch_plugins(&self, _changed: Box<dyn Fn() + Send>) -> Result<Box<dyn Send>> {
+        Ok(Box::new(()))
+    }
+
+    /// Lends no folder of the kinds `off` names to servers that start from now on.
+    fn set_plugin_folders_off(&self, _off: FoldersOff) {}
+}
+
+impl PluginSummary {
+    /// The plugin that `server`, which is part of Tarkka, is listed as.
+    pub fn of_server(server: ServerProvider) -> Self {
+        Self {
+            name: server.label,
+            version: String::new(),
+            description: format!("Analyzes {} files", server.group.name),
+            source: PluginSource::Tarkka,
+            has_local_copy: false,
+            servers: vec![server.id.clone()],
+            folders: Vec::new(),
+            id: server.id,
+        }
+    }
 }
 
 pub type Starting = BoxFuture<'static, Result<Started>>;
@@ -89,6 +201,75 @@ pub struct Started {
     pub session: Arc<dyn LanguageSession>,
     /// Answers once, with why, when the server stops.
     pub stopped: oneshot::Receiver<String>,
+}
+
+/// Work a server says it's doing, which can take a while, such as indexing.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ServerProgress {
+    /// What it's doing, such as "Indexing".
+    pub title: String,
+    /// More about it, such as the crate it's on.
+    pub message: Option<String>,
+    /// How far along it is, from 0 to 1, when it knows.
+    pub fraction: Option<f32>,
+}
+
+/// A change to the work a server is doing.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProgressUpdate {
+    /// Which of its work this is, as it can do more than one at once.
+    pub id: String,
+    /// The work as it is now, or `None` when it's done.
+    pub progress: Option<ServerProgress>,
+}
+
+/// Where a server's work goes, as it begins, goes on and ends.
+pub type ProgressSender = mpsc::UnboundedSender<ProgressUpdate>;
+
+/// Reports setting up a server's sandbox as its work, which on Windows can take minutes the first
+/// time it's given a large folder. The work ends when this is dropped, if it began.
+pub struct SetupProgress {
+    progress: ProgressSender,
+    begun: AtomicBool,
+}
+
+impl SetupProgress {
+    /// Its ID among the server's work.
+    pub const ID: &str = "sandbox";
+    pub const TITLE: &str = "Setting up its sandbox";
+
+    pub fn new(progress: &ProgressSender) -> Self {
+        Self {
+            progress: progress.clone(),
+            begun: AtomicBool::new(false),
+        }
+    }
+
+    /// How far it's got, if it knows.
+    pub fn report(&self, fraction: Option<f32>) {
+        self.begun.store(true, Ordering::Relaxed);
+        self.send(Some(ServerProgress {
+            title: Self::TITLE.into(),
+            message: None,
+            fraction,
+        }));
+    }
+
+    fn send(&self, progress: Option<ServerProgress>) {
+        let update = ProgressUpdate {
+            id: Self::ID.into(),
+            progress,
+        };
+        self.progress.unbounded_send(update).ok();
+    }
+}
+
+impl Drop for SetupProgress {
+    fn drop(&mut self) {
+        if *self.begun.get_mut() {
+            self.send(None);
+        }
+    }
 }
 
 /// One running server for one worktree.
@@ -104,6 +285,13 @@ pub trait LanguageSession: Send + Sync {
 
     /// Whether its process is still running. A stopped session never starts again.
     fn is_running(&self) -> bool;
+
+    /// Tells the server files in the worktree may have changed on disk: the ones in `paths`,
+    /// relative to the worktree, or any file when it's `None`. Servers that watch the worktree
+    /// themselves, as language server processes do, ignore it.
+    fn files_changed(&self, paths: Option<&[PathBuf]>) {
+        let _ = paths;
+    }
 }
 
 /// A file open in a session. Requests ask about the text of the last [`Self::change`].

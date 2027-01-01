@@ -1,10 +1,7 @@
 //! The folder Tarkka keeps what it downloads or builds in, so it can be rebuilt when lost. Each
 //! cache gets a folder in it, and the backends that fill them follow the setting as it changes.
 
-use std::{
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::{path::PathBuf, sync::Arc};
 
 use gpui::{App, Global, SharedString};
 use settings::{AnySetting, Category, Control, Folder, Page, Scope, Setting, Settings};
@@ -15,7 +12,7 @@ static CATEGORY: Category = Category::new("Storage", "Cache");
 static FOLDER: Setting<Option<Folder>> = Setting {
     key: "cache.folder",
     name: "Cache folder",
-    description: "Where Tarkka keeps what it can download again, such as language servers",
+    description: "Where Tarkka keeps what it can download again, such as language servers and plugins",
     default: None,
     control: Control::Folder {
         pick: Folder::picked,
@@ -60,17 +57,13 @@ pub fn init(servers: Arc<lsp::LanguageServers>, cx: &mut App) {
             .get_in(Scope::Everywhere, cx)
             .map(|folder| folder.path().to_path_buf())
             .or(default.clone());
-        let servers_folder = folder.as_deref().map(language_servers);
-        if servers.folder() != servers_folder {
-            servers.set_folder(servers_folder);
+        if servers.cache() != folder {
+            servers.set_cache(folder);
+            ui::refresh_plugins(cx);
         }
     };
     apply(cx);
     cx.observe_global::<Settings>(apply).detach();
-}
-
-fn language_servers(cache: &Path) -> PathBuf {
-    cache.join("language-servers")
 }
 
 #[cfg(test)]

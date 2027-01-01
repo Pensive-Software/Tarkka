@@ -5,7 +5,8 @@ use std::{
 
 use gpui::{AppContext as _, TestAppContext};
 use model::{
-    FileKey, LanguageServerBackend, ServerOptions, ServerProvider, Source, Starting,
+    FileKey, LanguageServerBackend, ProgressSender, ServerOptions, ServerProvider, Source,
+    Starting,
     fixtures::{FakeConfig, FakeLanguageServers, SYNTAX_SAMPLE, TARKKA, TARKKA_ROOT},
 };
 
@@ -40,9 +41,15 @@ impl LanguageServerBackend for Started {
         FakeLanguageServers.providers()
     }
 
-    fn start(&self, worktree: &Path, provider: &str, options: &ServerOptions) -> Starting {
+    fn start(
+        &self,
+        worktree: &Path,
+        provider: &str,
+        options: &ServerOptions,
+        progress: ProgressSender,
+    ) -> Starting {
         self.0.lock().unwrap().push(provider.into());
-        FakeLanguageServers.start(worktree, provider, options)
+        FakeLanguageServers.start(worktree, provider, options, progress)
     }
 }
 
@@ -80,7 +87,7 @@ fn a_file_that_doesnt_parse_trusts_nothing(cx: &mut TestAppContext) {
 #[gpui::test]
 async fn trust_read_with_the_settings_starts_only_the_servers_they_choose(cx: &mut TestAppContext) {
     let config = Arc::new(FakeConfig::new(
-        "languages.java.language_server = false\n",
+        "[plugins]\nsample-jdtls.enabled = false\nsample-java-next.enabled = false\n",
         &[],
     ));
     config.edit_trusted(&tarkka_trusted().to_text());
@@ -101,7 +108,7 @@ async fn trust_read_with_the_settings_starts_only_the_servers_they_choose(cx: &m
     cx.update(|cx| {
         theme::init(cx);
         ui::init(cx);
-        ui::declare_language_settings(&servers.providers(), cx);
+        ui::declare_plugin_settings(servers.clone(), cx);
         crate::config_sync::init(config, projects.clone(), cx);
         ui::follow_language_servers(projects.clone(), cx);
     });

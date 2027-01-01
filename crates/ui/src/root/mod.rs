@@ -19,7 +19,7 @@ pub(crate) mod window;
 
 use std::path::{Path, PathBuf};
 
-use components::{TitleBar, TitleBarCrumb, TitleBarHead, TitleBarProject, TrustDialog};
+use components::{Activity, TitleBar, TitleBarCrumb, TitleBarHead, TitleBarProject, TrustDialog};
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable, MouseButton, SharedString,
     Subscription, Task, Window, actions, div, prelude::*, svg,
@@ -926,6 +926,17 @@ impl Tarkka {
         self.projects.read(cx).branch(project, worktree).cloned()
     }
 
+    /// What the shown worktree's language servers are busy with, such as starting or indexing.
+    fn server_activity(&self, cx: &App) -> Option<Activity> {
+        let (_, worktree) = self.shown_worktree(cx)?;
+        let work = self.projects.read(cx).language_server_work(worktree)?;
+        let activity = match work.fraction {
+            Some(fraction) => Activity::progress("language-servers", fraction),
+            None => Activity::unknown("language-servers"),
+        };
+        Some(activity.label(work.label))
+    }
+
     /// What the title bar says after the project.
     fn shown_head(&self, cx: &App) -> Option<TitleBarHead> {
         let (project, worktree) = self.shown_worktree(cx)?;
@@ -966,7 +977,11 @@ impl Tarkka {
         let (errors, warnings, list_open) = self.notices.read(cx).badge(cx);
         let settings_open = self.settings.is_some();
         let title_bar = TitleBar::new(project)
-            .when_some(self.made_activity(cx), TitleBar::activity)
+            // A clone is what the user is waiting on, so it shows over the servers' work.
+            .when_some(
+                self.made_activity(cx).or_else(|| self.server_activity(cx)),
+                TitleBar::activity,
+            )
             .when_some(self.update_button(cx), TitleBar::update)
             .controls(draws_window_controls(window))
             .on_close(quitting::close_window)

@@ -79,9 +79,11 @@ pub use git_problem::{GitProblem, GitVersion, Platform};
 pub use history::History;
 pub use language::{Comment, LanguageHint, TokenRole, TokenSpan, highlight};
 pub use language_server::{
-    Definition, Diagnostic, DiagnosticSeverity, FileEvent, Hover, InlayHint, InlayHintKind,
-    LanguageGroup, LanguageServerBackend, LanguageSession, Reply, ServerOption, ServerOptions,
-    ServerProvider, SessionFile, Stamped, Started, Starting,
+    Definition, Diagnostic, DiagnosticSeverity, FileEvent, FoldersOff, Hover, InlayHint,
+    InlayHintKind, LanguageGroup, LanguageServerBackend, LanguageSession, PluginChoices,
+    PluginFolder, PluginSource, PluginSummary, ProgressSender, ProgressUpdate, Reply, ServerOption,
+    ServerOptions, ServerProgress, ServerProvider, SessionFile, SetupProgress, Stamped, Started,
+    Starting,
 };
 pub use live_pull_request::{
     Asked, Changing, DraftReply, DraftReview, EarlierTextArrived, KnownPullRequest,
@@ -99,7 +101,7 @@ pub use project_file::{PROJECT_FILE, ProjectFile, Rename, RunConfig, RunKind};
 pub use projects::{
     Amended, Branch, CommentedCode, CommentsOn, CommitRead, ConflictDocuments, ConflictedFile,
     Discarded, Finished, GitWork, Head, Opened, Opening, Operation, PROJECT_THEMES, Project,
-    ProjectId, Projects, ProjectsEvent, RemoteBranch, ServerChoices, Tracking, Trust,
+    ProjectId, Projects, ProjectsEvent, RemoteBranch, ServerChoices, ServerWork, Tracking, Trust,
     TrustedRepositories, UNDO_FOR, UnsavedWorktree, UnsentComment, UnsentPage, UnsentSummary, Work,
     WorkKind, Worktree, WorktreeState, skipped_conflicted,
 };

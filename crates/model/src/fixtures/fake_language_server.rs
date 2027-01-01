@@ -28,8 +28,9 @@ use text::TextSnapshot;
 
 use crate::{
     Definition, Diagnostic, DiagnosticSeverity, FileEvent, FixtureGap, Hover, InlayHint,
-    InlayHintKind, LanguageGroup, LanguageServerBackend, LanguageSession, Reply, ServerOption,
-    ServerOptions, ServerProvider, SessionFile, Stamped, Started, Starting, TokenRole, TokenSpan,
+    InlayHintKind, LanguageGroup, LanguageServerBackend, LanguageSession, ProgressSender, Reply,
+    ServerOption, ServerOptions, ServerProvider, SessionFile, Stamped, Started, Starting,
+    TokenRole, TokenSpan,
 };
 
 /// Its Rust server's provider ID.
@@ -59,6 +60,7 @@ impl LanguageServerBackend for FakeLanguageServers {
                 languages: vec!["rust".into()],
                 group: group("rust", "Rust"),
                 options: Vec::new(),
+                revision: String::new(),
             },
             ServerProvider {
                 id: jdtls.into(),
@@ -66,6 +68,7 @@ impl LanguageServerBackend for FakeLanguageServers {
                 languages: vec!["java".into()],
                 group: java.clone(),
                 options: Vec::new(),
+                revision: String::new(),
             },
             ServerProvider {
                 id: java_next.into(),
@@ -83,11 +86,18 @@ impl LanguageServerBackend for FakeLanguageServers {
                         ("full".into(), "Full".into()),
                     ],
                 }],
+                revision: String::new(),
             },
         ]
     }
 
-    fn start(&self, _worktree: &Path, provider: &str, _options: &ServerOptions) -> Starting {
+    fn start(
+        &self,
+        _worktree: &Path,
+        provider: &str,
+        _options: &ServerOptions,
+        _progress: ProgressSender,
+    ) -> Starting {
         if provider != FAKE_SERVER && !FAKE_JAVA_SERVERS.contains(&provider) {
             return future::ready(Err(FixtureGap(format!(
                 "FakeLanguageServers has no server called {provider}"

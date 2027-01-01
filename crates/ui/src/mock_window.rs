@@ -5,10 +5,7 @@ use std::sync::Arc;
 
 use gpui::{AnyElement, AnyView, App, AppContext, Context, Entity, Window, div, prelude::*};
 use mock::Mock;
-use model::{
-    Desktop, FileManager, LanguageServerBackend, ProjectId, Projects, Terminals,
-    TrustedRepositories, fixtures,
-};
+use model::{Desktop, FileManager, ProjectId, Projects, Terminals, TrustedRepositories, fixtures};
 use theme::ActiveTheme;
 
 use crate::{project::Panel, root::Tarkka};
@@ -96,7 +93,7 @@ pub(crate) fn set_file_manager(cx: &mut App) {
 /// The settings offer the branches of `projects` to pick from.
 pub(crate) fn declare_settings(projects: &Entity<Projects>, cx: &mut App) {
     crate::declare_settings(cx);
-    crate::languages::declare_settings(&fixtures::FakeLanguageServers.providers(), cx);
+    crate::plugins::declare_settings(Arc::new(fixtures::FakeLanguageServers), cx);
     crate::project::base_branch::list_branches_unless_listed(projects.clone(), cx);
 }
 

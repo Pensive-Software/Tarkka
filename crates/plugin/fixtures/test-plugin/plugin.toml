@@ -1,0 +1,21 @@
+id = "test-plugin"
+name = "Test plugin"
+version = "1.0.0"
+description = "Just enough of a plugin for Tarkka's tests"
+
+[[language_server]]
+id = "test-server"
+name = "Test server"
+module = "plugin.wasm"
+languages = ["rust"]
+group = { id = "rust", name = "Rust" }
+
+[[language_server.option]]
+key = "depth"
+name = "Depth"
+choices = [
+    { value = "shallow", label = "Shallow" },
+    { value = "deep", label = "Deep" },
+    { value = "refuse", label = "Refuse to start" },
+    { value = "hang", label = "Never finish starting" },
+]

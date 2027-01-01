@@ -13,8 +13,9 @@ use gpui::{AnyView, App, AppContext as _, Context, Entity, Window, div, prelude:
 use mock::Mock;
 use model::{
     CommentedCode, CommentsOn, Desktop, DiffLine, ForgeRepository, GitBackend as _, Notice,
-    Operation, Origin, Projects, ReviewComment, ReviewPlace, ReviewThread, Rope, Runs, Source,
-    Terminals, UnsentComment, UnsentPage, UnsentSummary, UpdateStatus, Updates,
+    Operation, Origin, Projects, ReviewComment, ReviewPlace, ReviewThread, Rope, Runs,
+    ServerProgress, Source, Terminals, UnsentComment, UnsentPage, UnsentSummary, UpdateStatus,
+    Updates,
     fixtures::{
         self, CONFLICTED_SAMPLE, FailingRead, FakeGit, FakePty, FakeUpdates, HARBOR, HARBOR_ROOT,
         TARKKA, TARKKA_DETACHED, TARKKA_ROOT,
@@ -61,6 +62,17 @@ impl Tarkka {
         };
         let notice = operation.failed(&anyhow::anyhow!(error.to_owned()));
         self.made_notice.show_lasting(Made::Clone, notice);
+    }
+
+    /// Shows the shown worktree's language server doing `progress`, as if it had just said so.
+    fn show_language_server_work(&mut self, progress: ServerProgress, cx: &mut App) {
+        let Some((_, worktree)) = self.shown_worktree(cx) else {
+            return;
+        };
+        let worktree = worktree.to_path_buf();
+        self.projects.update(cx, |projects, _| {
+            projects.show_language_server_work(&worktree, fixtures::FAKE_SERVER, progress)
+        });
     }
 }
 
@@ -456,6 +468,20 @@ pub(crate) fn mocks() -> Vec<Mock> {
         mock_window::mock("root", "cloning", |w, cx| {
             let view = mock_window::tarkka(Some(TARKKA), w, cx);
             view.update(cx, |tarkka, cx| tarkka.show_cloning("zed", cx));
+            view.into()
+        }),
+        mock_window::mock("root", "language_server_indexing", |w, cx| {
+            let view = mock_window::tarkka(Some(TARKKA), w, cx);
+            view.update(cx, |tarkka, cx| {
+                tarkka.show_language_server_work(
+                    ServerProgress {
+                        title: "Indexing".into(),
+                        message: Some("120/400 (serde)".into()),
+                        fraction: Some(0.3),
+                    },
+                    cx,
+                )
+            });
             view.into()
         }),
         mock_window::mock("root", "clone_failed", |w, cx| {

@@ -44,7 +44,20 @@ pub fn startup() -> Startup {
         eprintln!("Couldn't find a home folder, so Tarkka won't remember the projects opened");
     }
     let git = Arc::new(git::GitCli::from_env().with_shell_path());
-    let language_servers = Arc::new(lsp::LanguageServers::default());
+    let mut language_servers = lsp::LanguageServers::default();
+    if let Some(config) = &config {
+        match lsp::PluginHost::this_executable() {
+            Ok(host) => {
+                language_servers = language_servers.with_plugins(lsp::Plugins {
+                    folder: config.plugins_dir(),
+                    host,
+                    server: update::SERVER.into(),
+                });
+            }
+            Err(error) => eprintln!("Tarkka can't run plugins: {error:#}"),
+        }
+    }
+    let language_servers = Arc::new(language_servers);
     Startup {
         projects: Box::new(move |_| Projects::new(git)),
         paths,

@@ -1,26 +1,21 @@
 //! The settings view's mocks: a window on the sample project with Settings open.
 
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 
 use gpui::{AnyView, App, Context, Entity, Window};
 use mock::Mock;
 use model::{
     ProjectId, RunKind,
-    fixtures::{self, FAKE_JAVA_SERVERS, SAMPLE_PROJECT_THEME, TARKKA, TARKKA_ROOT},
+    fixtures::{self, SAMPLE_PROJECT_THEME, TARKKA, TARKKA_ROOT},
 };
 use settings::{Scope, Settings};
 use theme::DensityPreset;
 
 use super::{Place, SettingsView, Spot};
-use crate::{mock_window, root::Tarkka, run_configs};
+use crate::{mock_window, plugins, root::Tarkka, run_configs};
 
 /// The Command palette category, second on the rail, with three pages.
 const PALETTE: usize = 1;
-/// The Languages category's Java page, the sample servers' second, with a choice of two.
-const JAVA: Spot = Spot {
-    category: 3,
-    page: 1,
-};
 /// The Files category, whose first page has the most settings.
 const FILES: usize = 4;
 /// The Git category's Branches page, whose base branch only a project's settings list.
@@ -78,6 +73,19 @@ fn run(
     view.into()
 }
 
+/// A window on tarkka with Settings open on Plugins, which lists the sample plugin, with
+/// `settings` loaded.
+fn plugins(settings: &str, window: &mut Window, cx: &mut App) -> AnyView {
+    // Before the window declares the sample servers'.
+    plugins::declare_settings(Arc::new(plugins::SamplePlugins::default()), cx);
+    let view = mock_window::tarkka(Some(TARKKA), window, cx);
+    Settings::load(settings, cx);
+    view.update(cx, |tarkka, cx| {
+        tarkka.open_settings_at(Place::Category(&plugins::CATEGORY), window, cx);
+    });
+    view.into()
+}
+
 /// Settings open on Run, in a project whose package.json holds `package`.
 fn run_scripts(package: &str, window: &mut Window, cx: &mut App) -> AnyView {
     let projects = fixtures::packaged_projects(package, cx);
@@ -105,9 +113,18 @@ impl SettingsView {
     }
 }
 
-/// Settings that pick the sample's second Java server, which has options, for Java.
-fn java_next() -> String {
-    format!("[languages.java]\nserver = \"{}\"\n", FAKE_JAVA_SERVERS[1])
+/// Settings open on the sample servers' second Java plugin, which has options, with `settings`
+/// loaded.
+fn java_next(settings: &str, w: &mut Window, cx: &mut App) -> AnyView {
+    let view = mock_window::tarkka(Some(TARKKA), w, cx);
+    // After the window declares them, so the file's values are kept.
+    Settings::load(settings, cx);
+    let place = Place::Setting {
+        key: "plugins.sample-java-next.enabled",
+        scope: Scope::Everywhere,
+    };
+    view.update(cx, |tarkka, cx| tarkka.open_settings_at(place, w, cx));
+    view.into()
 }
 
 pub(crate) fn mocks() -> Vec<Mock> {
@@ -205,6 +222,14 @@ pub(crate) fn mocks() -> Vec<Mock> {
                 cx,
             )
         }),
+        mock_window::mock("settings", "plugins", |w, cx| plugins("", w, cx)),
+        mock_window::mock("settings", "plugins_folder_off", |w, cx| {
+            plugins(
+                "[plugins.soopy-java.folders]\nmaven-repository = false\n",
+                w,
+                cx,
+            )
+        }),
         mock_window::mock("settings", "long_project_name_notice", |w, cx| {
             window(
                 |view, cx| {
@@ -215,27 +240,11 @@ pub(crate) fn mocks() -> Vec<Mock> {
                 cx,
             )
         }),
-        mock_window::mock("settings", "languages_server_options", |w, cx| {
-            window(
-                |view, cx| {
-                    // After the window declares them, so the file's values are kept.
-                    Settings::load(&java_next(), cx);
-                    view.jump_to(JAVA, None, cx);
-                },
-                w,
-                cx,
-            )
+        mock_window::mock("settings", "plugins_server_options", |w, cx| {
+            java_next("languages.java.server = \"sample-java-next\"\n", w, cx)
         }),
-        mock_window::mock("settings", "languages_off", |w, cx| {
-            window(
-                |view, cx| {
-                    let off = format!("{}language_server = false\n", java_next());
-                    Settings::load(&off, cx);
-                    view.jump_to(JAVA, None, cx);
-                },
-                w,
-                cx,
-            )
+        mock_window::mock("settings", "plugins_off", |w, cx| {
+            java_next("plugins.sample-java-next.enabled = false\n", w, cx)
         }),
         mock_window::fixed("settings", "dense", |w, cx| {
             cx.set_global(DensityPreset::Dense.density());

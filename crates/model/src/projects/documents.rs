@@ -275,16 +275,21 @@ impl Projects {
     /// Uses `languages` for every document, a commit's too, both those open now and those opened
     /// from now on. One being opened gets the latest when it opens.
     pub fn set_languages(&mut self, languages: Arc<language::Registry>, cx: &mut Context<Self>) {
-        self.languages = self.with_language_servers(&languages);
         self.configured_languages = languages;
+        self.follow_languages(cx);
+        self.attach_language_servers(cx);
+        cx.notify();
+    }
+
+    /// Gives each document the languages, with the language servers there are now.
+    pub(super) fn follow_languages(&mut self, cx: &mut Context<Self>) {
+        self.languages = self.with_language_servers(&self.configured_languages);
         let documents: Vec<_> = self.open_documents(cx).map(|(.., it)| it).collect();
         for document in documents {
             document.update(cx, |document, cx| {
                 document.set_languages(self.languages.clone(), cx)
             });
         }
-        self.attach_language_servers(cx);
-        cx.notify();
     }
 
     /// Both versions of each file at `paths` in `source`, following the renames it's known to have.

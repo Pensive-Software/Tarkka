@@ -370,3 +370,80 @@ fn edits_to_a_broken_file_stay_in_memory(cx: &mut TestAppContext) {
         );
     });
 }
+
+static PLUGINS: Category = Category::new("Plugins", "For tests");
+static TABS_SHOWN: Setting<bool> = Setting {
+    key: "plugins.tabs",
+    name: "Tabs",
+    description: "",
+    default: true,
+    control: Control::Toggle,
+};
+
+/// `settings` as the only ones in the Plugins category, which `scopes` can set.
+fn replace(scopes: Scopes, settings: Vec<&'static dyn AnySetting>, cx: &mut App) -> Vec<String> {
+    let card = (Page::new(&PLUGINS, "Tabs"), scopes, settings);
+    Settings::replace(&PLUGINS, [card], cx)
+}
+
+#[gpui::test]
+fn a_wrong_value_is_reported_once_its_setting_is_declared(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        Settings::declare_open_table("plugins", cx);
+        let source = "unknown = 1\n[plugins]\ntabs = 3\nother = 3\n";
+        assert_eq!(Settings::load(source, cx).len(), 1);
+        let problems = replace(Scopes::Both, vec![&TABS_SHOWN], cx);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].contains("`plugins.tabs`"), "{problems:?}");
+        assert!(replace(Scopes::Both, vec![&TABS_SHOWN], cx).is_empty());
+    });
+}
+
+#[gpui::test]
+fn a_setting_declared_after_its_file_was_read_has_the_files_value(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        Settings::declare_open_table("plugins", cx);
+        let source = "[plugins]\ntabs = false\n";
+        assert_eq!(Settings::load(source, cx), Vec::<String>::new());
+        assert!(TABS_SHOWN.get_in(Scope::Everywhere, cx));
+        replace(Scopes::Both, vec![&TABS_SHOWN], cx);
+        assert!(!TABS_SHOWN.get_in(Scope::Everywhere, cx));
+        replace(Scopes::Both, Vec::new(), cx);
+        assert!(TABS_SHOWN.get_in(Scope::Everywhere, cx));
+        assert_eq!(cx.global::<Settings>().declared().count(), 0);
+        assert_eq!(cx.global::<Settings>().source(), source);
+    });
+}
+
+#[gpui::test]
+fn a_setting_for_everyone_isnt_read_from_a_project(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        replace(Scopes::EverywhereOnly, vec![&TABS_SHOWN], cx);
+        let problems = Settings::load_project(ProjectId(1), "plugins.tabs = false\n", cx);
+        assert_eq!(problems, ["`plugins.tabs` can't be set for one project"]);
+        assert!(TABS_SHOWN.get_in(Scope::Project(ProjectId(1)), cx));
+        assert_eq!(
+            Settings::load("plugins.tabs = false\n", cx),
+            Vec::<String>::new()
+        );
+        assert!(!TABS_SHOWN.get_in(Scope::Project(ProjectId(1)), cx));
+    });
+}
+
+#[gpui::test]
+fn a_renamed_setting_is_read_by_its_old_key_until_its_changed(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        Settings::declare_renamed("tabs.shown", TABS_SHOWN.key, cx);
+        replace(Scopes::Both, vec![&TABS_SHOWN], cx);
+        let old = "[tabs]\nshown = false\n";
+        assert_eq!(Settings::load(old, cx), Vec::<String>::new());
+        assert!(!TABS_SHOWN.get_in(Scope::Everywhere, cx));
+        Settings::load(&format!("{old}[plugins]\ntabs = true\n"), cx);
+        assert!(TABS_SHOWN.get_in(Scope::Everywhere, cx));
+
+        Settings::load(old, cx);
+        TABS_SHOWN.set(true, cx);
+        assert!(TABS_SHOWN.get_in(Scope::Everywhere, cx));
+        assert_eq!(cx.global::<Settings>().source(), "");
+    });
+}
