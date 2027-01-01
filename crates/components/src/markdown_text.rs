@@ -6,7 +6,7 @@ mod image;
 mod images;
 mod table;
 
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, ops::Range, rc::Rc};
 
 use gpui::{
     AnyElement, App, ElementId, FontWeight, Hsla, Pixels, SharedString, Window, div, prelude::*,
@@ -39,6 +39,7 @@ const SECTION: Dp = dp(19.);
 pub struct MarkdownText {
     id: ElementId,
     document: Rc<Document>,
+    blocks: Range<usize>,
     width: Pixels,
     look: Rc<[CodeLook]>,
     images: Option<Rc<dyn Images>>,
@@ -55,6 +56,7 @@ impl MarkdownText {
     pub fn new(id: impl Into<ElementId>, document: Rc<Document>, width: Pixels) -> Self {
         Self {
             id: id.into(),
+            blocks: 0..document.blocks.len(),
             document,
             width,
             look: Rc::default(),
@@ -66,6 +68,12 @@ impl MarkdownText {
             before_image: usize::MAX,
             on_section: None,
         }
+    }
+
+    /// Only these of its blocks, for a list that draws the ones on screen.
+    pub fn blocks(mut self, blocks: Range<usize>) -> Self {
+        self.blocks = blocks;
+        self
     }
 
     /// The colors and changed lines of each block of code, in the document's order.
@@ -141,7 +149,12 @@ impl RenderOnce for MarkdownText {
             images_left: Cell::new(Some(self.before_image)),
         };
         let id = self.id.clone();
-        root.child(drawing.column(&self.document.blocks, false, &id, self.width, window, cx))
+        let blocks = &self.document.blocks[self.blocks.clone()];
+        // What's between the first of them and the block before it, which another one draws.
+        let above =
+            (self.blocks.start > 0).then(|| blocks.first().map(|it| drawing.above(it, false)));
+        root.children(above.flatten().map(|above| div().h(above)))
+            .child(drawing.column(blocks, false, &id, self.width, window, cx))
     }
 }
 
@@ -183,9 +196,7 @@ impl Drawing<'_> {
             let id = child_id(id, index.to_string());
             let above = match block {
                 _ if index == 0 => dp(0.),
-                Block::Heading(..) if !self.look.small => GAP + ABOVE_HEADING,
-                Block::List { .. } if in_item => ITEM_GAP,
-                _ => GAP,
+                block => self.above(block, in_item),
             };
             div()
                 .flex()
@@ -203,6 +214,15 @@ impl Drawing<'_> {
             .min_w_0()
             .children(blocks)
             .into_any_element()
+    }
+
+    /// The room over `block` when another is above it.
+    fn above(&self, block: &Block, in_item: bool) -> Dp {
+        match block {
+            Block::Heading(..) if !self.look.small => GAP + ABOVE_HEADING,
+            Block::List { .. } if in_item => ITEM_GAP,
+            _ => GAP,
+        }
     }
 
     fn shows(&self, block: &Block) -> bool {

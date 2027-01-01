@@ -61,7 +61,7 @@ impl MainView {
                 .as_ref()
                 .filter(|_| !path_row)
                 .map(|(key, file)| self.file_controls(half, key, file, cx));
-            self.render_tab_bar(half, mode, path_row, cx)
+            self.render_tab_bar(half, path_row, cx)
                 .quiet(quiet)
                 .when_some(controls, |row, controls| {
                     row.trailing(div().flex().items_center().gap_2().children(controls))
@@ -107,13 +107,7 @@ impl MainView {
             .into_any_element()
     }
 
-    fn render_tab_bar(
-        &self,
-        half: &Half,
-        mode: TabsMode,
-        path_row: bool,
-        cx: &mut Context<Self>,
-    ) -> TabBar {
+    fn render_tab_bar(&self, half: &Half, path_row: bool, cx: &mut Context<Self>) -> TabBar {
         let mut names = HashMap::<_, usize>::new();
         for tab in half.tabs.iter() {
             if let Tab::File(tab) = tab {
@@ -124,7 +118,7 @@ impl MainView {
             Tab::File(tab) => {
                 let shared = names[&tab.key.path.file_name()] > 1;
                 self.file_tab(tab, shared, cx)
-                    .preview(tab.preview && mode == TabsMode::Preview)
+                    .preview(tab.preview)
                     .when(!path_row, |row| {
                         let path = tab.key.path.display();
                         row.tooltip(match tab.key.as_supplied() {
@@ -232,7 +226,10 @@ impl MainView {
                 let problem = read_error::problem("file-problem", title, why, cx).on_retry(retry);
                 PanelMessage::problem("file-message", problem).into_any_element()
             }
-            _ => half.editor.clone().into_any_element(),
+            _ => match half.tabs.selected_file().and_then(|tab| tab.page.clone()) {
+                Some(page) => page.into_any_element(),
+                None => half.editor.clone().into_any_element(),
+            },
         };
         let path_row = controls.map(|controls| {
             div()
@@ -278,25 +275,55 @@ impl MainView {
         let mode = half.editor.read(cx).mode();
         let mut controls = Vec::new();
         controls.extend(self.render_conflicts(half, key, file, cx));
-        let failed = half.editor.read(cx).blame_failed(cx);
-        controls.push(blame_button(self.worktree.scope(), failed, cx).into_any_element());
-        controls.push(
-            SegmentedControl::icons(
-                "editor-mode",
-                Mode::VARIANTS.iter().map(|mode| mode.icon()),
-                Mode::VARIANTS.iter().position(|&each| each == mode),
-            )
-            .tooltips(Mode::VARIANTS.iter().map(|mode| mode.label()))
-            .on_select(view_callback_with(
-                cx,
-                move |this: &mut Self, index: usize, _, cx| {
-                    this.pick_mode(Mode::VARIANTS[index], cx)
-                },
-            ))
-            .into_any_element(),
-        );
+        let has_page = self.is_markdown(key, cx) && !file.is_conflicted();
+        let rendered = has_page && half.tabs.selected_file().is_some_and(|tab| tab.rendered);
+        // Blame and the modes only change the text.
+        if !rendered {
+            let failed = half.editor.read(cx).blame_failed(cx);
+            controls.push(blame_button(self.worktree.scope(), failed, cx).into_any_element());
+            controls.push(
+                SegmentedControl::icons(
+                    "editor-mode",
+                    Mode::VARIANTS.iter().map(|mode| mode.icon()),
+                    Mode::VARIANTS.iter().position(|&each| each == mode),
+                )
+                .tooltips(Mode::VARIANTS.iter().map(|mode| mode.label()))
+                .on_select(view_callback_with(
+                    cx,
+                    move |this: &mut Self, index: usize, _, cx| {
+                        this.pick_mode(Mode::VARIANTS[index], cx)
+                    },
+                ))
+                .into_any_element(),
+            );
+        }
+        // After them, so it stays where it is as they come and go.
+        if has_page {
+            controls.push(self.view_switch(key, rendered, cx).into_any_element());
+        }
         controls.push(DiffStat::new(file.added, file.removed).into_any_element());
         controls
+    }
+
+    fn view_switch(
+        &self,
+        key: &FileKey,
+        rendered: bool,
+        cx: &mut Context<Self>,
+    ) -> SegmentedControl {
+        let key = key.clone();
+        SegmentedControl::icons(
+            "markdown-view",
+            [IconName::Pencil, IconName::BookOpen],
+            usize::from(rendered),
+        )
+        .tooltips(["Text", "Page"])
+        .on_select(view_callback_with(
+            cx,
+            move |this: &mut Self, index, window, cx| {
+                this.pick_rendered(&key, index == 1, window, cx)
+            },
+        ))
     }
 
     fn crumbs(&self, key: &FileKey, file: &FileChange, unsaved: bool, cx: &App) -> Vec<AnyElement> {

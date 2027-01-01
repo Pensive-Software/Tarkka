@@ -28,8 +28,8 @@ use std::path::{Path, PathBuf};
 
 use components::IconName;
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Subscription, Window,
-    actions, div, prelude::*,
+    App, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Subscription, Task,
+    Window, actions, div, prelude::*,
 };
 use model::{Checkout, FileKey, Finished, Load, Notice, ProjectId, Projects, Source};
 use strum::VariantArray;
@@ -79,6 +79,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
         key_binding("escape", Disarm, Some("ProjectView && !Terminal"), cx),
     ]);
     files_panel::new_file::bind_keys(cx);
+    main_view::markdown_page::bind_keys(cx);
     conflict_screen::bind_keys(cx);
 }
 
@@ -236,11 +237,19 @@ impl ProjectView {
                 }
             },
         );
-        if worktree_state.read(cx).files().is_none() {
-            projects
-                .update(cx, |projects, cx| projects.read_files(worktree.clone(), cx))
-                .detach();
-        }
+        let files = match worktree_state.read(cx).files() {
+            Some(_) => Task::ready(Ok(())),
+            None => projects.update(cx, |projects, cx| projects.read_files(worktree.clone(), cx)),
+        };
+        cx.spawn(async move |this, cx| {
+            if files.await.is_ok() {
+                this.update(cx, |this, cx| {
+                    (this.main_view).update(cx, |main_view, cx| main_view.open_readme(cx))
+                })
+                .ok();
+            }
+        })
+        .detach();
         background_fetch::fetch(&projects, &worktree, cx);
         // Git may have changed while another app had focus, and the remotes while Tarkka was
         // away.
@@ -492,6 +501,7 @@ impl ProjectView {
             main_view.select_uncommitted_path(path, cx)
         });
         if let FilesEvent::Created(_) = event {
+            (self.main_view).update(cx, |main_view, cx| main_view.show_text(cx));
             window.focus(&self.main_view.read(cx).editor().focus_handle(cx), cx);
         }
     }

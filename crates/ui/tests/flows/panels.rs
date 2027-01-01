@@ -26,10 +26,11 @@ fn mode(window: &mut Window) -> &'static str {
         .expect("the editor's mode switch isn't drawn")
 }
 
-/// Opens README.md, which no change touches, from the Files panel.
+/// Opens README.md, which no change touches, from the Files panel, as text.
 fn open_readme(window: &mut Window) {
     window.click("rail:Files");
     window.click("row:README.md");
+    window.click("segment:Text");
     assert!(window.shows_file("README.md"));
 }
 
@@ -44,8 +45,7 @@ fn a_file_opened_from_the_files_panel_shows_plain(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_file_opened_from_the_files_panel_of_a_new_project_shows_plain(cx: &mut TestAppContext) {
     let mut window = App::new(cx).open(TARKKA);
-    window.click("row:README.md");
-    assert!(window.shows_file("README.md"));
+    open_readme(&mut window);
     assert_eq!(mode(&mut window), "Plain");
 }
 

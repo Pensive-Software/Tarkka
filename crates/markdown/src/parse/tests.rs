@@ -823,3 +823,23 @@ fn documentation_has_no_rule_with_nothing_to_divide() {
     assert_eq!(text.text, "b c");
     assert!(Document::docs("```\n\n```\n---").blocks.is_empty());
 }
+
+#[test]
+fn a_files_lines_run_on_and_its_rules_and_front_matter_stay() {
+    let front = "---\ntitle: Ferry\n---\n\n";
+    let document = Document::file(&format!("{front}one\ntwo :tada: #12\n\n---\n\n---\n"));
+    assert_eq!(
+        document.blocks,
+        [
+            Block::Code(0),
+            paragraph("one two 🎉 #12"),
+            Block::Rule,
+            Block::Rule
+        ]
+    );
+    let Code { language, text, .. } = &document.code[0];
+    assert_eq!(
+        (language.as_deref(), text.trim_end()),
+        (Some("yaml"), "title: Ferry")
+    );
+}

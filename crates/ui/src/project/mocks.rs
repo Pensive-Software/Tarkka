@@ -1,6 +1,7 @@
 //! The project's window: tarkka's in each state, built from the sample changes, then harbor's
 //! partway through a merge. What only changes the Changes panel is in that panel's own mocks.
 
+mod markdown;
 mod open_pull_request;
 mod reading_tab;
 
@@ -101,6 +102,7 @@ pub(crate) fn mocks() -> Vec<Mock> {
     let mut mocks = window_mocks();
     mocks.extend(super::changes_panel::mocks());
     mocks.extend(super::conflict_screen::mocks());
+    mocks.extend(markdown::mocks());
     mocks.extend(open_pull_request::mocks());
     mocks.extend(reading_tab::mocks());
     mocks

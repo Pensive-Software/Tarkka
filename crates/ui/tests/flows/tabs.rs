@@ -127,15 +127,6 @@ fn closing_the_last_tab_leaves_the_main_view_empty_until_a_file_is_selected(
 }
 
 #[gpui::test]
-fn a_project_opens_with_nothing_shown_until_changes_is_picked(cx: &mut TestAppContext) {
-    let mut window = App::new(cx).open(TARKKA);
-    assert_eq!(tabs(&mut window), Vec::<&str>::new());
-
-    window.click("rail:Changes");
-    assert!(window.shows_page_at("palette.rs"));
-}
-
-#[gpui::test]
 fn only_changes_on_the_rail_brings_back_the_changes_once_every_tab_is_closed(
     cx: &mut TestAppContext,
 ) {

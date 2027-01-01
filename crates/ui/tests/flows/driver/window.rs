@@ -226,6 +226,9 @@ impl Window {
         self.press(Key::FilterFiles);
         self.type_text(name);
         self.click(&format!("row:{name}"));
+        if self.shows("segment:Text") {
+            self.click("segment:Text");
+        }
         self.press(Key::FilterFiles);
         self.press(Key::SelectAll);
         self.press(Key::Backspace);

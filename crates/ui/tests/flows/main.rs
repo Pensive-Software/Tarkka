@@ -15,6 +15,7 @@ mod focus;
 mod git_wanted;
 mod halves;
 mod making;
+mod markdown;
 mod menus;
 #[cfg(feature = "mocks")]
 mod mocks;

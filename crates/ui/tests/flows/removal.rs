@@ -366,6 +366,8 @@ fn a_worktree_with_unsaved_edits_is_marked_and_goes_once_asked(cx: &mut TestAppC
         assert!(window.shows("palette-mark:1 unsaved"), "{save}");
         window.click("confirm:Delete?");
         assert!(!has(&app, MERGED, "").0, "{save}");
+        // Its toast would cover the next window's switch to the text.
+        window.wait(Duration::from_secs(30));
     }
 }
 

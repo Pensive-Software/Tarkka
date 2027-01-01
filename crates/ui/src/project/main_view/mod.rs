@@ -6,10 +6,12 @@ mod conflicts;
 mod half;
 mod half_view;
 mod halves;
+pub(super) mod markdown_page;
 #[cfg(feature = "mocks")]
 pub(super) mod mocks;
 mod pages;
 mod remembered;
+mod rendered;
 mod run_logs;
 pub(super) mod split;
 mod tab_drag;
@@ -18,6 +20,7 @@ pub(super) mod tabs;
 mod terminals;
 
 use std::{
+    mem,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -105,6 +108,9 @@ pub(crate) struct MainView {
     reopened_unchecked: bool,
     /// The tabs as last remembered.
     remembered: OpenTabs,
+    /// Whether the README opened by itself and nothing else did since. The changes take its place
+    /// once their panel shows.
+    on_readme: bool,
     /// Set once one of its steps has run here.
     sign_in: Option<Entity<SignIn>>,
     rail: Entity<PanelRail>,
@@ -158,6 +164,7 @@ impl MainView {
             unpicked: Unpicked::default(),
             reopened_unchecked: false,
             remembered: OpenTabs::default(),
+            on_readme: false,
             sign_in: None,
             rail,
             modes: Modes::default(),
@@ -289,7 +296,7 @@ impl MainView {
 
     /// Shows the file in its tab if it has one, or in a new tab at the end of the half used last.
     pub(super) fn select(&mut self, key: FileKey, cx: &mut Context<Self>) {
-        self.unpicked = Unpicked::Nothing;
+        (self.unpicked, self.on_readme) = (Unpicked::Nothing, false);
         let id = TabId::File(key.clone());
         let which = self.halves.use_half_with(&id);
         let mode = TABS.get_in(self.worktree.scope(), cx);
@@ -298,9 +305,12 @@ impl MainView {
             None => {
                 let changed = self.worktree.changes(cx).uncommitted_file(&key).is_some();
                 let preview = mode == TabsMode::Preview;
-                let tab = Tab::File(FileTab::new(key.clone(), changed, preview));
+                let tab = Tab::File(FileTab {
+                    rendered: self.opens_rendered(&key, cx),
+                    ..FileTab::new(key.clone(), changed, preview)
+                });
                 let tabs = &mut self.halves[which].tabs;
-                match tabs.preview().filter(|_| preview) {
+                match tabs.preview() {
                     Some(index) => tabs.replace(index, tab),
                     None => {
                         tabs.push(tab);
@@ -381,6 +391,7 @@ impl MainView {
         tab.opened = opened;
         tab.opening = None;
         tab.observed = observed;
+        tab.page = None;
         if self.close_if_gone(&key, cx) {
             return;
         }
@@ -388,6 +399,7 @@ impl MainView {
         if tabs.selected_file().is_some_and(|tab| tab.key == key) {
             self.show_selected(which, cx);
         }
+        self.follow_rendered(&key, cx);
         cx.notify();
     }
 
@@ -400,7 +412,10 @@ impl MainView {
     fn shown_focus(&self, cx: &App) -> FocusHandle {
         let half = self.halves.used();
         match half.tabs.selected() {
-            Some(Tab::File(_)) => half.editor.focus_handle(cx),
+            Some(Tab::File(tab)) => match &tab.page {
+                Some(page) => page.focus_handle(cx),
+                None => half.editor.focus_handle(cx),
+            },
             Some(Tab::Item(item)) => item.focus(cx).unwrap_or(self.focus_handle.clone()),
             None => self.focus_handle.clone(),
         }
@@ -478,12 +493,16 @@ impl MainView {
     fn show_changes_if_none(&mut self, cx: &mut Context<Self>) {
         let beside_changes = self.rail.read(cx).panel() == Panel::Changes;
         let shows = match self.unpicked {
-            Unpicked::Nothing => self.halves.used().tabs.selected().is_none(),
+            Unpicked::Nothing => self.halves.used().tabs.selected().is_none() || self.on_readme,
             Unpicked::ClosedAll => false,
             Unpicked::LeftOnPage => true,
         };
         if !beside_changes || !shows {
             return;
+        }
+        if mem::take(&mut self.on_readme) {
+            let untouched = |tab: &Tab, _: &App| matches!(tab, Tab::File(file) if file.preview);
+            self.close_tabs(untouched, cx);
         }
         self.open_page(&Source::Uncommitted, cx);
         if self.worktree.state.read(cx).changes().is_some() {
@@ -498,7 +517,7 @@ impl MainView {
         item: Entity<T>,
         cx: &mut Context<Self>,
     ) {
-        self.unpicked = Unpicked::Nothing;
+        (self.unpicked, self.on_readme) = (Unpicked::Nothing, false);
         let id = TabId::Item(item.entity_id());
         let which = self.halves.use_half_with(&id);
         let tabs = &mut self.halves[which].tabs;
@@ -517,8 +536,12 @@ impl MainView {
         self.read_if_unread(which, cx);
         let selected = self.halves[which].tabs.selected_file();
         let document = selected.and_then(|tab| tab.opened.document()).cloned();
+        let key = selected.map(|tab| tab.key.clone());
         let selected = selected.and_then(|tab| self.worktree.file(&tab.key, cx));
         let conflicted = selected.is_some_and(|file| file.is_conflicted());
+        if conflicted && let Some(key) = key {
+            self.show_rendered(&key, false, cx);
+        }
         let places = self.worktree.side_places(cx);
         let place = self.trade_places(which, document.as_ref(), cx);
         self.halves[which].editor.update(cx, |editor, cx| {
@@ -584,6 +607,7 @@ impl MainView {
 
     /// `line` counts from zero.
     pub(super) fn go_to_line(&mut self, line: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_text(cx);
         let editor = self.editor().clone();
         editor.update(cx, |editor, cx| editor.go_to_line(line, window, cx));
         window.focus(&editor.focus_handle(cx), cx);

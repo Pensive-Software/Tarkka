@@ -209,19 +209,21 @@ impl WorktreeSamples {
         state
     }
 
-    /// The file at `path` as the newest sample of it has it, or its settings, or a line naming it.
+    /// The file at `path` as the newest sample of it has it, or as it's written here, or a line naming
+    /// it.
     fn newest(&self, path: &Path) -> Version {
         let committed = self.commits.iter().flat_map(|commit| &commit.files);
         let mut samples = self.uncommitted.iter().chain(committed);
         if let Some(sample) = samples.find(|sample| sample.change.path == path) {
             return sample.versions.1.clone();
         }
-        let mut settings = [
+        let mut written = [
+            ("README.md", include_str!("readme.md")),
             (PROJECT_FILE, SAMPLE_PROJECT_FILE),
             (SAMPLE_THEME_FILE, SAMPLE_PROJECT_THEME),
         ]
         .into_iter();
-        match settings.find(|(at, _)| Path::new(at) == path) {
+        match written.find(|(at, _)| Path::new(at) == path) {
             Some((_, text)) => Version::Text(text.into()),
             None => Version::Text(format!("{}\n", path.display())),
         }

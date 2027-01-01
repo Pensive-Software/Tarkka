@@ -56,7 +56,7 @@ pub use conflicts::{ConflictAnswered, ConflictStep, ConflictsPassed, ConflictsSe
 pub use definition::OpenDefinition;
 pub(crate) use diff_line::{LineStyle, line_rows, request_colors};
 pub(crate) use display_line::local_range;
-pub(crate) use keys::bind_keys;
+pub(crate) use keys::{Save, bind_keys};
 use line::Layouts;
 #[cfg(feature = "mocks")]
 pub(crate) use pane_render::ACCEPTS_ONE;

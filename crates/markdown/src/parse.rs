@@ -20,13 +20,26 @@ use crate::{
 /// the blocks runs out of stack.
 const DEEPEST: usize = 16;
 
-pub(crate) fn parse(markdown: &str, comment: bool, issues: Option<String>) -> Document {
-    let options = Options::ENABLE_TABLES
+/// What the Markdown is, which decides how some of it reads.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Reads {
+    #[default]
+    Comment,
+    Docs,
+    File,
+}
+
+pub(crate) fn parse(markdown: &str, reads: Reads, issues: Option<String>) -> Document {
+    let mut options = Options::ENABLE_TABLES
         | Options::ENABLE_STRIKETHROUGH
         | Options::ENABLE_TASKLISTS
         | Options::ENABLE_GFM;
+    options.set(
+        Options::ENABLE_YAML_STYLE_METADATA_BLOCKS,
+        reads == Reads::File,
+    );
     let mut builder = Builder {
-        comment,
+        reads,
         issues,
         ..Builder::default()
     };
@@ -109,7 +122,7 @@ enum Reading {
 
 #[derive(Default)]
 struct Builder {
-    comment: bool,
+    reads: Reads,
     /// What the address of `#12` starts with, when it's known.
     issues: Option<String>,
     layers: Vec<Layer>,
@@ -143,7 +156,7 @@ impl Builder {
                 self.mono -= 1;
             }
             Event::InlineHtml(html) => self.html(&html),
-            Event::SoftBreak => self.words(match self.comment || self.in_code() {
+            Event::SoftBreak => self.words(match self.reads == Reads::Comment || self.in_code() {
                 true => "\n",
                 false => " ",
             }),
@@ -194,6 +207,7 @@ impl Builder {
                     CodeBlockKind::Indented => None,
                 });
             }
+            Tag::MetadataBlock(_) => self.start_code(Some("yaml".into())),
             Tag::Table(columns) => {
                 self.finish_text();
                 self.reading = Reading::Table {
@@ -234,7 +248,7 @@ impl Builder {
                     self.close();
                 }
             }
-            TagEnd::CodeBlock => self.finish_text(),
+            TagEnd::CodeBlock | TagEnd::MetadataBlock(_) => self.finish_text(),
             TagEnd::Table => {
                 if let Reading::Table { table, .. } = mem::take(&mut self.reading) {
                     self.push(Block::Table(table));
@@ -437,15 +451,15 @@ impl Builder {
         if style.code || bare {
             return self.text.push(text, style, link);
         }
-        let shown = |text| match self.comment {
-            true => Cow::from(emoji::shown(text)),
-            false => Cow::from(text),
+        let shown = |text| match self.reads {
+            Reads::Comment | Reads::File => Cow::from(emoji::shown(text)),
+            Reads::Docs => Cow::from(text),
         };
         if link.is_some() {
             return self.text.push(&shown(text), style, link);
         }
         let mut at = 0;
-        for (range, link) in links::find(text, self.comment) {
+        for (range, link) in links::find(text, self.reads == Reads::Comment) {
             let link = match (link, &self.issues) {
                 (Link::Reference(number), Some(issues)) => {
                     Link::Address(format!("{issues}{number}"))

@@ -7,6 +7,8 @@ mod links;
 mod parse;
 mod text;
 
+use parse::Reads;
+
 pub use brief::{Brief, Holds};
 pub use text::{Link, Span, Style, Text};
 
@@ -21,19 +23,19 @@ impl Document {
     /// Reads a comment or a description as GitHub does: a line break stays one, `#12` is a link and
     /// `:tada:` is an emoji.
     pub fn comment(markdown: &str) -> Self {
-        parse::parse(markdown, true, None)
+        parse::parse(markdown, Reads::Comment, None)
     }
 
     /// The same for one in a repository, where `#12` leads to the address `issues` with `12` after
     /// it.
     pub fn comment_in(markdown: &str, issues: &str) -> Self {
-        parse::parse(markdown, true, Some(issues.into()))
+        parse::parse(markdown, Reads::Comment, Some(issues.into()))
     }
 
     /// Reads documentation, whose lines run on into one another. A language server puts it together
     /// from parts that may be empty, so rules with nothing to divide are left out.
     pub fn docs(markdown: &str) -> Self {
-        let mut document = parse::parse(markdown, false, None);
+        let mut document = parse::parse(markdown, Reads::Docs, None);
         let Self { blocks, code } = &mut document;
         blocks.retain(|block| !matches!(block, Block::Code(at) if code[*at].text.is_empty()));
         blocks.dedup_by(|next, last| (&*next, &*last) == (&Block::Rule, &Block::Rule));
@@ -44,6 +46,12 @@ impl Document {
             blocks.remove(0);
         }
         document
+    }
+
+    /// Reads a file in a repository as GitHub does: lines run on into one another, and front matter is
+    /// shown.
+    pub fn file(markdown: &str) -> Self {
+        parse::parse(markdown, Reads::File, None)
     }
 
     /// Every image that's drawn as one, in order, those in closed sections too.
