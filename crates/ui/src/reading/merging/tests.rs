@@ -251,6 +251,67 @@ fn one_that_fails_once_the_form_is_put_away_is_toasted(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn one_that_merges_with_its_window_in_the_background_is_toasted(cx: &mut TestAppContext) {
+    let mut page = Shown::new(cx);
+    let hold = page.on_forge.update(page.cx, |pull, cx| pull.hold(cx));
+    page.press("m");
+    page.press(&secondary("enter"));
+    page.cx.deactivate_window();
+    settle(page.cx);
+    drop(hold);
+    settle(page.cx);
+    let merged = format!("Merged #{}", page.pull.number);
+    assert_eq!(page.toasts(), [(Severity::Success, merged.into())]);
+}
+
+/// The forge refuses it, since someone else closed it after the form last read it.
+#[gpui::test]
+fn one_that_was_closed_didn_t_merge(cx: &mut TestAppContext) {
+    let mut page = Shown::new(cx);
+    page.press("m");
+    page.forge
+        .change_state(&page.pull.id, StateChange::Close)
+        .unwrap();
+    page.press(&secondary("enter"));
+    assert!(!page.has("merge-form") && page.has("stands:Closed"));
+    assert!(page.has("not-changed"), "the page says it");
+    assert_eq!(page.toasts(), []);
+}
+
+#[gpui::test]
+fn one_that_was_closed_once_the_form_is_put_away_is_toasted(cx: &mut TestAppContext) {
+    let mut page = Shown::new(cx);
+    let hold = page.on_forge.update(page.cx, |pull, cx| pull.hold(cx));
+    page.press("m");
+    page.press(&secondary("enter"));
+    page.press("escape");
+    page.forge
+        .change_state(&page.pull.id, StateChange::Close)
+        .unwrap();
+    drop(hold);
+    settle(page.cx);
+    let failed = format!("Couldn't merge #{}", page.pull.number);
+    assert_eq!(page.toasts(), [(Severity::Error, failed.into())]);
+}
+
+/// The forge's next read can still have it open.
+#[gpui::test]
+fn one_that_just_merged_isn_t_asked_for_again(cx: &mut TestAppContext) {
+    let mut page = Shown::new(cx);
+    page.press("m");
+    page.press(&secondary("enter"));
+    page.forge.serve(PullRequests {
+        me: "vera".into(),
+        open: vec![page.pull.clone()],
+        unread: Default::default(),
+    });
+    page.read_again();
+    assert!(page.has("button:Merged"));
+    page.press(&secondary("enter"));
+    assert_eq!(page.forge.merges().len(), 1);
+}
+
+#[gpui::test]
 fn it_closes_once_someone_else_closed_the_pull_request(cx: &mut TestAppContext) {
     let mut page = Shown::new(cx);
     page.press("m");
@@ -478,6 +539,19 @@ fn the_queue_takes_it_without_a_method_or_a_message_and_gives_it_back(cx: &mut T
     assert!(!page.has("merge-form"), "it's in there already");
     page.click("button:Leave the queue");
     assert!(page.has("stands:Ready to merge") && page.has("button:Merge"));
+}
+
+#[gpui::test]
+fn a_form_put_away_as_it_says_queued_starts_over(cx: &mut TestAppContext) {
+    let mut page = Shown::with(with_queue, cx);
+    page.press("m");
+    page.press(&secondary("enter"));
+    assert!(page.has("button:Queued"));
+    page.cx.simulate_keystrokes("escape");
+    page.on_forge.update(page.cx, |pull, cx| {
+        pull.change_state(StateChange::LeaveQueue, cx)
+    });
+    page.cx.run_until_parked();
     page.press("m");
     assert!(page.has("merge-form") && !page.has("button:Queued"));
 }

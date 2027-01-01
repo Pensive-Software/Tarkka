@@ -282,12 +282,8 @@ impl ReadingView {
             return;
         };
         let Merging { form, open } = &mut pull_request.merging;
-        let Some(form) = form else {
-            return;
-        };
-        if !*open {
-            form.sent = None;
-        } else if let Some(sent) = &mut form.sent {
+        let sent = form.as_mut().and_then(|form| form.sent.as_mut());
+        if let Some(sent) = sent.filter(|_| *open) {
             let close = |view: &mut Self| {
                 if let Some(pull_request) = &mut view.pull_request {
                     let merging = std::mem::take(&mut pull_request.merging);
@@ -402,9 +398,9 @@ impl ReadingView {
         }
     }
 
-    /// Does nothing while something is in the way.
+    /// Does nothing while something is in the way, or once it was asked for.
     pub(super) fn merge(&mut self, cx: &mut Context<Self>) {
-        let Some(form) = self.merging_form() else {
+        let Some(form) = self.merging_form().filter(|form| form.sent.is_none()) else {
             return;
         };
         let written = form.message().map(|message| message.written(cx));

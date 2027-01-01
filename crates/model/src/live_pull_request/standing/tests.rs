@@ -273,11 +273,19 @@ fn converting_to_draft_fails_when_the_request_is_lost_and_someone_queued_it(
 }
 
 #[gpui::test]
-fn merging_and_enqueueing_fail_when_someone_else_made_it_a_draft(cx: &mut TestAppContext) {
-    for asked in [Asked::Merge(MergeMethod::Squash), Asked::Enqueue] {
+fn merging_and_enqueueing_fail_when_someone_else_closed_it_or_made_it_a_draft(
+    cx: &mut TestAppContext,
+) {
+    let merges = [Asked::Merge(MergeMethod::Squash), Asked::Enqueue];
+    let changes = [StateChange::ConvertToDraft, StateChange::Close];
+    for (asked, change) in merges
+        .into_iter()
+        .flat_map(|it| changes.map(|change| (it, change)))
+    {
         let (forge, pull) = read_pull_request_with_queue(cx);
-        make_draft_elsewhere(&forge, &pull, cx);
-        let refuse = |_: &dyn ForgeBackend| Err(anyhow::anyhow!("it's a draft"));
+        let id = pull.read_with(cx, |pull, _| pull.known().pull().id.clone());
+        forge.change_state(&id, change).unwrap();
+        let refuse = |_: &dyn ForgeBackend| Err(anyhow::anyhow!("it can't merge"));
         pull.update(cx, |pull, cx| pull.ask(asked, refuse, cx));
         cx.run_until_parked();
         assert!(pull.read_with(cx, |pull, _| pull.changing().is_some()));
@@ -468,18 +476,13 @@ fn a_drop_because_it_merged_shows_no_toast(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_change_that_no_longer_applies_counts_as_done(cx: &mut TestAppContext) {
     let (forge, pull) = read_pull_request_with_queue(cx);
-    let summary = pull.read_with(cx, |pull, _| pull.known().pull().clone());
+    let number = pull.read_with(cx, |pull, _| pull.known().pull().number);
     enqueue_and_check(&pull, cx);
-    forge.drop_from_queue(summary.number, DropReason::TakenOut("noor".into()));
+    forge.drop_from_queue(number, DropReason::TakenOut("noor".into()));
     let leave = StateChange::LeaveQueue;
     pull.update(cx, |pull, cx| pull.change_state(leave, cx));
     cx.run_until_parked();
     assert!(pull.read_with(cx, |pull, _| pull.changing().is_none()));
-
-    forge.change_state(&summary.id, StateChange::Close).unwrap();
-    enqueue_commit(&pull, summary.head_commit.clone(), cx);
-    assert!(pull.read_with(cx, |pull, _| pull.changing().is_none()));
-    assert!(!is_queued(&pull, cx));
 }
 
 #[gpui::test]

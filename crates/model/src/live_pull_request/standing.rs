@@ -159,7 +159,8 @@ impl LivePullRequest {
         let went_through = this.update(cx, |this, cx| match read {
             Ok(full) => {
                 this.take(full, cx);
-                this.is_done(asked)
+                let closed = this.known.pull().state == PullRequestState::Closed;
+                this.is_done(asked) && !(asked.merges() && closed)
             }
             Err(error) => {
                 this.keep_rereading_despite(&error, cx);

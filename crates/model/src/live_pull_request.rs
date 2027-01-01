@@ -73,7 +73,8 @@ impl KnownPullRequest {
     }
 }
 
-/// Every failure is held for the badge without a toast, so show it.
+/// A failure is held for the badge without a toast, so show it. One to merge also toasts, unless
+/// [`Self::claim_merge`] says that it shows.
 pub struct LivePullRequest {
     backend: Backend<dyn ForgeBackend>,
     repository: ForgeRepository,
