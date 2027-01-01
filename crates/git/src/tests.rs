@@ -2657,6 +2657,24 @@ fn a_rename_that_only_changes_case_is_reverted_and_undone() {
     }
 }
 
+/// The link goes as the file comes back, but it's another file.
+#[cfg(unix)]
+#[test]
+fn a_revert_never_goes_over_an_ignored_file_that_a_link_it_removes_leads_to() {
+    let repo = Repo::new();
+    repo.write("config", "committed\n");
+    repo.commit_all("base");
+    repo.run(&["rm", "-q", "config"]);
+    repo.write(".gitignore", "config\n");
+    std::os::unix::fs::symlink("config", repo.path().join("current")).unwrap();
+    repo.commit_all("link to a config of one's own");
+    let linked = repo.changes().head.unwrap();
+    repo.write("config", "mine\n");
+    let (git, path) = (GitCli::from_env(), repo.path());
+    assert!(git.revert(&path, Trust::Trusted, &linked).is_err());
+    assert_eq!(fs::read_to_string(path.join("config")).unwrap(), "mine\n");
+}
+
 /// Where the disk ignores case, Git would write over it.
 #[test]
 fn a_revert_never_goes_over_another_file_whose_name_differs_in_case() {
@@ -2673,6 +2691,34 @@ fn a_revert_never_goes_over_another_file_whose_name_differs_in_case() {
     git.revert(&path, Trust::Trusted, &deleted).ok();
     let another = fs::read_to_string(path.join("README.md")).unwrap();
     assert_eq!(another, "another\n");
+}
+
+/// Git deletes no submodule while `.gitmodules` conflicts.
+#[test]
+fn a_revert_that_conflicts_over_submodules_is_undone() {
+    let sub = Repo::new();
+    sub.write("file", "one\n");
+    sub.commit_all("first");
+    let url = sub.path().to_str().unwrap().to_owned();
+    let repo = Repo::new();
+    repo.write("kept", "kept\n");
+    repo.commit_all("base");
+    let add = |name| {
+        let local = "protocol.file.allow=always";
+        repo.run(&["-c", local, "submodule", "add", "-q", &url, name]);
+        repo.commit_all(name);
+    };
+    add("one");
+    repo.run(&["rm", "-q", "one"]);
+    repo.commit_all("remove it");
+    let removed = repo.changes().head.unwrap();
+    add("two");
+    let (git, path) = (GitCli::from_env(), repo.path());
+    let reverted = git.revert(&path, Trust::Trusted, &removed).unwrap();
+    assert!(reverted.conflicted);
+    git.undo_revert(&path, Trust::Trusted, &reverted).unwrap();
+    let after = repo.changes();
+    assert!(after.uncommitted.is_empty() && after.in_progress.is_none());
 }
 
 #[test]

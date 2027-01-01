@@ -1,6 +1,7 @@
 //! Stages the opposite of a commit with `git revert`, and takes only that back again.
 
 use std::{
+    cell::LazyCell,
     collections::HashSet,
     ffi::OsStr,
     path::{Path, PathBuf},
@@ -82,8 +83,11 @@ pub(crate) fn undo(cli: &Runner<'_>, reverted: &Reverted) -> Result<()> {
     let put_back = ["restore", &source, "--staged", "--worktree"];
     // One that was settled by deleting it is gone already.
     let delete = ["rm", "--quiet", "--force", "--ignore-unmatch"];
+    // Git deletes no submodule while this conflicts.
+    let gitmodules = had.iter().filter(|path| *path == Path::new(".gitmodules"));
+    let gitmodules = gitmodules.cloned().collect();
     // Deleting a file last would take the one put back with it, if only the case of its name differs.
-    for (command, paths) in [(&delete, new), (&put_back, had)] {
+    for (command, paths) in [(&put_back, gitmodules), (&delete, new), (&put_back, had)] {
         if !paths.is_empty() {
             staging::git_on(cli, command, &paths)?;
         }
@@ -106,16 +110,18 @@ fn in_the_way<'a>(
         let found = cli.dir().join(at).symlink_metadata();
         found.is_ok_and(|it| !it.is_dir())
     };
+    let leaving = LazyCell::new(|| {
+        let leaving = leaving.intersection(&tracked);
+        let on_disk = leaving.filter_map(|path| on_disk(cli, path));
+        on_disk.collect::<HashSet<_>>()
+    });
     for path in paths {
         let there = match path.ancestors().filter(|at| is_file(at)).last() {
             Some(file) => HashSet::from([file.to_owned()]),
             None => files_in(cli, path)?,
         };
         let untracked = |file: &PathBuf| !file.ancestors().any(|at| tracked.contains(at));
-        let stays = |file: &PathBuf| {
-            let mut leaving = leaving.intersection(&tracked);
-            !leaving.any(|it| is_same_file(cli, it, file))
-        };
+        let stays = |file: &PathBuf| on_disk(cli, file).is_none_or(|it| !leaving.contains(&it));
         if let Some(file) = (there.into_iter()).find(|file| untracked(file) && stays(file)) {
             return Ok(Some(file));
         }
@@ -123,10 +129,12 @@ fn in_the_way<'a>(
     Ok(None)
 }
 
-/// Whether two paths are names for one file on disk.
-fn is_same_file(cli: &Runner<'_>, one: &Path, other: &Path) -> bool {
-    let on_disk = |path| cli.dir().join(path).canonicalize().ok();
-    on_disk(one).is_some_and(|it| on_disk(other) == Some(it))
+/// The one path that every name for the file at `path` leads to. `None` for a link, which would lead
+/// to another file.
+fn on_disk(cli: &Runner<'_>, path: &Path) -> Option<PathBuf> {
+    let path = cli.dir().join(path);
+    let is_link = path.symlink_metadata().ok()?.is_symlink();
+    path.canonicalize().ok().filter(|_| !is_link)
 }
 
 /// Every file in the folder at `path`, ignored ones too. None for a submodule's, which Git leaves
