@@ -56,7 +56,7 @@ pub(crate) fn load_bundled(cx: &mut App) {
 }
 
 /// The fonts GPUI draws with when it can't find the one it's asked for. It panics without them.
-const GPUI_FALLBACKS: [&str; 8] = [
+pub(crate) const GPUI_FALLBACKS: [&str; 8] = [
     "Helvetica",
     "Segoe UI",
     "Ubuntu",

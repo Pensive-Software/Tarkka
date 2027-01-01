@@ -317,8 +317,10 @@ fn with_fonts(found: &'static [&'static str], listed: usize) -> TestAppContext {
 #[test]
 fn a_missing_font_gives_way_to_the_bundled_one_and_says_who_named_it() {
     let bundled = ThemeFonts::default_pair();
-    // A browser has only the bundled fonts, so GPUI would panic if it looked for another.
-    for fonts in [&["Inter"], &["Helvetica"]] {
+    // A browser has only the bundled fonts, so GPUI would panic if it looked for another. It panics
+    // on a system with just one of its fallbacks too, if it no longer has that one.
+    let browser: &[&str] = &["Inter"];
+    for fonts in fonts::GPUI_FALLBACKS.chunks(1).chain([browser]) {
         with_fonts(fonts, 1).update(|cx| {
             let nord = "[fonts]\nui = \"Gone\"\n".to_string();
             cx.default_global::<UserThemes>()
