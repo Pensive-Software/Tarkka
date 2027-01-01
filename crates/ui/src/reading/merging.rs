@@ -417,7 +417,7 @@ impl ReadingView {
             .track_focus(&form.focus)
             .on_action(cx.listener(Self::other_part))
             .child(drawn);
-        Some(over_page(drawn))
+        Some(over_page(drawn, cx))
     }
 }
 

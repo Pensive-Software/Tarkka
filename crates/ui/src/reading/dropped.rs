@@ -78,6 +78,11 @@ impl Dropped {
         self.all.retain_mut(|drop| keeps(&mut drop.what));
     }
 
+    /// Whether the pointer is on a toast.
+    pub fn is_held(&self) -> bool {
+        self.all.iter().any(|drop| drop.countdown.held())
+    }
+
     fn take(&mut self, id: usize) -> Option<Drop> {
         let at = self.all.iter().position(|drop| drop.id == id)?;
         Some(self.all.remove(at))

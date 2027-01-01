@@ -244,6 +244,7 @@ fn the_form_behind_it_isnt_sent(cx: &mut TestAppContext) {
     open("one", &page.view(), page.cx);
     page.press(&secondary("enter"));
     assert_eq!(page.forge.merges().len(), 0);
+    click("large-image", page.cx);
     page.press("escape");
     page.press(&secondary("enter"));
     assert_eq!(page.forge.merges().len(), 1);

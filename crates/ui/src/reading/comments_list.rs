@@ -58,6 +58,9 @@ pub(super) struct CommentsList {
     scroll: Option<SmoothScroll>,
     prompt_scroll: Option<SmoothScroll>,
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// Where the button that opens it is, and the step bar.
+    pub button: Rc<Cell<Option<Bounds<Pixels>>>>,
+    pub steps: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// The open comment and how tall it was drawn. Every other row's height is known.
     open_height: Rc<Cell<Option<(CommentId, Pixels)>>>,
     reveal: Reveal,

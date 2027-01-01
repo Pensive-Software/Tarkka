@@ -218,13 +218,12 @@ impl ReadingView {
             let button = Button::new("merge", "Merge")
                 .disabled(matches!(full.mergeable, Some(Mergeable::Blocked(_))))
                 .tooltip("Merge", shortcut(&OpenMerge, cx))
-                .on_click(view_callback(
-                    cx,
-                    |this: &mut Self, window, cx| match this.is_merge_open() {
-                        true => this.close_merge(cx),
-                        false => this.open_merge(&OpenMerge, window, cx),
-                    },
-                ));
+                // Open, it takes no click: that's outside the form, which closes it.
+                .when(!self.is_merge_open(), |button| {
+                    button.on_click(view_callback(cx, |this: &mut Self, window, cx| {
+                        this.open_merge(&OpenMerge, window, cx)
+                    }))
+                });
             (button, &*full.can)
         } else if let Some((&change, more)) = full.can.split_first() {
             let does = words(change).does;

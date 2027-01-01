@@ -211,14 +211,12 @@ impl ReadingView {
         } else {
             button("Review not sent", "Not sent").outcome(Tone::Error)
         };
-        Some(
-            button.on_click(view_callback(cx, |this: &mut Self, window, cx| match this
-                .is_reviewing()
-            {
-                true => this.close_review(cx),
-                false => this.write_review(&WriteReview, window, cx),
-            })),
-        )
+        // Open, it takes no click: that's outside the form, which closes it.
+        Some(button.when(!reviewing.is_open(), |button| {
+            button.on_click(view_callback(cx, |this: &mut Self, window, cx| {
+                this.write_review(&WriteReview, window, cx)
+            }))
+        }))
     }
 
     pub(super) fn review_form(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
@@ -288,7 +286,7 @@ impl ReadingView {
             .on_send(view_callback(cx, |this: &mut Self, _, cx| {
                 this.send_review(cx)
             }));
-        Some(over_page(form))
+        Some(over_page(form, cx))
     }
 }
 
@@ -298,9 +296,15 @@ pub(super) fn room_for_form(page: Bounds<Pixels>, window: &Window) -> Size<Pixel
     page.size.map(|side| (side - around).max(Pixels::ZERO))
 }
 
-pub(super) fn over_page(form: impl IntoElement) -> AnyElement {
-    let form = div().absolute().top_1().right_2().child(form);
-    form.into_any_element()
+/// A press outside it closes it.
+pub(super) fn over_page(form: impl IntoElement, cx: &Context<ReadingView>) -> AnyElement {
+    div()
+        .absolute()
+        .top_1()
+        .right_2()
+        .on_mouse_down_out(cx.listener(ReadingView::press_outside))
+        .child(form)
+        .into_any_element()
 }
 
 fn not_sent(error: &anyhow::Error, review: &DraftReview, repository: &ForgeRepository) -> String {

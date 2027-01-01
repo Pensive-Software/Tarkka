@@ -1,6 +1,9 @@
-//! What Escape does: it closes one thing at a time, then leaves the page.
+//! What Escape does: it closes one thing at a time, then leaves the page. And what a press outside a
+//! form or the comments list does, which closes it.
 
-use gpui::{App, Context, Focusable, Window};
+use std::cell::Cell;
+
+use gpui::{App, Bounds, Context, Focusable, MouseDownEvent, Pixels, Point, Window};
 
 use super::{Dismiss, ReadingEvent, ReadingView, comments::CommentId};
 
@@ -59,4 +62,38 @@ impl ReadingView {
         }
         cx.notify();
     }
+
+    /// For a press outside what's open over the page. The page stays where it is, since the press may
+    /// be on it.
+    pub(super) fn press_outside(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // An image opens over them.
+        if self.gallery.key().is_some() {
+            return;
+        }
+        self.close_forms(cx);
+        if self.comment_list.is_open() && !self.is_for_comments(event.position) {
+            if self.focused_reply_box(window, cx).is_some() {
+                window.focus(&self.focus_handle, cx);
+            }
+            self.close_comments(false, window, cx);
+        }
+    }
+
+    /// Whether the comments list's own controls outside it are at `position`: the button that opens it,
+    /// the bar that steps through it and the toasts that offer a comment back.
+    fn is_for_comments(&self, position: Point<Pixels>) -> bool {
+        let list = &self.comment_list;
+        let on = |control: &Cell<Option<Bounds<Pixels>>>| {
+            control.get().is_some_and(|it| it.contains(&position))
+        };
+        on(&list.button) || on(&list.steps) || self.dropped.is_held()
+    }
 }
+
+#[cfg(test)]
+mod tests;

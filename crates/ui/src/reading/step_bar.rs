@@ -9,7 +9,7 @@ use super::{
     Dismiss, FindFile, GoToEnd, GoToLines, GoToTop, OpenMerge, PageDown, PageUp, PickDown,
     PickMoreDown, PickMoreUp, PickUp, ReadingView, ShowKeys, StackDown, StackUp, StageFile,
     StepBack, StepForward, ToggleIncluded, ToggleResolved, UndoDrop, WriteComment, WriteReply,
-    WriteReview, comments::Comment, steps::Next,
+    WriteReview, comments::Comment, noted_bounds, steps::Next,
 };
 use crate::{grouped::grouped, shortcut::shortcut, text_editing::Copy, view_callback};
 
@@ -104,11 +104,19 @@ impl ReadingView {
             .bottom(BAR_MARGIN)
             .px(BAR_MARGIN)
             .flex()
-            .flex_col()
-            .items_center()
-            .gap_2()
-            .children(self.keys_open.then(|| self.key_list(cx).tallest(tallest)))
-            .child(bar)
+            .justify_center()
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_2()
+                    .max_w_full()
+                    .child(noted_bounds(&self.comment_list.steps))
+                    .children(self.keys_open.then(|| self.key_list(cx).tallest(tallest)))
+                    .child(bar),
+            )
     }
 }
 

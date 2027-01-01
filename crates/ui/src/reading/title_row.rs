@@ -5,7 +5,7 @@ use components::{BackButton, Button, ButtonStyle, FadeText, IconName};
 use gpui::{Context, Div, IntoElement, Window, div, prelude::*};
 use theme::{ActiveTheme, Dp, Typeset, dp};
 
-use super::{Dismiss, ReadingEvent, ReadingView};
+use super::{Dismiss, ReadingEvent, ReadingView, noted_bounds};
 use crate::{shortcut::shortcut, view_callback};
 
 /// Room for a pull request's number, which stays when its title has none.
@@ -29,7 +29,7 @@ impl ReadingView {
         let density = cx.density();
         let folds = self.folds_list(window);
         let comments = (!self.files.is_empty() || self.waiting() > 0).then(|| {
-            Button::new("comments", "")
+            let button = Button::new("comments", "")
                 .style(ButtonStyle::Bare)
                 .icon(IconName::MessageSquare)
                 .icon_color(|colors| colors.text_muted)
@@ -38,14 +38,15 @@ impl ReadingView {
                 .on_click(view_callback(cx, |this: &mut Self, window, cx| {
                     this.close_list_over_page(window, cx);
                     this.toggle_comments(window, cx)
-                }))
+                }));
+            let bounds = noted_bounds(&self.comment_list.button);
+            div().relative().child(bounds).child(button)
         });
         let blame = self.blame_button(cx).map(IntoElement::into_any_element);
-        let written = [comments, self.review_button(window, cx)]
-            .into_iter()
-            .flatten();
-        let written = written.map(IntoElement::into_any_element);
-        let buttons: Vec<_> = blame.into_iter().chain(written).collect();
+        let comments = comments.map(IntoElement::into_any_element);
+        let review = self.review_button(window, cx);
+        let review = review.map(IntoElement::into_any_element);
+        let buttons: Vec<_> = [blame, comments, review].into_iter().flatten().collect();
         let about = (!buttons.is_empty()).then(|| {
             let about = div().flex().flex_none().items_center().gap_2().ml_auto();
             self.arriving(about.children(buttons), "about-arriving")
