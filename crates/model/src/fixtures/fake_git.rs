@@ -11,6 +11,7 @@ mod worktree;
 
 use std::{
     collections::{HashMap, HashSet},
+    ffi::OsStr,
     path::{Path, PathBuf},
     sync::{
         Mutex,
@@ -963,6 +964,17 @@ impl GitBackend for FakeGit {
             let on_disk = state.disk.get(path).cloned();
             Ok(on_disk.or(editor_sample).unwrap_or(Version::Missing))
         })
+    }
+
+    fn linked_file(&self, worktree: &Path, path: &Path) -> Result<PathBuf> {
+        anyhow::ensure!(!path.starts_with(".."), "It's outside the project");
+        let is_git = |part: &OsStr| part.eq_ignore_ascii_case(".git");
+        anyhow::ensure!(!path.iter().any(is_git), "It's in Git's own folder");
+        anyhow::ensure!(
+            self.read_file(worktree, path)? != Version::Missing,
+            "It doesn't exist"
+        );
+        Ok(path.to_path_buf())
     }
 
     fn toml_files(&self, worktree: &Path, folder: &Path) -> Result<Vec<TomlFile>> {

@@ -227,7 +227,7 @@ impl App {
             first: TabRow {
                 files: files.iter().map(PathBuf::from).collect(),
                 selected: Some(files.len() - 1),
-                preview: None,
+                ..TabRow::default()
             },
             ..OpenTabs::default()
         };

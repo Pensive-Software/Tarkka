@@ -57,8 +57,10 @@ pub enum Key {
     PreviousConflict,
     /// On a page of changes, the next change to read. On the conflict screen, the next conflict.
     StepForward,
-    /// On the conflict screen, the conflict before.
+    /// On the conflict screen, the conflict before. On a page, a screen up.
     StepBack,
+    /// On a page, its end.
+    PageEnd,
     /// The mock browser, from anywhere, and back to it from a mock.
     #[cfg(feature = "mocks")]
     ViewMocks,
@@ -106,6 +108,7 @@ impl Key {
             Key::NextConflict => "f7",
             Key::StepForward => "space",
             Key::StepBack => "shift-space",
+            Key::PageEnd => "end",
             Key::PreviousConflict => "shift-f7",
             #[cfg(feature = "mocks")]
             Key::ViewMocks => "secondary-shift-m",

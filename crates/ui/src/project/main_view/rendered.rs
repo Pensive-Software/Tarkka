@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use gpui::{App, AppContext as _, Context, Window};
-use model::FileKey;
+use model::{FileKey, Unpicked};
 
 use super::{MainView, markdown_page::MarkdownPage, tabs::TabId};
 use crate::project::Panel;
@@ -62,18 +62,30 @@ impl MainView {
     }
 
     /// Opens the README beside the Files panel, unless a tab is open or the user closed them all.
-    /// The next file takes its tab.
+    /// The next file takes its tab. Nobody asked for it, so one that's a link out of the worktree
+    /// stays closed.
     pub(in crate::project) fn open_readme(&mut self, cx: &mut Context<Self>) {
+        let files = self.worktree.files(cx);
+        let Some(path) = files.as_ref().and_then(|files| readme(&files.files)) else {
+            return;
+        };
+        let projects = self.worktree.projects.read(cx);
+        let is_inside = projects.is_inside(&self.worktree.path, &path, cx);
+        cx.spawn(async move |this, cx| {
+            if is_inside.await {
+                this.update(cx, |this, cx| this.show_readme(&path, cx)).ok();
+            }
+        })
+        .detach();
+    }
+
+    fn show_readme(&mut self, path: &Path, cx: &mut Context<Self>) {
         let projects = self.worktree.projects.read(cx);
         let is_empty =
             self.halves.tabs().next().is_none() && projects.opens_afresh(&self.worktree.path);
-        if !is_empty || self.rail.read(cx).panel() != Panel::Files {
-            return;
-        }
-        let files = self.worktree.files(cx);
-        if let Some(readme) = files.as_ref().and_then(|files| readme(&files.files)) {
-            self.select_uncommitted_path(&readme, cx);
-            self.on_readme = true;
+        if is_empty && self.rail.read(cx).panel() == Panel::Files {
+            self.select_uncommitted_path(path, cx);
+            self.unpicked = Unpicked::OnReadme;
             for tab in self.halves.used_mut().tabs.files_mut() {
                 tab.preview = true;
             }

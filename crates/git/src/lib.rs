@@ -247,6 +247,10 @@ impl GitBackend for GitCli {
         versions::read_file(worktree, path)
     }
 
+    fn linked_file(&self, worktree: &Path, path: &Path) -> Result<PathBuf> {
+        disk::linked_file(worktree, path)
+    }
+
     fn write_file(&self, worktree: &Path, path: &Path, contents: &[u8]) -> Result<()> {
         disk::replace_file(&worktree.join(path), contents)
     }

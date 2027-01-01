@@ -95,3 +95,55 @@ fn replacing_through_a_dangling_symlink_creates_its_target_and_folder() {
         "density = \"dense\"\n"
     );
 }
+
+#[test]
+fn a_linked_file_is_found_only_inside_the_folder() {
+    let (outside, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let root = dir.path();
+    let secret = outside.path().join("secret");
+    fs::write(&secret, "no\n").unwrap();
+    for folder in ["docs", ".git", "docs/.Git"] {
+        fs::create_dir(root.join(folder)).unwrap();
+        fs::write(root.join(folder).join("config"), "text\n").unwrap();
+    }
+    let climbed = Path::new("..").join(
+        secret
+            .strip_prefix(outside.path().parent().unwrap())
+            .unwrap(),
+    );
+    for (target, link) in [
+        (Path::new("docs/config"), "link"),
+        (Path::new("../link"), "docs/to_link"),
+        (Path::new(".git"), "git"),
+        (Path::new("loop"), "loop"),
+        (outside.path(), "out"),
+        (&climbed, "climbs"),
+        // It's refused without a look at where it leads.
+        (&root.join("docs/config"), "absolute"),
+    ] {
+        symlink(target, root.join(link)).unwrap();
+    }
+
+    let found = |path: &Path| linked_file(root, path).ok();
+    for inside in ["docs/config", "link", "docs/to_link", "docs/../docs/config"] {
+        let config = Some("docs/config".into());
+        assert_eq!(found(Path::new(inside)), config, "{inside}");
+    }
+    assert!(root.join(&climbed).exists());
+    for refused in [&climbed, &secret] {
+        assert_eq!(found(refused), None, "{}", refused.display());
+    }
+    for refused in [
+        "out/secret",
+        "climbs",
+        "absolute",
+        "loop",
+        ".git/config",
+        "git/config",
+        "docs/.Git/config",
+        "docs",
+        "missing",
+    ] {
+        assert_eq!(found(Path::new(refused)), None, "{refused}");
+    }
+}

@@ -11,6 +11,7 @@ mod documents;
 mod ended;
 mod git_check;
 mod language_servers;
+mod linked;
 mod operations;
 mod popped;
 mod pull_request;

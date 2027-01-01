@@ -150,6 +150,7 @@ fn reopened(row: &TabRow) -> Tabs {
         let preview = row.preview == Some(index);
         tabs.push(Tab::File(FileTab {
             reopened: true,
+            rendered: row.pages.contains(&index),
             ..FileTab::new(key, false, preview)
         }));
     }
@@ -176,5 +177,9 @@ fn row(tabs: &Tabs) -> TabRow {
         files: open.iter().map(|file| file.key.path.clone()).collect(),
         selected: tabs.recent().find_map(position),
         preview: open.iter().position(|file| file.preview),
+        pages: (open.iter().enumerate())
+            .filter(|(_, file)| file.rendered)
+            .map(|(index, _)| index)
+            .collect(),
     }
 }

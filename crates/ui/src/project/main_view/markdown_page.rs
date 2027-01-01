@@ -1,11 +1,11 @@
 //! A Markdown file as a page to read, which follows its document as that's edited.
 
-use std::{cell::Cell, collections::BTreeSet, rc::Rc, time::Duration};
+use std::{collections::BTreeSet, rc::Rc, time::Duration};
 
-use components::{MarkdownText, SmoothScroll};
+use components::{MarkdownText, SmoothScroll, draw_again};
 use gpui::{
-    App, Context, Entity, FocusHandle, Focusable, ListAlignment, ListState, Pixels, Subscription,
-    Task, Window, canvas, div, list, prelude::*, px,
+    AnyElement, App, Bounds, Context, Entity, FocusHandle, Focusable, ListAlignment, ListState,
+    Pixels, Subscription, Task, Window, canvas, div, list, prelude::*, px,
 };
 use model::{Document, DocumentEvent};
 use theme::{ActiveTheme, Dp, WindowTheme, dp};
@@ -25,6 +25,8 @@ const PADDING_X: Dp = dp(24.);
 const PADDING_TOP: Dp = dp(22.);
 const PADDING_BOTTOM: Dp = dp(28.);
 const GLIDE: Duration = Duration::from_millis(200);
+/// How long the page keeps its width before every block is measured for it.
+const SETTLES: Duration = Duration::from_millis(150);
 const CONTEXT: &str = "MarkdownPage";
 /// How far past the page the list lays out blocks, so scrolling doesn't show gaps.
 #[expect(
@@ -58,8 +60,10 @@ pub(in crate::project) struct MarkdownPage {
     /// Has an item for each block.
     list: ListState,
     scroll: SmoothScroll<ListState>,
-    /// How wide the page is, which each frame measures before it draws the blocks.
-    width: Rc<Cell<Pixels>>,
+    /// How wide the page is, which each frame measures before it lays out the blocks.
+    width: Pixels,
+    /// Waits for the width to settle.
+    settling: Option<Task<()>>,
     focus_handle: FocusHandle,
     _followed: Subscription,
 }
@@ -85,7 +89,8 @@ impl MarkdownPage {
             turned: BTreeSet::new(),
             scroll: SmoothScroll::of(list.clone()),
             list,
-            width: Rc::default(),
+            width: Pixels::ZERO,
+            settling: None,
             focus_handle: cx.focus_handle(),
             _followed: followed,
         };
@@ -132,6 +137,55 @@ impl MarkdownPage {
         }));
     }
 
+    /// Measures every block once the width settles. One that isn't measured counts as having no
+    /// height, so Page Up from the end would barely move, but measuring a long file in each frame
+    /// of a drag makes the drag stutter.
+    fn set_width(&mut self, width: Pixels, window: &Window, cx: &mut Context<Self>) {
+        if self.width == width {
+            return;
+        }
+        self.width = width;
+        if self.settling.is_none() {
+            // A list that measures every block can't be told to stop.
+            let list = ListState::new(self.list.item_count(), ListAlignment::Top, OVERDRAW);
+            list.scroll_to(self.list.logical_scroll_top());
+            self.scroll = SmoothScroll::of(list.clone());
+            self.list = list;
+            draw_again(window);
+        }
+        self.settling = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SETTLES).await;
+            this.update(cx, |this, cx| {
+                this.settling = None;
+                this.list = this.list.clone().measure_all();
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    fn lay_out_blocks(
+        page: &Entity<Self>,
+        bounds: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        let blocks = page.update(cx, |page, cx| {
+            page.set_width(bounds.size.width, window, cx);
+            page.list.clone()
+        });
+        let page = page.clone();
+        let mut blocks = list(blocks, move |block, window, cx| {
+            page.update(cx, |page, cx| {
+                page.draw_block(block, window, cx).into_any_element()
+            })
+        })
+        .size_full()
+        .into_any_element();
+        blocks.prepaint_as_root(bounds.origin, bounds.size.into(), window, cx);
+        blocks
+    }
+
     fn turn_section(&mut self, section: usize, cx: &mut Context<Self>) {
         if !self.turned.remove(&section) {
             self.turned.insert(section);
@@ -162,7 +216,7 @@ impl MarkdownPage {
     ) -> impl IntoElement + use<> {
         let rem = window.rem_size();
         let around = (PADDING_X * 2.).to_pixels(rem);
-        let width = (self.width.get() - around).clamp(Pixels::ZERO, WIDEST.to_pixels(rem));
+        let width = (self.width - around).clamp(Pixels::ZERO, WIDEST.to_pixels(rem));
         let last = self.written.document.blocks.len() - 1;
         let text = MarkdownText::new(("block", block), self.written.document.clone(), width)
             .blocks(block..block + 1)
@@ -185,7 +239,7 @@ impl MarkdownPage {
 
 impl Render for MarkdownPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (page, width) = (cx.entity(), self.width.clone());
+        let page = cx.entity();
         div()
             .id("markdown-page")
             .debug_selector(|| "markdown-page".into())
@@ -211,18 +265,9 @@ impl Render for MarkdownPage {
             .text_color(cx.theme().colors.text)
             .child(
                 canvas(
-                    move |bounds, _, _| width.set(bounds.size.width),
-                    |_, (), _, _| {},
+                    move |bounds, window, cx| Self::lay_out_blocks(&page, bounds, window, cx),
+                    |_, mut blocks, window, cx| blocks.paint(window, cx),
                 )
-                .absolute()
-                .inset_0(),
-            )
-            .child(
-                list(self.list.clone(), move |block, window, cx| {
-                    page.update(cx, |page, cx| {
-                        page.draw_block(block, window, cx).into_any_element()
-                    })
-                })
                 .size_full(),
             )
             .child(self.scroll.wheel_layer_then(cx, |_, _, _| {}))

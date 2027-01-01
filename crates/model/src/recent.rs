@@ -35,6 +35,8 @@ pub enum Unpicked {
     ClosedAll,
     /// A page of changes showed in place of the selected file.
     LeftOnPage,
+    /// The README opened by itself. The changes take its place once their panel shows.
+    OnReadme,
 }
 
 /// A row of tabs. Each index is into `files`.
@@ -46,6 +48,9 @@ pub struct TabRow {
     pub selected: Option<usize>,
     /// The one the next file opened takes the place of.
     pub preview: Option<usize>,
+    /// The Markdown files that show as a page rather than as text.
+    #[serde(default)]
+    pub pages: Vec<usize>,
 }
 
 /// The right or bottom half of a split main view.

@@ -196,10 +196,14 @@ impl MainView {
 
     /// Gives the page the keyboard when nothing else has it, as after a click on a file beside it.
     pub(super) fn focus_page(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.focus_handle.is_focused(window)
-            && let Some(page) = self.shown_page()
+        let page = match self.halves.used().tabs.selected() {
+            Some(Tab::File(tab)) => tab.page.as_ref().map(|page| page.focus_handle(cx)),
+            _ => self.shown_page().map(|page| page.focus_handle(cx)),
+        };
+        if let Some(page) = page
+            && self.focus_handle.is_focused(window)
         {
-            window.focus(&page.focus_handle(cx), cx);
+            window.focus(&page, cx);
         }
     }
 

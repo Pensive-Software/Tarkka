@@ -61,6 +61,7 @@ fn each_write_replaces_the_tabs(backend: &dyn RecentBackend, roots: [&Path; 2]) 
                 files: vec!["src/main.rs".into(), "README.md".into()],
                 selected: Some(1),
                 preview: Some(0),
+                pages: vec![1],
             },
             split: Some(TabSplit {
                 down: true,
@@ -70,6 +71,7 @@ fn each_write_replaces_the_tabs(backend: &dyn RecentBackend, roots: [&Path; 2]) 
                     files: vec!["Cargo.toml".into()],
                     selected: Some(0),
                     preview: None,
+                    pages: Vec::new(),
                 },
             }),
         },

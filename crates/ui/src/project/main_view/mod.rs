@@ -20,7 +20,6 @@ pub(super) mod tabs;
 mod terminals;
 
 use std::{
-    mem,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -108,9 +107,6 @@ pub(crate) struct MainView {
     reopened_unchecked: bool,
     /// The tabs as last remembered.
     remembered: OpenTabs,
-    /// Whether the README opened by itself and nothing else did since. The changes take its place
-    /// once their panel shows.
-    on_readme: bool,
     /// Set once one of its steps has run here.
     sign_in: Option<Entity<SignIn>>,
     rail: Entity<PanelRail>,
@@ -164,7 +160,6 @@ impl MainView {
             unpicked: Unpicked::default(),
             reopened_unchecked: false,
             remembered: OpenTabs::default(),
-            on_readme: false,
             sign_in: None,
             rail,
             modes: Modes::default(),
@@ -225,7 +220,9 @@ impl MainView {
 
     /// Lets the uncommitted changes show again after the user closed every tab.
     pub(super) fn stop_being_emptied(&mut self) {
-        self.unpicked = Unpicked::Nothing;
+        if self.unpicked == Unpicked::ClosedAll {
+            self.unpicked = Unpicked::Nothing;
+        }
     }
 
     pub(super) fn show_changes_unless_file(&mut self, cx: &mut Context<Self>) {
@@ -248,7 +245,8 @@ impl MainView {
         let editing = cx.observe(editor, |_, _, cx| cx.notify());
         let definition = cx.subscribe(editor, |this, editor, OpenDefinition(key), cx| {
             this.halves.use_half_of(&editor);
-            this.select(key.clone(), cx)
+            this.select(key.clone(), cx);
+            this.show_text(cx);
         });
         let blamed = cx.subscribe(editor, |this, editor, open: &OpenBlamed, cx| {
             this.halves.use_half_of(&editor);
@@ -296,12 +294,21 @@ impl MainView {
 
     /// Shows the file in its tab if it has one, or in a new tab at the end of the half used last.
     pub(super) fn select(&mut self, key: FileKey, cx: &mut Context<Self>) {
-        (self.unpicked, self.on_readme) = (Unpicked::Nothing, false);
+        self.unpicked = Unpicked::Nothing;
         let id = TabId::File(key.clone());
         let which = self.halves.use_half_with(&id);
         let mode = TABS.get_in(self.worktree.scope(), cx);
         match self.halves[which].tabs.position(&id) {
-            Some(index) => self.halves[which].tabs.select(index),
+            Some(index) => {
+                let tabs = &mut self.halves[which].tabs;
+                tabs.select(index);
+                // In the other modes the only preview is a README that opened by itself.
+                if mode != TabsMode::Preview
+                    && let Some(tab) = tabs.file_mut(&key)
+                {
+                    tab.preview = false;
+                }
+            }
             None => {
                 let changed = self.worktree.changes(cx).uncommitted_file(&key).is_some();
                 let preview = mode == TabsMode::Preview;
@@ -492,20 +499,22 @@ impl MainView {
     /// Does nothing when the user closed them all or the panel isn't Changes.
     fn show_changes_if_none(&mut self, cx: &mut Context<Self>) {
         let beside_changes = self.rail.read(cx).panel() == Panel::Changes;
+        let on_readme = self.unpicked == Unpicked::OnReadme;
         let shows = match self.unpicked {
-            Unpicked::Nothing => self.halves.used().tabs.selected().is_none() || self.on_readme,
+            Unpicked::Nothing => self.halves.used().tabs.selected().is_none(),
             Unpicked::ClosedAll => false,
-            Unpicked::LeftOnPage => true,
+            Unpicked::LeftOnPage | Unpicked::OnReadme => true,
         };
         if !beside_changes || !shows {
             return;
         }
-        if mem::take(&mut self.on_readme) {
-            let untouched = |tab: &Tab, _: &App| matches!(tab, Tab::File(file) if file.preview);
-            self.close_tabs(untouched, cx);
-        }
-        self.open_page(&Source::Uncommitted, cx);
-        if self.worktree.state.read(cx).changes().is_some() {
+        let opened = self.open_page(&Source::Uncommitted, cx).is_some();
+        if on_readme {
+            if opened {
+                let untouched = |tab: &Tab, _: &App| matches!(tab, Tab::File(file) if file.preview);
+                self.close_tabs(untouched, cx);
+            }
+        } else if self.worktree.state.read(cx).changes().is_some() {
             // Changes made later mustn't take the place of the file that shows.
             self.unpicked = Unpicked::Nothing;
         }
@@ -517,7 +526,7 @@ impl MainView {
         item: Entity<T>,
         cx: &mut Context<Self>,
     ) {
-        (self.unpicked, self.on_readme) = (Unpicked::Nothing, false);
+        self.unpicked = Unpicked::Nothing;
         let id = TabId::Item(item.entity_id());
         let which = self.halves.use_half_with(&id);
         let tabs = &mut self.halves[which].tabs;

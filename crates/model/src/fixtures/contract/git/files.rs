@@ -57,6 +57,20 @@ pub(super) fn files_are_what_is_on_disk(backend: &dyn GitBackend, worktree: &Pat
     }
 }
 
+pub(super) fn a_linked_file_is_one_in_the_worktree(backend: &dyn GitBackend, worktree: &Path) {
+    let file = Path::new("contract-linked/file.md");
+    backend.create_file(worktree, file).unwrap();
+    assert_eq!(backend.linked_file(worktree, file).unwrap(), file);
+    let refused = ["../contract-outside.md", "contract-linked/.Git/config"];
+    for there in refused {
+        (backend.write_file(worktree, Path::new(there), b"there\n")).unwrap();
+    }
+    for refused in (refused.iter()).chain(&["contract-linked/missing.md", "contract-linked"]) {
+        let found = backend.linked_file(worktree, Path::new(refused));
+        assert!(found.is_err(), "{refused} is {found:?}");
+    }
+}
+
 /// A created file is listed, untracked and empty, along with the folder it made. Creating it again,
 /// over a modified file, over a folder or inside a file fails and leaves them alone.
 pub(super) fn a_created_file_is_untracked_and_empty(backend: &dyn GitBackend, worktree: &Path) {

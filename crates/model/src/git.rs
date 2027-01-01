@@ -135,6 +135,11 @@ pub trait GitBackend: Send + Sync + Debug {
     /// Reads the file at `path` in the worktree as it is on disk.
     fn read_file(&self, worktree: &Path, path: &Path) -> Result<Version>;
 
+    /// Where the file at `path` in the worktree really is once links are followed, as a path in the
+    /// worktree too. Fails when no file is there, and when a link or a `..` leads out of the
+    /// worktree or into a `.git`. Nothing outside the worktree is asked for.
+    fn linked_file(&self, worktree: &Path, path: &Path) -> Result<PathBuf>;
+
     /// Each `.toml` file in the worktree's `folder`, sorted by name. Unreadable files are left out, and a folder that doesn't exist has none.
     fn toml_files(&self, worktree: &Path, folder: &Path) -> Result<Vec<TomlFile>>;
 

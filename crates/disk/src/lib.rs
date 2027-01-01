@@ -1,13 +1,17 @@
 //! Reads and writes the text files backends keep on disk, the same way for each backend.
 
 use std::{
+    ffi::OsStr,
     fs,
     io::{self, Write as _},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 use anyhow::{Context as _, Result};
 use model::{FolderContents, TomlFile};
+
+/// How many links in a row are followed before they count as a loop.
+const MOST_LINKS: usize = 32;
 
 /// Each `.toml` file in `folder`, sorted by name. Links are followed, unreadable files are left
 /// out, and a folder that doesn't exist has none.
@@ -107,12 +111,54 @@ pub fn refuse_links_on_the_way(root: &Path, path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Where the file at `path` in the folder at `root` really is once links are followed, as a path in
+/// `root`. Fails when no file is there, and when that's outside `root` or in a `.git`.
+pub fn linked_file(root: &Path, path: &Path) -> Result<PathBuf> {
+    let found = match fs::canonicalize(root.join(follow_inside(root, path)?)) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => anyhow::bail!("It doesn't exist"),
+        found => found?,
+    };
+    let inside = found.strip_prefix(fs::canonicalize(root)?)?;
+    let is_git = |part: &OsStr| part.eq_ignore_ascii_case(".git");
+    anyhow::ensure!(!inside.iter().any(is_git), "It's in Git's own folder");
+    anyhow::ensure!(found.is_file(), "It isn't a file");
+    Ok(inside.to_path_buf())
+}
+
+/// Follows the links in `path` without asking for anything outside `root`. On Windows, only asking
+/// whether `\\server\file` exists signs the user in to that server.
+fn follow_inside(root: &Path, path: &Path) -> Result<PathBuf> {
+    const OUTSIDE: &str = "It's outside the project";
+    let parts = |path: &Path| -> Vec<PathBuf> {
+        let parts = path.components().rev();
+        parts.map(|part| PathBuf::from(part.as_os_str())).collect()
+    };
+    let (mut inside, mut ahead, mut links) = (PathBuf::new(), parts(path), 0);
+    while let Some(part) = ahead.pop() {
+        match part.components().next() {
+            Some(Component::Normal(_)) => {
+                inside.push(&part);
+                if let Ok(target) = fs::read_link(root.join(&inside)) {
+                    links += 1;
+                    anyhow::ensure!(links <= MOST_LINKS, "Its links go round in a circle");
+                    inside.pop();
+                    ahead.extend(parts(&target));
+                }
+            }
+            Some(Component::ParentDir) => anyhow::ensure!(inside.pop(), OUTSIDE),
+            Some(Component::CurDir) | None => {}
+            Some(Component::Prefix(_) | Component::RootDir) => anyhow::bail!(OUTSIDE),
+        }
+    }
+    Ok(inside)
+}
+
 /// Where `path` ends up after following its symlinks. Unlike `fs::canonicalize`, the end doesn't
 /// have to exist.
 pub fn link_target(path: &Path) -> PathBuf {
     let mut path = path.to_path_buf();
     // A loop of links stops here and fails when it's written.
-    for _ in 0..32 {
+    for _ in 0..MOST_LINKS {
         let Ok(target) = fs::read_link(&path) else {
             break;
         };

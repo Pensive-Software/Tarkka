@@ -18,7 +18,7 @@ fn open(file: &str) -> OpenTabs {
         first: TabRow {
             files: vec![file.into()],
             selected: Some(0),
-            preview: None,
+            ..TabRow::default()
         },
         ..OpenTabs::default()
     }
