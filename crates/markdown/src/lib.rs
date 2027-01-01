@@ -45,6 +45,34 @@ impl Document {
         }
         document
     }
+
+    /// Every image that's a block of its own, in order, those in closed sections too.
+    pub fn images(&self) -> Vec<&Image> {
+        let mut images = Vec::new();
+        find_images(&self.blocks, &mut images);
+        images
+    }
+}
+
+fn find_images<'a>(blocks: &'a [Block], found: &mut Vec<&'a Image>) {
+    for block in blocks {
+        match block {
+            Block::Image(image) => found.push(image),
+            Block::Quote(blocks) | Block::Alert(_, blocks) | Block::Section { blocks, .. } => {
+                find_images(blocks, found);
+            }
+            Block::List { items, .. } => {
+                items
+                    .iter()
+                    .for_each(|item| find_images(&item.blocks, found));
+            }
+            Block::Heading(..)
+            | Block::Paragraph(_)
+            | Block::Table(_)
+            | Block::Code(_)
+            | Block::Rule => {}
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -69,12 +97,21 @@ pub enum Block {
         open: bool,
         blocks: Vec<Block>,
     },
-    Image {
-        /// What it says it shows, which may be nothing.
-        alt: String,
-        address: Option<String>,
-    },
+    Image(Image),
     Rule,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Image {
+    /// What it says it shows, which may be nothing.
+    pub alt: String,
+    /// Where its file is, unless that's an address only a web page could follow.
+    pub source: Option<String>,
+    /// Where a click on it goes, which is its file when it isn't in a link.
+    pub address: Option<String>,
+    /// The size it's given in HTML, in pixels.
+    pub width: Option<u32>,
+    pub height: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

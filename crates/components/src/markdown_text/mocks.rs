@@ -139,7 +139,7 @@ fn replaced() -> CodeLook {
 }
 
 pub(crate) fn mocks() -> Vec<mock::Mock> {
-    vec![
+    let mut mocks = vec![
         mock::Mock::component("markdown_text", "description", || {
             let description = Sample {
                 turned: true,
@@ -179,5 +179,7 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                 .into_any_element()
         })
         .size(1220., 730.),
-    ]
+    ];
+    mocks.extend(super::image::mocks());
+    mocks
 }

@@ -15,6 +15,7 @@ use theme::{ActiveTheme, Density, Dp, HAIRLINE, IconSize, TextSize, ThemeColors,
 
 pub use self::code::{CodeLook, Colored, SuggestedLine};
 pub(crate) use self::image::image_name;
+pub use self::image::{Found, Images};
 use crate::{Callback, Icon, IconName, OnClick as _, child_id, prose::Prose};
 
 /// Between blocks, and more above a heading.
@@ -36,8 +37,10 @@ pub struct MarkdownText {
     document: Rc<Document>,
     width: Pixels,
     look: Rc<[CodeLook]>,
+    images: Option<Rc<dyn Images>>,
     turned: Vec<usize>,
     small: bool,
+    only_words: bool,
     on_section: Option<Callback<usize>>,
 }
 
@@ -49,8 +52,10 @@ impl MarkdownText {
             document,
             width,
             look: Rc::default(),
+            images: None,
             turned: Vec::new(),
             small: false,
+            only_words: false,
             on_section: None,
         }
     }
@@ -58,6 +63,12 @@ impl MarkdownText {
     /// The colors and changed lines of each block of code, in the document's order.
     pub fn look(mut self, look: Rc<[CodeLook]>) -> Self {
         self.look = look;
+        self
+    }
+
+    /// Where its images come from. Without this, each is a box that says what it shows.
+    pub fn images(mut self, images: Option<Rc<dyn Images>>) -> Self {
+        self.images = images;
         self
     }
 
@@ -77,6 +88,14 @@ impl MarkdownText {
     /// Sets it in small text, with nothing larger or in a box, for a card with little room.
     pub fn small(mut self) -> Self {
         self.small = true;
+        self
+    }
+}
+
+impl MarkdownText {
+    /// Leaves its images out, to measure the rest.
+    pub(crate) fn only_words(mut self) -> Self {
+        self.only_words = true;
         self
     }
 }
@@ -124,7 +143,9 @@ impl Drawing<'_> {
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
-        let blocks = blocks.iter().enumerate().map(|(index, block)| {
+        let shown = |block: &&Block| !(self.look.only_words && matches!(block, Block::Image(_)));
+        let blocks = blocks.iter().filter(shown).enumerate();
+        let blocks = blocks.map(|(index, block)| {
             let id = child_id(id, index.to_string());
             let above = match block {
                 _ if index == 0 => dp(0.),
@@ -207,8 +228,9 @@ impl Drawing<'_> {
                     .children(content)
                     .into_any_element()
             }
-            Block::Image { alt, address } => {
-                image::named(id, alt, address.clone(), cx).into_any_element()
+            Block::Image(image) => {
+                let images = self.look.images.as_ref();
+                image::draw(id, image, images, width, window, cx)
             }
             Block::Rule => div()
                 .h(HAIRLINE)

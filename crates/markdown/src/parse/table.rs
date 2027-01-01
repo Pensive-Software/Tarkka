@@ -3,7 +3,7 @@
 
 use std::{collections::BTreeSet, mem, ops::Range};
 
-use crate::{Align, Block, Code, Item, Link, Style, Table, Text, html::Tag};
+use crate::{Align, Block, Code, Image, Item, Link, Style, Table, Text, html::Tag};
 
 /// The most cells to lay out. Every row is filled up to the widest, so a short comment could
 /// otherwise make millions.
@@ -208,7 +208,7 @@ pub(super) fn cell_text(blocks: Vec<Block>, code: &[Code]) -> Text {
         Block::Section {
             summary, blocks, ..
         } => joined([summary, cell_text(blocks, code)], "\n"),
-        Block::Image { alt, address } => {
+        Block::Image(Image { alt, address, .. }) => {
             let alt = if alt.trim().is_empty() { "Image" } else { &alt };
             styled(alt, Style::default(), address.map(Link::Address).as_ref())
         }

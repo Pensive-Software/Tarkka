@@ -73,7 +73,7 @@ impl Document {
                 Block::Table(_) => Holds::Table,
                 Block::Code(index) if self.code[*index].is_suggestion() => Holds::Suggestion,
                 Block::Code(_) => Holds::Code,
-                Block::Image { alt, .. } => Holds::Image(alt.clone()),
+                Block::Image(image) => Holds::Image(image.alt.clone()),
             };
             if brief.text.is_empty() {
                 brief.holds.get_or_insert(holds);

@@ -10,7 +10,7 @@ use pulldown_cmark::{
 };
 
 use crate::{
-    Alert, Align, Block, Code, Document, Item, Link, Style, Table, Text, emoji,
+    Alert, Align, Block, Code, Document, Image, Item, Link, Style, Table, Text, emoji,
     html::{self, Part},
     links,
     parse::table::{Cell, Rows},
@@ -117,8 +117,7 @@ struct Builder {
     /// The links open around them, with nothing for one that can't be followed.
     links: Vec<Option<Link>>,
     heading: Option<u8>,
-    /// The image's description and address.
-    image: Option<(String, Option<String>)>,
+    image: Option<Image>,
 }
 
 impl Builder {
@@ -199,7 +198,10 @@ impl Builder {
             Tag::Strikethrough => self.struck += 1,
             Tag::Link { dest_url, .. } => self.links.push(Link::to(&dest_url)),
             Tag::Image { dest_url, .. } => {
-                self.image = Some((String::new(), address(&dest_url)));
+                self.image = Some(Image {
+                    source: address(&dest_url),
+                    ..Image::default()
+                });
             }
             _ => {}
         }
@@ -290,8 +292,18 @@ impl Builder {
                 }
                 ("br", _) => self.words("\n"),
                 ("img", false) => {
-                    let source = tag.attribute("src").and_then(|source| address(&source));
-                    self.image = Some((tag.attribute("alt").unwrap_or_default(), source));
+                    let pixels = |name| {
+                        let length = tag.attribute(name)?;
+                        let length: u32 = length.trim_end_matches("px").parse().ok()?;
+                        (length > 0).then_some(length)
+                    };
+                    self.image = Some(Image {
+                        alt: tag.attribute("alt").unwrap_or_default(),
+                        source: tag.attribute("src").and_then(|source| address(&source)),
+                        address: None,
+                        width: pixels("width"),
+                        height: pixels("height"),
+                    });
                     self.end_image();
                 }
                 ("hr" | "details" | "summary", _)
@@ -395,8 +407,8 @@ impl Builder {
         if let Reading::Code(code) = &mut self.reading {
             return code.text.push_str(text);
         }
-        if let Some((alt, _)) = &mut self.image {
-            return alt.push_str(text);
+        if let Some(image) = &mut self.image {
+            return image.alt.push_str(text);
         }
         let style = Style {
             strong: self.strong > 0,
@@ -668,19 +680,18 @@ impl Builder {
     }
 
     fn end_image(&mut self) {
-        let Some((alt, source)) = self.image.take() else {
+        let Some(mut image) = self.image.take() else {
             return;
         };
         if !matches!(self.reading, Reading::Blocks) {
-            return self.words(&alt);
+            return self.words(&image.alt);
         }
-        // What it links to, when that's something else.
         let link = self.links.iter().rev().flatten().next();
-        let address = match link {
+        image.address = match link {
             Some(Link::Address(address)) => Some(address.clone()),
-            _ => source,
+            _ => image.source.clone(),
         };
-        self.add(Block::Image { alt, address });
+        self.add(Block::Image(image));
     }
 
     fn end_summary(&mut self) {
