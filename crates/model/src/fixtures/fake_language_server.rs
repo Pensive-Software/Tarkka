@@ -9,12 +9,13 @@
 //! first parameter or a `let` binding is colored as one.
 //!
 //! It also offers two Java servers, so Settings shows a language with a choice of servers and a
-//! server with options. They answer the same way.
+//! server with options. They answer the same way, and in a Java file, `Object` is defined in
+//! [`supplied_object`], which every server supplies.
 
 use std::{
     collections::HashSet,
     ops::Range,
-    path::{Path, PathBuf},
+    path::Path,
     sync::{Arc, Mutex},
 };
 
@@ -22,15 +23,15 @@ use anyhow::{Result, anyhow, bail};
 use futures::{
     FutureExt,
     channel::{mpsc, oneshot},
-    future,
+    future::{self, BoxFuture},
 };
 use text::TextSnapshot;
 
 use crate::{
-    Definition, Diagnostic, DiagnosticSeverity, FileEvent, FixtureGap, Hover, InlayHint,
-    InlayHintKind, LanguageGroup, LanguageServerBackend, LanguageSession, ProgressSender, Reply,
-    ServerOption, ServerOptions, ServerProvider, SessionFile, Stamped, Started, Starting,
-    TokenRole, TokenSpan,
+    DefinedIn, Definition, Diagnostic, DiagnosticSeverity, FileEvent, FixtureGap, Hover, InlayHint,
+    InlayHintKind, LanguageGroup, LanguageServerBackend, LanguageSession, OptionKind,
+    ProgressSender, Reply, ServerOption, ServerOptions, ServerProvider, SessionFile, Stamped,
+    Started, Starting, SuppliedFile, TokenRole, TokenSpan,
 };
 
 /// Its Rust server's provider ID.
@@ -38,6 +39,18 @@ pub const FAKE_SERVER: &str = "sample-rust-analyzer";
 
 /// Its Java servers' provider IDs, the default first. Only the second has options.
 pub const FAKE_JAVA_SERVERS: [&str; 2] = ["sample-jdtls", "sample-java-next"];
+
+/// The file its servers supply, where Java's `Object` is defined.
+pub fn supplied_object() -> SuppliedFile {
+    SuppliedFile {
+        id: "jdk-21/java.base/java/lang/Object".into(),
+        name: "Object.java".into(),
+        from: "java.base, JDK 21".into(),
+    }
+}
+
+/// The text of [`supplied_object`].
+const OBJECT: &str = include_str!("Object.java");
 
 /// Names it reports as unresolved, as a misspelling would be.
 const UNRESOLVED: &[&str] = &["nme"];
@@ -81,10 +94,10 @@ impl LanguageServerBackend for FakeLanguageServers {
                     description: "Light reads the files you open and what they import. Full \
                                   reads the whole worktree, which takes longer the first time"
                         .into(),
-                    choices: vec![
+                    kind: OptionKind::Choice(vec![
                         ("light".into(), "Light".into()),
                         ("full".into(), "Full".into()),
-                    ],
+                    ]),
                 }],
                 revision: String::new(),
             },
@@ -118,9 +131,33 @@ impl LanguageServerBackend for FakeLanguageServers {
     }
 }
 
+/// The files open in a session.
+type OpenFiles = Arc<Mutex<HashSet<DefinedIn>>>;
+
 struct FakeSession {
-    open: Arc<Mutex<HashSet<PathBuf>>>,
+    open: OpenFiles,
     _stop: Mutex<Option<oneshot::Sender<String>>>,
+}
+
+impl FakeSession {
+    fn open_file(
+        &self,
+        file: DefinedIn,
+        text: TextSnapshot,
+    ) -> Result<(Box<dyn SessionFile>, mpsc::UnboundedReceiver<FileEvent>)> {
+        if !self.open.lock().unwrap().insert(file.clone()) {
+            bail!("{file:?} is already open");
+        }
+        let (events, receiver) = mpsc::unbounded();
+        let file = FakeFile {
+            file,
+            open: self.open.clone(),
+            text,
+            events,
+        };
+        file.publish();
+        Ok((Box::new(file), receiver))
+    }
 }
 
 impl LanguageSession for FakeSession {
@@ -130,18 +167,25 @@ impl LanguageSession for FakeSession {
         _language: &str,
         text: TextSnapshot,
     ) -> Result<(Box<dyn SessionFile>, mpsc::UnboundedReceiver<FileEvent>)> {
-        if !self.open.lock().unwrap().insert(path.to_path_buf()) {
-            bail!("{} is already open", path.display());
-        }
-        let (events, receiver) = mpsc::unbounded();
-        let file = FakeFile {
-            path: path.to_path_buf(),
-            open: self.open.clone(),
-            text,
-            events,
+        self.open_file(DefinedIn::Worktree(path.to_path_buf()), text)
+    }
+
+    fn open_supplied(
+        &self,
+        file: &SuppliedFile,
+        _language: &str,
+        text: TextSnapshot,
+    ) -> Result<(Box<dyn SessionFile>, mpsc::UnboundedReceiver<FileEvent>)> {
+        self.open_file(DefinedIn::Supplied(file.clone()), text)
+    }
+
+    fn supplied_text(&self, file: &SuppliedFile) -> BoxFuture<'static, Result<String>> {
+        let text = if *file == supplied_object() {
+            Ok(OBJECT.to_owned())
+        } else {
+            Err(anyhow!("there's no {} here", file.name))
         };
-        file.publish();
-        Ok((Box::new(file), receiver))
+        future::ready(text).boxed()
     }
 
     fn is_running(&self) -> bool {
@@ -150,20 +194,23 @@ impl LanguageSession for FakeSession {
 }
 
 struct FakeFile {
-    path: PathBuf,
-    open: Arc<Mutex<HashSet<PathBuf>>>,
+    file: DefinedIn,
+    open: OpenFiles,
     text: TextSnapshot,
     events: mpsc::UnboundedSender<FileEvent>,
 }
 
 impl Drop for FakeFile {
     fn drop(&mut self) {
-        self.open.lock().unwrap().remove(&self.path);
+        self.open.lock().unwrap().remove(&self.file);
     }
 }
 
 impl FakeFile {
     fn publish(&self) {
+        if let DefinedIn::Supplied(_) = self.file {
+            return;
+        }
         let diagnostics = diagnostics(&self.text.rope().to_string());
         self.events
             .unbounded_send(FileEvent::Diagnostics(self.stamped(diagnostics)))
@@ -191,12 +238,12 @@ impl SessionFile for FakeFile {
 
     fn hover(&self, offset: usize) -> Reply<Option<Hover>> {
         let text = self.text.rope().to_string();
-        Reply::ready(Ok(self.stamped(hover(&text, offset))))
+        Reply::ready(Ok(self.stamped(hover(&self.file, &text, offset))))
     }
 
     fn definition(&self, offset: usize) -> Reply<Option<Definition>> {
         let text = self.text.rope().to_string();
-        Reply::ready(Ok(self.stamped(definition(&self.path, &text, offset))))
+        Reply::ready(Ok(self.stamped(definition(&self.file, &text, offset))))
     }
 
     fn inlay_hints(&self, range: Range<usize>) -> Reply<Vec<InlayHint>> {
@@ -373,8 +420,7 @@ fn semantic_tokens(text: &str) -> Vec<(Range<usize>, TokenRole)> {
     found
 }
 
-/// The word at `offset`, and where the function or constant it names is declared in `text`.
-fn declaration(text: &str, offset: usize) -> Option<(Range<usize>, usize)> {
+fn word_at(text: &str, offset: usize) -> Range<usize> {
     let bytes = text.as_bytes();
     let start = bytes[..offset]
         .iter()
@@ -385,6 +431,21 @@ fn declaration(text: &str, offset: usize) -> Option<(Range<usize>, usize)> {
             .iter()
             .take_while(|&&byte| is_ident(byte))
             .count();
+    start..end
+}
+
+/// Whether `word` in `file` is Java's `Object`.
+fn is_object(file: &DefinedIn, word: &str) -> bool {
+    let is_java = match file {
+        DefinedIn::Worktree(path) => path.extension().is_some_and(|it| it == "java"),
+        DefinedIn::Supplied(_) => true,
+    };
+    is_java && word == "Object"
+}
+
+/// The word at `offset`, and where the function or constant it names is declared in `text`.
+fn declaration(text: &str, offset: usize) -> Option<(Range<usize>, usize)> {
+    let Range { start, end } = word_at(text, offset);
     let word = &text[start..end];
     if word.is_empty() {
         return None;
@@ -406,15 +467,29 @@ fn declaration(text: &str, offset: usize) -> Option<(Range<usize>, usize)> {
     None
 }
 
-fn definition(path: &Path, text: &str, offset: usize) -> Option<Definition> {
+fn definition(file: &DefinedIn, text: &str, offset: usize) -> Option<Definition> {
+    if is_object(file, &text[word_at(text, offset)]) {
+        let declared = OBJECT.find("class Object").expect("it's declared") + "class ".len();
+        return Some(Definition {
+            file: DefinedIn::Supplied(supplied_object()),
+            offset: declared,
+        });
+    }
     let (_, declared) = declaration(text, offset)?;
     Some(Definition {
-        path: path.to_path_buf(),
+        file: file.clone(),
         offset: declared,
     })
 }
 
-fn hover(text: &str, offset: usize) -> Option<Hover> {
+fn hover(file: &DefinedIn, text: &str, offset: usize) -> Option<Hover> {
+    let word = word_at(text, offset);
+    if is_object(file, &text[word.clone()]) {
+        return Some(Hover {
+            range: Some(word),
+            markdown: "```java\npublic class Object\n```\n\nThe root of every class".into(),
+        });
+    }
     let (word, declared) = declaration(text, offset)?;
     let line_start = text[..declared].rfind('\n').map_or(0, |at| at + 1);
     let line = text[line_start..].lines().next().unwrap_or_default();

@@ -9,6 +9,18 @@ pub fn data(cache: &Path, key: &str) -> PathBuf {
     cache.join("plugins").join("data").join(key)
 }
 
+/// Holds the `/worktree-data` of the plugin whose key is `key`, a folder for each worktree with a
+/// record beside it, as [`sandbox::folders`] keeps them.
+pub(crate) fn worktree_data(cache: &Path, key: &str) -> PathBuf {
+    cache.join("plugins").join("worktree-data").join(key)
+}
+
+/// Holds copies of the files outside the worktree that the user lends the plugin whose key is `key`,
+/// kept as [`worktree_data`] is.
+pub(crate) fn lent(cache: &Path, key: &str) -> PathBuf {
+    cache.join("plugins").join("lent").join(key)
+}
+
 /// The compiled modules of the plugin whose key is `key`. Each plugin has its own, as its host may
 /// change them.
 pub(crate) fn modules(cache: &Path, key: &str) -> PathBuf {

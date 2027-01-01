@@ -138,6 +138,15 @@ impl Window {
         self.click_at(at);
     }
 
+    /// [`Self::click_inside`] with Ctrl held, or Cmd on macOS.
+    pub fn follow_inside(&mut self, selector: &str, x: f32, y: f32) {
+        let at = self.bounds(selector).origin + point(px(x), px(y));
+        let held = self.cx.update(|_, cx| Modifiers::secondary_key(cx));
+        self.cx.simulate_mouse_move(at, None, held);
+        self.cx.simulate_click(at, held);
+        self.settle();
+    }
+
     pub fn click_at_pixels(&mut self, x: f32, y: f32) {
         let at = point(px(x), px(y));
         self.click_at(at);

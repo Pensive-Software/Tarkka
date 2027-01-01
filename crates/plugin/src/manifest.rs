@@ -151,8 +151,27 @@ pub struct ServerOption {
     pub name: String,
     #[serde(default)]
     pub description: String,
-    /// Each value with its label, the default first.
+    #[serde(default)]
+    pub kind: OptionKind,
+    /// Each value with its label, the default first, for a [`OptionKind::Choice`].
+    #[serde(default)]
     pub choices: Vec<Choice>,
+}
+
+/// What the user gives for an option.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum OptionKind {
+    /// One of the manifest's choices.
+    #[default]
+    Choice,
+    /// One of the JDKs on this machine, or none, for the plugin to choose. The manifest has to ask
+    /// for the `jdks` folders too.
+    Jdk,
+    /// Any number of strings, such as arguments for a build.
+    Strings,
+    /// Any number of files and folders, which are lent read-only when they're outside the worktree.
+    Paths,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -176,8 +195,11 @@ impl Manifest {
             "/workspace",
             "/plugin",
             "/data",
+            plugin_protocol::WORKTREE_DATA,
             build_folder::WORKTREE,
             build_folder::GRADLE,
+            build_folder::MAVEN,
+            plugin_protocol::LENT,
         ];
         for folder in &self.folders {
             let guest = folder.guest.as_str();
@@ -225,13 +247,25 @@ impl Manifest {
                 bail!("language server {} names no languages", server.id);
             }
             for option in &server.options {
-                if option.choices.is_empty() {
-                    bail!(
-                        "option {} of language server {} has no choices",
-                        option.key,
-                        server.id
-                    );
-                }
+                let problem = match option.kind {
+                    OptionKind::Choice if option.choices.is_empty() => "has no choices",
+                    OptionKind::Jdk | OptionKind::Strings | OptionKind::Paths
+                        if !option.choices.is_empty() =>
+                    {
+                        "has choices, which only one of the kind choice has"
+                    }
+                    OptionKind::Jdk
+                        if (self.folders.iter()).all(|folder| folder.kind != FolderKind::Jdks) =>
+                    {
+                        "is a JDK, but there's no [[folder]] of the kind jdks to have it lent"
+                    }
+                    _ => continue,
+                };
+                bail!(
+                    "option {} of language server {} {problem}",
+                    option.key,
+                    server.id
+                );
             }
         }
         Ok(())

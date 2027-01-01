@@ -88,6 +88,8 @@ fn a_folder_is_seen_at_a_plain_path_of_its_own() {
         "/workspace",
         "/workspace/jdks",
         "/data",
+        "/worktree-data",
+        "/lent",
         "/plugin/x",
     ] {
         assert!(
@@ -108,4 +110,40 @@ fn every_kind_is_read_by_the_name_the_protocol_gives_it() {
         let manifest = Manifest::parse(&with_folder(kind.key(), "/x")).unwrap();
         assert_eq!(manifest.folders[0].kind, kind);
     }
+}
+
+/// `JAVA` with an option of `kind`, and `more` in its table.
+fn with_option(kind: &str, more: &str) -> String {
+    format!(
+        "{JAVA}\n[[language_server.option]]\nkey = \"own\"\nname = \"Own\"\nkind = \"{kind}\"\n{more}\n"
+    )
+}
+
+#[test]
+fn an_option_has_choices_only_when_it_is_a_choice() {
+    let choices = "choices = [{ value = \"a\", label = \"A\" }]";
+    let kind = |text: &str| {
+        Manifest::parse(text)
+            .map(|manifest| manifest.language_servers[0].options.last().unwrap().kind)
+    };
+    assert_eq!(
+        kind(&with_option("choice", choices)).unwrap(),
+        OptionKind::Choice
+    );
+    assert!(kind(&with_option("choice", "")).is_err());
+    for (name, expected) in [
+        ("strings", OptionKind::Strings),
+        ("paths", OptionKind::Paths),
+    ] {
+        assert_eq!(kind(&with_option(name, "")).unwrap(), expected);
+        assert!(kind(&with_option(name, choices)).is_err());
+    }
+}
+
+#[test]
+fn a_jdk_option_needs_the_jdks() {
+    let option = with_option("jdk", "");
+    assert!(Manifest::parse(&option).is_err());
+    let folder = "[[folder]]\nkind = \"jdks\"\nguest = \"/jdks\"\nwhy = \"To read\"\n";
+    assert!(Manifest::parse(&format!("{option}\n{folder}")).is_ok());
 }

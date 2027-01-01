@@ -576,12 +576,7 @@ fn a_definition_is_in_the_open_copy_or_on_disk_and_only_in_the_worktree() {
         block_on(reply).unwrap().value
     };
     let at = |line: u32, character: u32| json!({"start": {"line": line, "character": character}, "end": {"line": line, "character": character}});
-    let found = |path: &str, offset| {
-        Some(Definition {
-            path: path.into(),
-            offset,
-        })
-    };
+    let found = |path: &str, offset| Some(Definition::at(path, offset));
 
     // The crab is two UTF-16 units and four bytes.
     let linked = json!([{"targetUri": format!("{root}/src/lib.rs"), "targetRange": at(1, 0), "targetSelectionRange": at(1, 7)}]);
@@ -791,6 +786,7 @@ model::language_server_contract!(a_session_keeps_the_contract, |check| {
         path: Path::new("src/naïve main.rs"),
         text: "fn main() {\n    let a = 1;\n    todo!()\n}\n",
         edited: "// 🦀\nfn main() {\n    let a = 1;\n    let b = 2; todo!()\n}\n",
+        library: None,
     };
     check(&PipedServers, &sample);
 });
@@ -902,7 +898,7 @@ fn real_servers_report_problems_hints_hovers_and_definitions() {
                 .ok()
                 .and_then(|definition| definition.value)
         });
-        assert_eq!(definition.path, Path::new(path));
+        assert_eq!(definition.file, model::DefinedIn::Worktree(path.into()));
         assert!(source[definition.offset..].starts_with("answer"));
         let hints = wait_for(60, "inlay hints", &mut events, |_| {
             let hints = block_on(file.inlay_hints(0..source.len())).ok()?.value;
@@ -1147,6 +1143,16 @@ model::language_server_contract!(a_plugin_server_keeps_the_contract, |check| {
         path: Path::new("src/main.rs"),
         text: "fn main() {}\n",
         edited: "// 🦀\nfn main() { todo!() }\n",
+        library: Some((Path::new("src/Main.java"), "library")),
     };
     check(&backend, &sample);
 });
+
+#[test]
+fn each_repositorys_servers_have_a_sandbox_of_their_own() {
+    let name = |repository: &str| {
+        policy::sandbox_name(servers::ServerKind::RustAnalyzer, Path::new(repository))
+    };
+    assert_eq!(name("/work/first"), name("/work/first"));
+    assert_ne!(name("/work/first"), name("/work/second"));
+}

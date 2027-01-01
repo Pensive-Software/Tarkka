@@ -1,8 +1,9 @@
 //! Going to where a symbol is defined. Holding Ctrl (Cmd on macOS) underlines the word under the
-//! pointer, and clicking it moves the cursor to the definition, in this file or another.
+//! pointer, and clicking it moves the cursor to the definition, in this file, another, or one that
+//! only the language server has, such as the source of a library's class.
 
 use gpui::{App, Context, EventEmitter, Modifiers, ModifiersChangedEvent, Pixels, Point, Window};
-use model::{Definition, FileKey, Source};
+use model::FileKey;
 
 use super::{Editor, hover::word_at};
 use crate::text_editing::{Selection, TextEditing as _};
@@ -64,37 +65,34 @@ impl Editor {
         };
         let answer = document.update(cx, |document, cx| document.definition(offset, cx));
         self.definition = Some(cx.spawn_in(window, async move |this, cx| {
-            if let Some(definition) = answer.await {
+            if let Some((key, offset)) = answer.await {
                 this.update_in(cx, |this, window, cx| {
-                    this.show_definition(definition, window, cx)
+                    this.show_definition(key, offset, window, cx)
                 })
                 .ok();
             }
         }));
     }
 
-    /// Asks for its file first when another one shows.
+    /// Goes to `offset` in the file `key` names, which it asks for first when another one shows.
     pub(crate) fn show_definition(
         &mut self,
-        definition: Definition,
+        key: FileKey,
+        offset: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let key = FileKey {
-            source: Source::Uncommitted,
-            path: definition.path,
-        };
         if self
             .document
             .as_ref()
             .is_some_and(|document| *document.read(cx).key() == key)
         {
-            let offset = self.clamped(definition.offset, cx);
+            let offset = self.clamped(offset, cx);
             self.move_cursor(offset, false, window, cx);
         } else {
             self.pending_definition = Some(PendingDefinition {
                 key: key.clone(),
-                offset: definition.offset,
+                offset,
             });
             cx.emit(OpenDefinition(key));
         }

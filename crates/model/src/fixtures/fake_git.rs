@@ -417,6 +417,7 @@ impl FakeGit {
             Source::Commit(sha) => sha.as_ref(),
             Source::Between { to, .. } => to.as_ref(),
             Source::Uncommitted => "HEAD",
+            Source::Supplied { file, .. } => bail!("{} isn't in the repository", file.name),
         };
         let show = format!("show {revision}:{}", file.path.display());
         self.refuse(FailingRead::Versions, worktree, &show)?;

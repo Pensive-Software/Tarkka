@@ -152,7 +152,7 @@ impl Projects {
     }
 
     /// Reads both versions of each file at `paths` in `source` as documents: editable when they're
-    /// uncommitted, read-only in a commit. A file that's open, or being opened, gives the same
+    /// uncommitted, read-only in a commit or when a language server supplies them. A file that's open, or being opened, gives the same
     /// document, and one that failed to open is read again. A document closes once nothing holds
     /// what this gives, unless it has edits to save. None joins its language server before
     /// [`Self::analyze`].
@@ -301,6 +301,18 @@ impl Projects {
         paths: Vec<PathBuf>,
         cx: &mut Context<Self>,
     ) -> Task<Vec<Result<FileVersions>>> {
+        if let Source::Supplied { server, file } = source {
+            let text = self.supplied_text(worktree, server, file);
+            let (title, name) = (couldnt_open(&paths), paths[0].clone());
+            return cx.spawn(async move |_, cx| {
+                let text = text.await;
+                if let Err(error) = &text {
+                    let notice = Notice::failed(title, Origin::Language, error);
+                    cx.update(|cx| Notices::post(notice, cx));
+                }
+                vec![text.map(|text| FileVersions::supplied(name, text))]
+            });
+        }
         let state = self.read_worktree(worktree, cx);
         let renames: HashMap<_, _> = state
             .map_or(&[][..], |state| state.changed_files(source))
@@ -340,7 +352,8 @@ impl Projects {
     }
 
     /// Reads each open file in `worktree` from a source `which` picks again, for its document to
-    /// follow the disk and Git. Ends once each of them has.
+    /// follow the disk and Git, which one a language server supplies doesn't. Ends once each of them
+    /// has.
     pub(super) fn refresh_documents(
         &mut self,
         worktree: &Path,
@@ -351,7 +364,8 @@ impl Projects {
             return Task::ready(());
         };
         let mut open: HashMap<Source, Vec<_>> = HashMap::new();
-        for (key, document) in state.open_documents().filter(|(key, _)| which(&key.source)) {
+        let follows = |key: &FileKey| key.as_supplied().is_none() && which(&key.source);
+        for (key, document) in state.open_documents().filter(|(key, _)| follows(key)) {
             let files = open.entry(key.source.clone()).or_default();
             files.push((key.path.clone(), document));
         }

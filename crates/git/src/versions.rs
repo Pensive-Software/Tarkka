@@ -26,6 +26,7 @@ pub(crate) fn versions(
         Source::Uncommitted => "HEAD".to_owned(),
         Source::Commit(sha) => format!("{sha}^"),
         Source::Between { from, .. } => from.to_string(),
+        Source::Supplied { file, .. } => bail!("{} isn't in the repository", file.name),
     };
     let old = Tree::read(cli, &old, &old_paths)?;
     let paths: Vec<_> = files.iter().map(|file| file.path.as_path()).collect();

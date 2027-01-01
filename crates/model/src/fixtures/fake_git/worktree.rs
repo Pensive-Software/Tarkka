@@ -284,7 +284,7 @@ impl FakeWorktree {
         let (old_origin, new_origin) = self.origins(source)?;
         let (old, new) = match source {
             Source::Uncommitted => (read(&self.head, from), read(&self.disk, path)),
-            Source::Between { .. } => return None,
+            Source::Between { .. } | Source::Supplied { .. } => return None,
             Source::Commit(sha) => {
                 let recorded = self.known_commit(sha)?;
                 let files = || recorded.files.iter().zip(&recorded.versions);
@@ -331,7 +331,7 @@ impl FakeWorktree {
                     FileOrigin::Commit(Some(made.to_string())),
                 ))
             }
-            Source::Between { .. } => None,
+            Source::Between { .. } | Source::Supplied { .. } => None,
         }
     }
 

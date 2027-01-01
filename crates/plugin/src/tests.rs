@@ -108,3 +108,25 @@ fn a_folder_being_written_has_a_new_revision_once_a_file_changes() {
     fs::write(root.path().join("a/module.wasm"), "new").unwrap();
     assert_ne!(revision(), before);
 }
+
+#[test]
+fn a_plugin_is_trusted_with_every_file_it_has() {
+    let root = tempfile::tempdir().unwrap();
+    install(root.path(), "a", "alpha");
+    let folder = root.path().join("a");
+    fs::create_dir(folder.join("data")).unwrap();
+    fs::write(folder.join("module.wasm"), "module").unwrap();
+    fs::write(folder.join("data/init.gradle"), "script").unwrap();
+    let fingerprint = || Plugin::load(&folder).unwrap().fingerprint;
+    let before = fingerprint();
+    for file in ["module.wasm", "data/init.gradle"] {
+        let was = fs::read(folder.join(file)).unwrap();
+        // As long as it was.
+        fs::write(folder.join(file), was.to_ascii_uppercase()).unwrap();
+        assert_ne!(fingerprint(), before, "{file}");
+        fs::write(folder.join(file), was).unwrap();
+        assert_eq!(fingerprint(), before, "{file}");
+    }
+    fs::rename(folder.join("module.wasm"), folder.join("other.wasm")).unwrap();
+    assert_ne!(fingerprint(), before);
+}

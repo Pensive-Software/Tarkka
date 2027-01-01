@@ -12,8 +12,8 @@ use std::collections::{BTreeSet, HashMap};
 
 use gpui::App;
 use model::{
-    FoldersOff, PluginChoices, PluginFolder, PluginSource, PluginSummary, ServerChoices,
-    ServerOption, ServerProvider, Trusted,
+    FoldersOff, FoundFolder, OptionKind, OptionValue, PluginChoices, PluginFolder, PluginSource,
+    PluginSummary, ServerChoices, ServerOption, ServerProvider, Trusted,
 };
 use settings::{
     AnySetting, Choice, Choices, Control, Page, Scope, Scopes, Setting, Settings, ShownWhen,
@@ -45,7 +45,30 @@ struct PluginPage {
     /// permissions and didn't come with Tarkka, which trusts what does.
     trusted: Option<(String, &'static Setting<bool>)>,
     /// Each with the server and the key it's for.
-    options: Vec<(String, String, &'static Setting<String>)>,
+    options: Vec<(String, String, OptionSetting)>,
+}
+
+/// The setting for a server's option, by what the option holds.
+#[derive(Clone, Copy)]
+enum OptionSetting {
+    Text(&'static Setting<String>),
+    List(&'static Setting<Vec<String>>),
+}
+
+impl OptionSetting {
+    fn value(self, scope: Scope, cx: &App) -> OptionValue {
+        match self {
+            Self::Text(setting) => OptionValue::Text(setting.get_in(scope, cx)),
+            Self::List(setting) => OptionValue::List(setting.get_in(scope, cx)),
+        }
+    }
+
+    fn while_on(self, on: &'static Setting<bool>) -> &'static dyn AnySetting {
+        match self {
+            Self::Text(setting) => while_on(setting, on),
+            Self::List(setting) => while_on(setting, on),
+        }
+    }
 }
 
 /// Languages that more than one server analyzes.
@@ -133,7 +156,7 @@ impl Pages {
         let mut options: HashMap<String, model::ServerOptions> = HashMap::new();
         for (server, key, setting) in self.plugins.iter().flat_map(|plugin| &plugin.options) {
             let options = options.entry(server.clone()).or_default();
-            options.insert(key.clone(), setting.get_in(scope, cx));
+            options.insert(key.clone(), setting.value(scope, cx));
         }
         ServerChoices {
             servers: (self.groups.iter())
@@ -197,6 +220,11 @@ fn plugin_page(
         cards.push((page, Scopes::EverywhereOnly, listed));
     }
 
+    let folders: Vec<_> = (plugin.folders.iter())
+        .map(|folder| (folder.kind.clone(), folder_setting(id, folder)))
+        .collect();
+    let jdks = Jdks::of(plugin, &folders);
+
     let mut options = Vec::new();
     for server in providers {
         if !plugin.servers.contains(&server.id) || server.options.is_empty() {
@@ -205,20 +233,18 @@ fn plugin_page(
         let card = page.card(leak(format!("{} settings", server.label)));
         let mut listed: Vec<&'static dyn AnySetting> = Vec::new();
         for option in &server.options {
-            let setting = option_setting(id, server, option);
+            let setting = option_setting(id, server, option, &jdks);
             options.push((server.id.clone(), option.key.clone(), setting));
-            listed.push(while_on(setting, on));
+            listed.push(setting.while_on(on));
         }
+        // A project can have its own, even of what lends files: a project's settings file is in the
+        // user's config folder, and nothing in a repository can change one.
         cards.push((card, Scopes::Both, listed));
     }
 
-    let mut folders = Vec::new();
-    let mut listed: Vec<&'static dyn AnySetting> = Vec::new();
-    for folder in &plugin.folders {
-        let setting = folder_setting(id, folder);
-        folders.push((folder.kind.clone(), setting));
-        listed.push(while_on(setting, on));
-    }
+    let listed: Vec<&'static dyn AnySetting> = (folders.iter())
+        .map(|(_, setting)| while_on(*setting, on) as &'static dyn AnySetting)
+        .collect();
     let card = page.card("Folders outside the project it reads");
     cards.push((card, Scopes::EverywhereOnly, listed));
 
@@ -252,35 +278,106 @@ fn about(plugin: &PluginSummary) -> String {
     about
 }
 
+/// The JDKs on this machine, and whether a plugin reads them, for its options that choose one.
+struct Jdks {
+    found: Vec<FoundFolder>,
+    on: Option<&'static Setting<bool>>,
+}
+
+impl Jdks {
+    const KIND: &str = "jdks";
+
+    /// Those `plugin` asks for, given the setting for each kind of folder it does.
+    fn of(plugin: &PluginSummary, folders: &[(String, &'static Setting<bool>)]) -> Self {
+        let asked = plugin.folders.iter().find(|it| it.kind == Self::KIND);
+        Self {
+            found: asked.map_or_else(Vec::new, |folder| folder.found.clone()),
+            on: (folders.iter()).find_map(|(kind, on)| (kind == Self::KIND).then_some(*on)),
+        }
+    }
+
+    /// Each by its path, after leaving the choice to the plugin.
+    fn choices(&self) -> Choices<String> {
+        let on = self.on;
+        let found: Vec<_> = (self.found.iter())
+            .map(|jdk| {
+                let path = jdk.path.display().to_string();
+                let name = jdk.name.clone().unwrap_or_else(|| path.clone());
+                (name, path, jdk.path.clone())
+            })
+            .collect();
+        forever(move |_: Scope, cx: &App| {
+            let is_off = on.is_some_and(|on| !on.get_in(Scope::Everywhere, cx));
+            let jdks = found.iter().map(|(name, value, path)| {
+                let choice = Choice::new(value.clone(), name.clone());
+                if is_off {
+                    choice.warning("The plugin can't read it, as Installed JDKs is off below")
+                } else {
+                    choice.file_note("It's in", path.clone())
+                }
+            });
+            let automatic = Choice::new(String::new(), "Automatic");
+            std::iter::once(automatic).chain(jdks).collect()
+        })
+    }
+}
+
 /// Shows two to four choices side by side, or more in a select.
 fn option_setting(
     plugin: &str,
     server: &ServerProvider,
     option: &ServerOption,
-) -> &'static Setting<String> {
-    let choices: Vec<_> = (option.choices.iter())
-        .map(|(value, label)| Choice::new(value.clone(), label.clone()))
-        .collect();
-    let choices: Choices<String> = forever(move |_: Scope, _: &App| choices.clone());
-    forever(Setting {
-        key: leak(format!(
-            "plugins.{plugin}.servers.{}.{}",
-            server.id, option.key
-        )),
-        name: leak(option.name.clone()),
-        description: leak(option.description.clone()),
-        default: option.default_value().to_owned(),
-        control: match option.choices.len() {
-            2..=4 => Control::Segmented(choices),
-            _ => Control::Select(choices),
-        },
-    })
+    jdks: &Jdks,
+) -> OptionSetting {
+    let key = leak(format!(
+        "plugins.{plugin}.servers.{}.{}",
+        server.id, option.key
+    ));
+    let name = leak(option.name.clone());
+    let description = leak(option.description.clone());
+    let text = |default: String, control: Control<String>| {
+        OptionSetting::Text(forever(Setting {
+            key,
+            name,
+            description,
+            default,
+            control,
+        }))
+    };
+    let list = |control: Control<Vec<String>>| {
+        OptionSetting::List(forever(Setting {
+            key,
+            name,
+            description,
+            default: Vec::new(),
+            control,
+        }))
+    };
+    match &option.kind {
+        OptionKind::Choice(choices) => {
+            let default = choices.first().map(|(value, _)| value.clone());
+            let choices: Vec<_> = (choices.iter())
+                .map(|(value, label)| Choice::new(value.clone(), label.clone()))
+                .collect();
+            let count = choices.len();
+            let choices: Choices<String> = forever(move |_: Scope, _: &App| choices.clone());
+            let control = match count {
+                2..=4 => Control::Segmented(choices),
+                _ => Control::Select(choices),
+            };
+            text(default.unwrap_or_default(), control)
+        }
+        // Open, as the file can name one that isn't on this machine now.
+        OptionKind::Jdk => text(String::new(), Control::OpenSelect(jdks.choices())),
+        OptionKind::Strings => list(Control::Strings),
+        OptionKind::Paths => list(Control::Paths),
+    }
 }
 
 /// Whether the plugin called `plugin` may read the folders of `folder`'s kind, which lists them.
 fn folder_setting(plugin: &str, folder: &PluginFolder) -> &'static Setting<bool> {
     let found: Vec<_> = (folder.found.iter())
-        .map(|path| path.display().to_string())
+        .map(|folder| folder.path.display().to_string())
         .collect();
     let reads = match found.as_slice() {
         [] => "There are none on this machine".to_owned(),

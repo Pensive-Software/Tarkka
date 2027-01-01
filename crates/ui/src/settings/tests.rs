@@ -332,3 +332,93 @@ fn clearing_a_search_goes_back_to_where_the_page_was(cx: &mut TestAppContext) {
     }
     assert_eq!(offset(&view, cx), before);
 }
+
+static LIST: settings::Category = settings::Category::new("Lists", "Listed everywhere");
+static LIST_SETTING: settings::Setting<Vec<String>> = settings::Setting {
+    key: "test.list",
+    name: "Classpath",
+    description: "",
+    default: Vec::new(),
+    control: settings::Control::Paths,
+};
+
+/// Settings on a page with a list, in the project's scope.
+fn list_window(cx: &mut TestAppContext) -> &mut VisualTestContext {
+    let (view, cx) = settings_window(cx);
+    cx.update(|_, cx| {
+        let page = settings::Page::new(&LIST, "Page");
+        Settings::declare(page, [&LIST_SETTING as &dyn settings::AnySetting], cx);
+    });
+    let scope = Scope::Project(TARKKA);
+    let place = Place::Setting {
+        key: LIST_SETTING.key,
+        scope,
+    };
+    view.update(cx, |view, cx| view.jump_to_place(place, cx));
+    settle(cx);
+    cx
+}
+
+fn click(selector: &'static str, cx: &mut VisualTestContext) {
+    let at = cx.debug_bounds(selector).expect(selector).center();
+    cx.simulate_click(at, Modifiers::none());
+    settle(cx);
+}
+
+fn entries(cx: &mut VisualTestContext) -> Vec<String> {
+    cx.update(|_, cx| LIST_SETTING.get_in(Scope::Project(TARKKA), cx))
+}
+
+#[gpui::test]
+fn entries_are_typed_into_a_list_one_after_another_and_removed(cx: &mut TestAppContext) {
+    let cx = list_window(cx);
+    click("add-to-test.list", cx);
+    cx.simulate_input("  libs/a.jar ");
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("libs/b.jar");
+    cx.simulate_keystrokes("enter enter");
+    // One that's there already isn't added again.
+    cx.simulate_input("libs/a.jar");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(entries(cx), ["libs/a.jar", "libs/b.jar"]);
+    // Escape closes the field, and leaves Settings open.
+    settle(cx);
+    assert!(cx.debug_bounds("setting-field").is_some());
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+    assert!(cx.debug_bounds("setting-field").is_none());
+    assert!(cx.debug_bounds("settings-page").is_some());
+    click("remove-0", cx);
+    assert_eq!(entries(cx), ["libs/b.jar"]);
+}
+
+#[gpui::test]
+fn a_path_picked_in_the_project_is_kept_as_one_in_it(cx: &mut TestAppContext) {
+    let cx = list_window(cx);
+    click("add-to-test.list", cx);
+    click("pick-files", cx);
+    assert!(cx.did_prompt_for_paths());
+    let root = std::path::Path::new(fixtures::TARKKA_ROOT);
+    let outside = std::path::Path::new("/elsewhere/c.jar");
+    cx.simulate_path_prompt_response(move |_| {
+        Some(vec![root.join("libs").join("b.jar"), outside.to_path_buf()])
+    });
+    cx.run_until_parked();
+    assert_eq!(entries(cx), ["libs/b.jar", outside.to_str().unwrap()]);
+}
+
+#[gpui::test]
+fn a_path_picked_is_added_to_the_list_it_was_picked_for(cx: &mut TestAppContext) {
+    let cx = list_window(cx);
+    click("add-to-test.list", cx);
+    click("pick-files", cx);
+    // The field closes while the dialog is still open.
+    click("setting-field", cx);
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+    assert!(cx.debug_bounds("setting-field").is_none());
+    let picked = std::path::Path::new("/elsewhere/c.jar");
+    cx.simulate_path_prompt_response(move |_| Some(vec![picked.to_path_buf()]));
+    cx.run_until_parked();
+    assert_eq!(entries(cx), [picked.to_str().unwrap()]);
+}

@@ -418,3 +418,36 @@ fn a_stepper_stops_at_either_end(cx: &mut TestAppContext) {
         assert_eq!(STEPS.get_in(Scope::Everywhere, cx), 1);
     });
 }
+
+static ARGUMENTS: Setting<Vec<String>> = Setting {
+    key: "arguments",
+    name: "Arguments",
+    description: "",
+    default: Vec::new(),
+    control: Control::Strings,
+};
+
+#[gpui::test]
+fn a_list_holds_any_entries_and_a_project_can_have_none_of_everyones(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        let project = Scope::Project(ProjectId(1));
+        let entries = |scope, cx: &App| match ARGUMENTS.state(scope, cx) {
+            ControlState::List { entries, .. } => entries,
+            state => panic!("{state:?}"),
+        };
+        ARGUMENTS.set_entries(vec!["-q".into(), "-Pci".into()], Scope::Everywhere, cx);
+        assert_eq!(entries(project, cx), ["-q", "-Pci"]);
+        ARGUMENTS.set_entries(Vec::new(), project, cx);
+        assert_eq!(entries(project, cx), Vec::<String>::new());
+        assert_eq!(ARGUMENTS.changed_from(project, cx), Some("-q, -Pci".into()));
+        ARGUMENTS.reset(project, cx);
+        assert_eq!(entries(project, cx), ["-q", "-Pci"]);
+        // It has no choices to step through.
+        ARGUMENTS.step(1, Scope::Everywhere.into(), cx);
+        assert_eq!(entries(Scope::Everywhere, cx), ["-q", "-Pci"]);
+
+        let check = |value: toml::Value, cx: &App| ARGUMENTS.check(&value, Scope::Everywhere, cx);
+        assert!(check(vec!["anything"].into(), cx).is_ok());
+        assert!(check("-q".into(), cx).is_err());
+    });
+}

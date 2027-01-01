@@ -24,8 +24,8 @@ impl calls::Handler for Echo {
             markdown: call.offset.to_string(),
         }))
     }
-    fn definition(&mut self, _: calls::Definition) -> Result<Option<Location>, String> {
-        Ok(None)
+    fn definition(&mut self, call: calls::Definition) -> Result<Option<Location>, String> {
+        Ok((call.offset > 0).then(|| Location::supplied(library(), 7)))
     }
     fn inlay_hints(&mut self, _: calls::InlayHints) -> Result<Vec<InlayHint>, String> {
         Ok(Vec::new())
@@ -61,6 +61,9 @@ impl calls::Handler for Echo {
             vec![Edit::new(Span::new(0, 3), call.name)],
         )])
     }
+    fn supplied_text(&mut self, call: calls::SuppliedText) -> Result<String, String> {
+        Ok(format!("the text of {}", call.id))
+    }
     fn code_lenses(&mut self, call: calls::CodeLenses) -> Result<Vec<CodeLens>, String> {
         let offset = call.span.start as usize;
         Ok(vec![
@@ -68,6 +71,14 @@ impl calls::Handler for Echo {
             CodeLens::new(offset, "Overrides")
                 .with_action(LensAction::GoTo(Location::new("Base.java", 9))),
         ])
+    }
+}
+
+fn library() -> Supplied {
+    Supplied {
+        id: "jdk-21/java.lang.String".into(),
+        name: "String.java".into(),
+        from: "java.base, JDK 21".into(),
     }
 }
 
@@ -83,7 +94,7 @@ fn a_call_is_answered_with_its_own_reply() {
         id: "java".into(),
         options: vec![OptionValue {
             key: "jdk".into(),
-            value: "21".into(),
+            value: Chosen::Jdk(ChosenJdk::Named("jdk-21".into())),
         }],
         threads: 16,
         folders: vec![LentFolder {
@@ -203,6 +214,26 @@ fn the_editor_s_calls_cross_with_what_they_say() {
             &Some(LensAction::GoTo(Location::new("Base.java", 9))),
         ]
     );
+}
+
+#[test]
+fn a_file_the_server_supplies_crosses_as_it_named_it() {
+    let definition = |offset| {
+        round_trip(calls::Definition {
+            document: DocumentId(1),
+            offset,
+        })
+        .unwrap()
+    };
+    assert_eq!(definition(0), None);
+    let found = definition(1).unwrap();
+    assert_eq!(found.file, FileRef::Supplied(library()));
+    assert_eq!(found.offset, 7);
+    let text = round_trip(calls::SuppliedText {
+        server: ServerId(1),
+        id: library().id,
+    });
+    assert_eq!(text.unwrap(), "the text of jdk-21/java.lang.String");
 }
 
 #[test]

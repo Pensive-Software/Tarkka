@@ -98,8 +98,12 @@ impl ShownWorktree {
         self.state.read(cx).opened_folders().clone()
     }
 
-    /// An uncommitted file with no changes, opened from the Files panel, has an empty one.
+    /// An uncommitted file with no changes, opened from the Files panel, has an empty one, and so
+    /// does a file a language server supplies.
     pub fn file(&self, key: &FileKey, cx: &App) -> Option<FileChange> {
+        if key.as_supplied().is_some() {
+            return Some(FileChange::at(key.path.clone()));
+        }
         let state = self.state.read(cx);
         let mut changed = state.changed_files(&key.source).iter();
         if let Some(change) = changed.find(|file| file.path == key.path) {

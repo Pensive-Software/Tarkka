@@ -5,8 +5,8 @@
 use std::{cell::Cell, rc::Rc, time::Duration};
 
 use gpui::{
-    Animation, AnyElement, App, Bounds, ElementId, Pixels, Point, SharedString, Window, anchored,
-    canvas, deferred, div, ease_in_out, point, prelude::*,
+    Animation, AnyElement, App, Bounds, Div, ElementId, Pixels, Point, SharedString, Window,
+    anchored, canvas, deferred, div, ease_in_out, point, prelude::*,
 };
 use theme::{ActiveTheme, IconSize, Typeset, dp};
 
@@ -24,6 +24,34 @@ pub struct RunField {
     pub focused: bool,
     /// Whether what it holds was refused, such as a name already taken.
     pub refused: bool,
+}
+
+impl RunField {
+    /// It as a box of code to type in.
+    pub(crate) fn element(self, cx: &App) -> Div {
+        let colors = &cx.theme().colors;
+        let density = cx.density();
+        div()
+            .flex()
+            .items_center()
+            .h(dp(28.))
+            .px_2()
+            .overflow_hidden()
+            .rounded(density.radius_md)
+            .border_1()
+            .border_color(if self.refused {
+                crate::Tone::Error.outline(colors)
+            } else if self.focused {
+                colors.border_focus
+            } else {
+                colors.control_outline
+            })
+            .bg(colors.surface_app)
+            .text_color(colors.text_strong)
+            .font_family(cx.theme().fonts.code.clone())
+            .typeset(density.small)
+            .child(self.input)
+    }
 }
 
 pub enum RunRow {
@@ -124,28 +152,6 @@ impl RenderOnce for RunTable {
             .text_color(colors.text_faint)
             .child(div().flex_none().w(dp(NAME_WIDTH)).child("Name"))
             .child(div().flex_1().child("Command"));
-        let field = |field: RunField| {
-            div()
-                .flex()
-                .items_center()
-                .h(dp(28.))
-                .px_2()
-                .overflow_hidden()
-                .rounded(density.radius_md)
-                .border_1()
-                .border_color(if field.refused {
-                    crate::Tone::Error.outline(colors)
-                } else if field.focused {
-                    colors.border_focus
-                } else {
-                    colors.control_outline
-                })
-                .bg(colors.surface_app)
-                .text_color(colors.text_strong)
-                .font_family(code.clone())
-                .typeset(density.small)
-                .child(field.input)
-        };
         let saved = |name: SharedString, command: SharedString| {
             line()
                 .min_h(dp(ROW_HEIGHT))
@@ -243,8 +249,13 @@ impl RenderOnce for RunTable {
                             .flex()
                             .items_center()
                             .gap_3()
-                            .child(div().flex_none().w(dp(NAME_WIDTH + 6.)).child(field(name)))
-                            .child(div().flex_1().min_w_0().child(field(command))),
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .w(dp(NAME_WIDTH + 6.))
+                                    .child(name.element(cx)),
+                            )
+                            .child(div().flex_1().min_w_0().child(command.element(cx))),
                     )
                     .child(
                         div()

@@ -48,8 +48,9 @@ use windows as imp;
 /// What a sandboxed program may reach.
 #[derive(Clone, Debug, Default)]
 pub struct Policy {
-    /// Names the sandbox, such as `rust-analyzer`. On Windows, programs with the same name share
-    /// an AppContainer.
+    /// Names the sandbox. On Windows, programs with the same name share an AppContainer, where one
+    /// can take over another and use what that was given. So those that mustn't reach what each
+    /// other is given need different names.
     pub name: String,
     /// Files and folders it may read, and run programs from. One that doesn't exist is left out.
     pub read: Vec<PathBuf>,
@@ -62,9 +63,9 @@ pub struct Policy {
     /// ports or the local network, and on Linux it still can't reach another program's Unix
     /// socket.
     pub network: bool,
-    /// Whether it may take connections from this machine, as two programs of one build do to
-    /// talk. It matters on macOS, as elsewhere what may reach the internet, or on Windows what
-    /// shares its sandbox, can anyway.
+    /// Whether it may take connections, as two programs of one build do to talk. It matters on
+    /// macOS, where other machines can then connect to it too, as elsewhere what may reach the
+    /// internet, or on Windows what shares its sandbox, can anyway.
     pub listen: bool,
 }
 
@@ -94,6 +95,10 @@ pub struct Command {
     policy: Policy,
     /// Files it's kept from seeing are there, where the system can.
     hidden: Vec<PathBuf>,
+    /// Whether it keeps Tarkka's variables about reaching the internet, when it may.
+    network_settings: bool,
+    /// Whether what it starts has to stay in its process group, where the system can keep it.
+    stays_in_group: bool,
 }
 
 impl Command {
@@ -108,6 +113,8 @@ impl Command {
             stderr: Stderr::Null,
             policy,
             hidden: Vec::new(),
+            network_settings: true,
+            stays_in_group: false,
         }
     }
 
@@ -155,6 +162,20 @@ impl Command {
     /// file is there but can't read it.
     pub fn hide(&mut self, path: impl Into<PathBuf>) -> &mut Self {
         self.hidden.push(path.into());
+        self
+    }
+
+    /// Keeps from it Tarkka's variables about reaching the internet, such as a proxy with its
+    /// password, for a program that wouldn't use them.
+    pub fn without_network_settings(&mut self) -> &mut Self {
+        self.network_settings = false;
+        self
+    }
+
+    /// Keeps what it starts from leaving its process group, where the system can, which is on
+    /// Linux, so all of it stops with it. On Windows it stops anyway.
+    pub fn stay_in_group(&mut self) -> &mut Self {
+        self.stays_in_group = true;
         self
     }
 
@@ -219,8 +240,9 @@ impl Command {
         &self,
         inherited: impl IntoIterator<Item = (OsString, OsString)>,
     ) -> Vec<(OsString, OsString)> {
+        let online = self.policy.network && self.network_settings;
         let mut env: Vec<(OsString, OsString)> = (inherited.into_iter())
-            .filter(|(key, _)| kept(key, self.policy.network))
+            .filter(|(key, _)| kept(key, online))
             .collect();
         for (key, value) in &self.env {
             env.retain(|(existing, _)| !same_key(existing, key));
@@ -391,6 +413,20 @@ impl Child {
 impl std::fmt::Debug for Child {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Child").field("id", &self.id()).finish()
+    }
+}
+
+/// Whether any sandbox can read the file at `path`, whatever its policy says, as one in the system's
+/// own folders. Never on macOS, where [`Command::hide`] keeps a file from one.
+pub fn reads_anyway(path: &Path) -> bool {
+    #[cfg(windows)]
+    return windows::reads_anyway(path);
+    #[cfg(target_os = "linux")]
+    return linux::reads_anyway(path);
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        let _ = path;
+        false
     }
 }
 

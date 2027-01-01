@@ -111,8 +111,19 @@ pub fn download(urls: Vec<String>) -> Vec<Result<Vec<u8>, crate::DownloadError>>
 pub fn run_gradle(
     files: Vec<crate::BuildFile>,
     args: Vec<String>,
+    jdk: Option<String>,
 ) -> Result<(), crate::BuildError> {
-    call(host::RunGradle { files, args })
+    call(host::RunGradle { files, args, jdk })
+}
+
+/// Runs Maven on the worktree, for a plugin with the `build-tools` permission, as
+/// [`host::RunMaven`] says.
+pub fn run_maven(
+    files: Vec<crate::BuildFile>,
+    args: Vec<String>,
+    jdk: Option<String>,
+) -> Result<(), crate::BuildError> {
+    call(host::RunMaven { files, args, jdk })
 }
 
 /// Shows `title` in Tarkka's title bar as work going on, such as indexing, until [`Progress`]

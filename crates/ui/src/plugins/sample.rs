@@ -6,14 +6,16 @@ use std::{
 };
 
 use model::{
-    FoldersOff, LanguageGroup, LanguageServerBackend, Notice, Origin, PluginChoices, PluginFolder,
-    PluginPermission, PluginSource, PluginSummary, ProgressSender, ServerOptions, ServerProvider,
-    Starting, Trusted,
+    FoldersOff, FoundFolder, LanguageGroup, LanguageServerBackend, Notice, OptionKind, Origin,
+    PluginChoices, PluginFolder, PluginPermission, PluginSource, PluginSummary, ProgressSender,
+    ServerOption, ServerOptions, ServerProvider, Starting, Trusted,
 };
 
 /// Lists the sample plugins, starts nothing, and remembers what it's told.
 pub(crate) struct SamplePlugins {
     pub installed: Mutex<Vec<PluginSummary>>,
+    /// What the user can choose for each server.
+    pub options: Vec<ServerOption>,
     /// Each time it's told which folders are off.
     pub told: Mutex<Vec<FoldersOff>>,
     /// Each time it's told which plugins are trusted.
@@ -31,6 +33,7 @@ impl Default for SamplePlugins {
     fn default() -> Self {
         Self {
             installed: Mutex::new(plugins()),
+            options: Vec::new(),
             told: Mutex::default(),
             told_trusted: Mutex::default(),
             refreshed: Mutex::default(),
@@ -44,6 +47,39 @@ impl Default for SamplePlugins {
 impl SamplePlugins {
     pub const ID: &str = "soopy-java";
     pub const FINGERPRINT: &str = "3f2a9c41d07be5a8c6e1f0b94d2a7e53";
+
+    /// The server has an option of each kind that isn't a choice.
+    pub fn with_options() -> Self {
+        let option = |key: &str, name: &str, description: &str, kind| ServerOption {
+            key: key.into(),
+            name: name.into(),
+            description: description.into(),
+            kind,
+        };
+        Self {
+            options: vec![
+                option(
+                    "jdk",
+                    "JDK",
+                    "The one the project is compiled against, and its build runs on",
+                    OptionKind::Jdk,
+                ),
+                option(
+                    "excluded",
+                    "Excluded folders",
+                    "What's in a folder with one of these names isn't indexed",
+                    OptionKind::Strings,
+                ),
+                option(
+                    "classpath",
+                    "More of the classpath",
+                    "Jars and class folders to compile against, beside those the build names",
+                    OptionKind::Paths,
+                ),
+            ],
+            ..Self::default()
+        }
+    }
 }
 
 impl std::fmt::Debug for SamplePlugins {
@@ -65,7 +101,7 @@ impl LanguageServerBackend for SamplePlugins {
                     id: "java".into(),
                     name: "Java".into(),
                 },
-                options: Vec::new(),
+                options: self.options.clone(),
                 revision: String::new(),
             })
             .collect()
@@ -117,7 +153,12 @@ fn plugins() -> Vec<PluginSummary> {
         kind: kind.into(),
         label: label.into(),
         why: why.into(),
-        found: found.iter().map(PathBuf::from).collect(),
+        found: (found.iter().map(PathBuf::from))
+            .map(|path| FoundFolder {
+                name: path.file_name().map(|name| name.to_string_lossy().into()),
+                path,
+            })
+            .collect(),
     };
     let reads_nothing = PluginSummary {
         id: "markdown-lint".into(),

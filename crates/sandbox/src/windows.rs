@@ -554,6 +554,13 @@ impl Files {
     }
 }
 
+/// Whether every app package may read `path`, and so every sandbox.
+pub(crate) fn reads_anyway(path: &Path) -> bool {
+    // What a link leads to has its own list of who may open it.
+    let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    allows(&path, &all_packages(), FILE_GENERIC_READ, true).unwrap_or(false)
+}
+
 /// Whether `path` itself lets `sid` do what `mask` says, counting what it inherits only when
 /// `inherited`.
 fn allows(path: &Path, sid: &Sid, mask: u32, inherited: bool) -> Result<bool> {

@@ -377,20 +377,53 @@ impl Edit {
     }
 }
 
+/// A file a server and Tarkka both know.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum FileRef {
+    /// One in the worktree, by its path relative to it.
+    Worktree(String),
+    /// One the server supplies.
+    Supplied(Supplied),
+}
+
+/// A file that's in no worktree, whose text the server gives when Tarkka asks for it with
+/// [`calls::SuppliedText`], such as the source of a library's class or declarations the server
+/// wrote for it. Tarkka shows it only to read, and says it isn't in the project.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Supplied {
+    /// What the server knows it by, which Tarkka only gives back. It should name the same text for
+    /// as long as Tarkka runs, even to a server started since with other options, so what the text
+    /// depends on, such as the JDK it's from, belongs in it.
+    pub id: String,
+    /// What it's called, such as `String.java`. Tarkka picks its syntax and icon by it, as it does
+    /// by a file's name, and shows only what's after its last `/`.
+    pub name: String,
+    /// Where it's from, for the user to read beside its name, such as `java.base, JDK 21`.
+    pub from: String,
+}
+
 /// Where a symbol is defined.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Location {
-    /// Relative to the worktree.
-    pub path: String,
-    /// The byte its name starts at, in Tarkka's copy of the file when it's open there, or else
-    /// the file on disk.
+    pub file: FileRef,
+    /// The byte its name starts at: in Tarkka's copy of a worktree's file when it's open there, or
+    /// else the file on disk, and in the text the server supplies for one it supplies.
     pub offset: u32,
 }
 
 impl Location {
+    /// In the worktree's file at `path`.
     pub fn new(path: impl Into<String>, offset: usize) -> Self {
         Self {
-            path: path.into(),
+            file: FileRef::Worktree(path.into()),
+            offset: wire(offset),
+        }
+    }
+
+    /// In a file the server supplies.
+    pub fn supplied(file: Supplied, offset: usize) -> Self {
+        Self {
+            file: FileRef::Supplied(file),
             offset: wire(offset),
         }
     }
@@ -626,26 +659,42 @@ pub mod permission_kind {
     /// Downloading files over HTTPS, through [`host::Download`](crate::host::Download).
     pub const NETWORK: &str = "network";
     /// Running the worktree's own build tool in a sandbox, through
-    /// [`host::RunGradle`](crate::host::RunGradle).
+    /// [`host::RunGradle`](crate::host::RunGradle) and [`host::RunMaven`](crate::host::RunMaven).
     pub const BUILD_TOOLS: &str = "build-tools";
 }
 
-/// Where a server with the `build-tools` permission sees what its builds made, read-only. Neither
-/// is there without the permission.
+/// Where a server sees a folder it can write that belongs to its worktree alone, for what it can
+/// make again, such as an index. It stays between runs of Tarkka, until the worktree is gone.
+/// Every worktree's server shares `/data` instead. Two servers of one worktree may use it at once,
+/// as when two windows have it open.
+pub const WORKTREE_DATA: &str = "/worktree-data";
+
+/// Holds the files and folders outside the worktree that the user chose for a server's `paths`
+/// options, each where its [`ChosenPath`] says.
+pub const LENT: &str = "/lent";
+
+/// Where a server with the `build-tools` permission sees what its builds made, read-only. None is
+/// there without the permission.
 pub mod build_folder {
     /// The worktree's own: `project`, the copy of the worktree a build runs in, `files`, those the
-    /// last [`host::RunGradle`](crate::host::RunGradle) gave, and `out`, which starts empty and is
+    /// last [`host::RunGradle`](crate::host::RunGradle) or
+    /// [`host::RunMaven`](crate::host::RunMaven) gave, and `out`, which starts empty and is
     /// for what the build writes for the plugin. They stay between runs of Tarkka.
     pub const WORKTREE: &str = "/build/worktree";
     /// The one every worktree of the repository shares, with Gradle's home in `home`, where the
     /// libraries it downloads are.
     pub const GRADLE: &str = "/build/gradle";
+    /// The one every worktree of the repository shares, with Maven's local repository in
+    /// `repository`, where the libraries it downloads are, and those it took from the user's own.
+    pub const MAVEN: &str = "/build/maven";
 }
 
 /// A file a plugin gives a build.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BuildFile {
-    /// Its name in the build folder's `files`, without any folder.
+    /// Its path in the build folder's `files`, such as `model.gradle` or `probe/1-main/pom.xml`:
+    /// plain names separated by `/`, which every system can have, and which don't lead out of
+    /// it. The folders in it are made.
     pub name: String,
     pub contents: Vec<u8>,
 }
@@ -657,10 +706,14 @@ pub enum BuildError {
     NotAllowed,
     /// The worktree has no `gradle/wrapper/gradle-wrapper.jar`, which is what's run.
     NoWrapper,
-    /// No JDK here can run the Gradle the worktree uses, with a sentence saying which could.
+    /// No JDK here can run the Gradle or Maven the worktree uses, or the one the call names can't,
+    /// with a sentence saying which could.
     NoJdk(String),
     /// It couldn't be run, or it failed, with what it said was wrong.
     Failed(String),
+    /// The worktree names no Maven and none is installed, or the one it names couldn't be
+    /// downloaded, with a sentence saying which.
+    NoMaven(String),
 }
 
 /// A permission `plugin.toml` asks for, and whether the server has it.
@@ -708,7 +761,46 @@ pub struct LentFolder {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OptionValue {
     pub key: String,
-    pub value: String,
+    pub value: Chosen,
+}
+
+/// What the user chose for an option, as its `kind` in `plugin.toml` says.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Chosen {
+    /// The value of one of its choices, for a `choice`.
+    Choice(String),
+    /// For a `jdk`.
+    Jdk(ChosenJdk),
+    /// What the user typed, for `strings`, in their order.
+    Strings(Vec<String>),
+    /// Files and folders, for `paths`, in the user's order.
+    Paths(Vec<ChosenPath>),
+}
+
+/// Which JDK the user chose.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ChosenJdk {
+    /// The plugin chooses.
+    Any,
+    /// The one lent under this name, such as `jdk-21.0.2` for the one at `/jdks/jdk-21.0.2`, which
+    /// [`host::RunGradle`](crate::host::RunGradle) and [`host::RunMaven`](crate::host::RunMaven)
+    /// also call it.
+    Named(String),
+    /// One that isn't lent, with the path it had on this machine: it's gone, the user turned the
+    /// `jdks` folders off, or the sandbox can't read it.
+    Missing(String),
+}
+
+/// A file or folder the user chose.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChosenPath {
+    /// As the user gave it: relative to the worktree, or anywhere on this machine.
+    pub path: String,
+    /// Where the server sees it: in `/workspace` for one in the worktree, which may not be there,
+    /// or else read-only in [`LENT`], ending in the name it has on this machine. A file outside
+    /// the worktree is a copy, made as the server starts. Otherwise a whole sentence saying why
+    /// it isn't lent, for the server to show as it is.
+    pub guest: Result<String, String>,
 }
 
 /// Why a file couldn't be read or a folder listed.
@@ -824,14 +916,19 @@ pub mod calls {
             paths: Option<Vec<String>>,
         } -> ();
 
-        /// Opens the file at `path` in `language`, a language registry ID such as `java`, with
-        /// `text` as the server's copy until it's closed, at `revision`. That's 0 the first time
-        /// a server opens the path, and after that one more than the last revision it had, so
-        /// diagnostics for its text before can't be taken for its text now. When a [`Change`]
-        /// didn't fit, it's that change's revision.
+        /// Opens `file` in `language`, a language registry ID such as `java`, with `text` as the
+        /// server's copy until it's closed, at `revision`. That's 0 the first time a server opens
+        /// the file, and after that one more than the last revision it had, so diagnostics for its
+        /// text before can't be taken for its text now. When a [`Change`] didn't fit, it's that
+        /// change's revision.
+        ///
+        /// One the server supplies has the text [`SuppliedText`] gave. It never changes, isn't
+        /// saved, and any diagnostics for it are ignored, but the server is asked about it as about
+        /// any other. It can be one that a server started before this one supplied, which stays
+        /// open when that one's options change, and a server that doesn't know it may refuse it.
         open => Open {
             server: ServerId,
-            path: String,
+            file: FileRef,
             language: String,
             text: String,
             revision: u64,
@@ -859,7 +956,7 @@ pub mod calls {
         /// What the server says about the symbol at `offset`.
         hover => Hover { document: DocumentId, offset: u32 } -> Result<Option<super::Hover>, String>;
 
-        /// Where the symbol at `offset` is defined, when that's in the worktree.
+        /// Where the symbol at `offset` is defined, in the worktree or a file the server supplies.
         definition => Definition {
             document: DocumentId,
             offset: u32,
@@ -914,6 +1011,11 @@ pub mod calls {
             document: DocumentId,
             span: Span,
         } -> Result<Vec<CodeLens>, String>;
+
+        /// The whole text of a file the server supplies, by the `id` it gave in [`Supplied`], as
+        /// when the user goes to a definition in it. Otherwise why there's none, which Tarkka
+        /// shows to the user. Offsets in the file are in this text.
+        supplied_text => SuppliedText { server: ServerId, id: String } -> Result<String, String>;
     }
 }
 
@@ -925,7 +1027,7 @@ pub mod host {
         /// Writes `message` to Tarkka's log, with the plugin's name.
         log => Log { level: LogLevel, message: String } -> ();
 
-        /// Every problem in the open file at `path`, as of the text it had at `revision`,
+        /// Every problem in the worktree's open file at `path`, as of the text it had at `revision`,
         /// replacing the ones published before.
         publish_diagnostics => PublishDiagnostics {
             path: String,
@@ -980,8 +1082,30 @@ pub mod host {
         /// and without the repository, with a Gradle home of the repository's own. It can reach
         /// the internet, but read nothing else of the user's, such as the credentials in their
         /// `gradle.properties`. One build of a worktree runs at a time.
-        run_gradle => RunGradle { files: Vec<BuildFile>, args: Vec<String> }
-            -> Result<(), BuildError>;
+        ///
+        /// `jdk` names the JDK it runs on, as [`ChosenJdk::Named`] does. With `None`, Tarkka
+        /// chooses one that runs the wrapper's Gradle.
+        run_gradle => RunGradle {
+            files: Vec<BuildFile>,
+            args: Vec<String>,
+            jdk: Option<String>,
+        } -> Result<(), BuildError>;
+
+        /// Runs Maven with `args`, as [`RunGradle`] runs Gradle: in the same sandbox and copy of the
+        /// worktree, with `{build}` in `args` replaced the same way. Its local repository is one
+        /// of the repository's own, at
+        /// [`build_folder::MAVEN`](crate::build_folder::MAVEN), which it fills from the user's as
+        /// well as from the internet. It reads the project's `.mvn`, but never the user's
+        /// `settings.xml`.
+        ///
+        /// It's the Maven `.mvn/wrapper/maven-wrapper.properties` names, or one installed here
+        /// when there's no such file. It runs in the top of the worktree's copy, on the project
+        /// there unless `args` name another, as `-f {build}/files/probe/pom.xml` does.
+        run_maven => RunMaven {
+            files: Vec<BuildFile>,
+            args: Vec<String>,
+            jdk: Option<String>,
+        } -> Result<(), BuildError>;
     }
 }
 

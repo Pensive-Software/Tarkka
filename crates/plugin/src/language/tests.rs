@@ -5,6 +5,7 @@ use text::{Rope, SourceId, SourceStamp};
 
 use super::*;
 use crate::fixtures::install_test_plugin;
+use model::OptionValue;
 
 struct Fixture {
     servers: PluginServers,
@@ -57,18 +58,29 @@ impl Fixture {
 
     /// Starts it, with where its work goes.
     fn start_reporting(&self, depth: &str) -> (Result<Started>, Updates) {
-        let options = ServerOptions::from([("depth".to_owned(), depth.to_owned())]);
+        self.start_choosing(&choices(&[("depth", depth)]))
+    }
+
+    /// Starts it with `options`.
+    fn start_choosing(&self, options: &ServerOptions) -> (Result<Started>, Updates) {
         let folder = Some(self.cache.path().to_path_buf());
         let (progress, updates) = mpsc::unbounded();
         let started = block_on(self.servers.start(
             self.worktree.path(),
             "test-server",
-            &options,
+            options,
             folder,
             progress,
         ));
         (started, updates)
     }
+}
+
+/// `chosen` as options with text values.
+fn choices(chosen: &[(&str, &str)]) -> ServerOptions {
+    (chosen.iter())
+        .map(|(key, value)| ((*key).to_owned(), OptionValue::Text((*value).to_owned())))
+        .collect()
 }
 
 fn snapshot(source: &SourceId, revision: usize, text: &str) -> TextSnapshot {
@@ -123,7 +135,10 @@ fn a_plugin_lists_its_servers_with_their_options() {
     let [provider] = fixture.servers.providers().try_into().unwrap();
     assert_eq!(provider.id, "test-server");
     assert_eq!(provider.group.id, "rust");
-    assert_eq!(provider.options[0].default_value(), "shallow");
+    assert_eq!(
+        provider.options[0].default_value(),
+        OptionValue::Text("shallow".into())
+    );
 }
 
 #[test]
@@ -149,7 +164,7 @@ fn a_server_that_refuses_to_start_says_why() {
 #[test]
 fn a_server_that_never_finishes_starting_stops_once_nothing_waits_for_it() {
     let fixture = Fixture::new();
-    let options = ServerOptions::from([("depth".to_owned(), "hang".to_owned())]);
+    let options = choices(&[("depth", "hang")]);
     let starting = fixture.servers.start(
         fixture.worktree.path(),
         "test-server",
@@ -258,6 +273,71 @@ fn a_server_reads_the_folders_its_plugin_asks_for_unless_they_are_turned_off() {
 }
 
 #[test]
+fn a_server_is_lent_what_the_user_chose_for_its_options() {
+    if sandbox::elevated() {
+        eprintln!("Skipped, as Tarkka runs as administrator");
+        return;
+    }
+    let option = |key: &str, kind: &str| {
+        format!("[[language_server.option]]\nkey = \"{key}\"\nname = \"x\"\nkind = \"{kind}\"\n\n")
+    };
+    let mut fixture = Fixture::with_manifest(
+        &[
+            &option("jdk", "jdk"),
+            &option("excluded", "strings"),
+            &option("libraries", "paths"),
+            "[[folder]]\nkind = \"jdks\"\nguest = \"/jdks\"\nwhy = \"To compile against\"\n",
+        ]
+        .concat(),
+    );
+    let machine = tempfile::tempdir().unwrap();
+    let jdk = machine.path().join("home/.jdks/jdk-21");
+    let java = if cfg!(windows) { "java.exe" } else { "java" };
+    fs::create_dir_all(jdk.join("bin")).unwrap();
+    fs::write(jdk.join("release"), "").unwrap();
+    fs::write(jdk.join("bin").join(java), "").unwrap();
+    let libraries = machine.path().join("libraries");
+    fs::create_dir_all(libraries.join("classes/org")).unwrap();
+    fs::write(libraries.join("gson.jar"), "gson").unwrap();
+    fs::write(libraries.join("private.txt"), "beside it").unwrap();
+    fixture.servers.places = Some(Places {
+        home: Some(machine.path().join("home")),
+        ..Places::default()
+    });
+    fixture.write("own.jar", "own");
+    let text = |path: &Path| path.to_str().unwrap().to_owned();
+    let list = |of: &[&str]| OptionValue::List(of.iter().map(|&it| it.to_owned()).collect());
+    let mut options = choices(&[("depth", "deep"), ("jdk", &text(&jdk))]);
+    options.insert("excluded".into(), list(&["generated", "out"]));
+    options.insert(
+        "libraries".into(),
+        list(&[
+            "own.jar",
+            &text(&libraries.join("gson.jar")),
+            &text(&libraries.join("classes")),
+        ]),
+    );
+    let heard = |fixture: &Fixture| {
+        let Started { session, .. } = fixture.start_choosing(&options).0.unwrap();
+        let text = snapshot(&SourceId::default(), 0, "options");
+        let (file, _events) = open(session.as_ref(), "src/main.rs", &text);
+        block_on(file.hover(0)).unwrap().value.unwrap().markdown
+    };
+    let told = |jdk: &str| {
+        format!(
+            "options: depth=deep,jdk={jdk},excluded=[\"generated\", \"out\"],\
+             libraries=[/workspace/own.jar: own][/lent/1/gson.jar: gson][/lent/2/classes: org]"
+        )
+    };
+    fixture.servers.set_folders_off(&FoldersOff::new());
+    assert_eq!(heard(&fixture), told("Named(\"jdk-21\")"));
+    // With the JDKs off, none is lent.
+    let off = FoldersOff::from([("test-plugin".to_owned(), "jdks".to_owned())]);
+    fixture.servers.set_folders_off(&off);
+    assert_eq!(heard(&fixture), told(&format!("Missing({:?})", text(&jdk))));
+}
+
+#[test]
 fn a_plugin_lists_and_reads_many_files_at_once_only_in_its_folders() {
     let fixture = Fixture::new();
     fixture.write("src/a.rs", "a");
@@ -360,13 +440,7 @@ fn answers_are_checked_against_the_text_they_were_for() {
         (Some(0..1), "options: depth=deep")
     );
     let definition = block_on(file.definition(3)).unwrap().value.unwrap();
-    assert_eq!(
-        definition,
-        Definition {
-            path: "b.txt".into(),
-            offset: 0
-        }
-    );
+    assert_eq!(definition, Definition::at("b.txt", 0));
     // The hint past the end of the file is dropped.
     let hints = block_on(file.inlay_hints(4..8)).unwrap().value;
     let offsets: Vec<_> = hints.iter().map(|hint| hint.offset).collect();
@@ -403,11 +477,32 @@ fn a_server_reaches_only_what_it_was_lent() {
             "write-workspace: error",
             "write-plugin: error",
             "write-data: ok",
+            "write-worktree-data: ok",
             "escape: error",
             "env: 0",
         ]
     );
     assert!(!fixture.worktree.path().join("new.txt").exists());
+}
+
+#[test]
+fn each_worktree_has_data_of_its_own_until_it_is_gone() {
+    let mut fixture = Fixture::new();
+    let data = cache::worktree_data(fixture.cache.path(), "test-plugin");
+    let of = |fixture: &Fixture| data.join(sandbox::path_key(fixture.worktree.path()));
+    fixture.hover("probe");
+    let first = of(&fixture);
+    assert!(first.join("new.txt").is_file());
+    // Another worktree's server sees none of it, and starting it removes what's kept for one
+    // that's gone.
+    fixture.worktree = tempfile::tempdir().unwrap();
+    drop(fixture.start());
+    assert_eq!(fs::read_dir(of(&fixture)).unwrap().count(), 0);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while first.exists() {
+        assert!(Instant::now() < deadline, "it's still kept");
+        thread::sleep(Duration::from_millis(10));
+    }
 }
 
 #[test]
@@ -417,6 +512,99 @@ fn a_definition_outside_the_worktree_is_dropped() {
     let text = snapshot(&SourceId::default(), 0, "escape");
     let (file, _events) = open(session.as_ref(), "src/main.rs", &text);
     assert_eq!(block_on(file.definition(0)).unwrap().value, None);
+}
+
+/// What the file at the definition the test plugin gives for `text` is.
+fn defined_in(session: &dyn LanguageSession, text: &str) -> Option<Definition> {
+    let text = snapshot(&SourceId::default(), 0, text);
+    let (file, _events) = open(session, "src/main.rs", &text);
+    block_on(file.definition(0)).unwrap().value
+}
+
+#[test]
+fn a_definition_can_be_in_a_file_the_server_supplies() {
+    let fixture = Fixture::new();
+    let Started { session, .. } = fixture.start();
+    let definition = defined_in(session.as_ref(), "library").unwrap();
+    let base = SuppliedFile {
+        id: "library/Base.java".into(),
+        name: "Base.java".into(),
+        from: "library 1.0".into(),
+    };
+    assert_eq!(definition.file, DefinedIn::Supplied(base.clone()));
+    assert_eq!(definition.offset, 3);
+    let text = block_on(session.supplied_text(&base)).unwrap();
+    assert_eq!(text, "// library/Base.java\nclass Base {}\n");
+
+    // The worktree has a file where its ID would be a path, which is another file.
+    fixture.write("library/Base.java", "mine");
+    let text = snapshot(&SourceId::default(), 0, &text);
+    let (supplied, mut none) = session.open_supplied(&base, "java", text).unwrap();
+    let mine = snapshot(&SourceId::default(), 0, "mine");
+    let (_mine, mut events) = open(session.as_ref(), "library/Base.java", &mine);
+    let hover = block_on(supplied.hover(0)).unwrap().value.unwrap();
+    let told = "Base.java from library 1.0, which is library/Base.java";
+    assert_eq!(hover.markdown, told);
+    assert_eq!(
+        wait_for(&mut events, diagnostics).stamp,
+        *mine.stamp(),
+        "they're for the worktree's"
+    );
+    while let Ok(event) = none.try_recv() {
+        assert!(diagnostics(event).is_none(), "one it supplies has none");
+    }
+}
+
+#[test]
+fn a_file_the_server_supplies_shows_only_its_name() {
+    let fixture = Fixture::new();
+    let Started { session, .. } = fixture.start();
+    let long = "a".repeat(300);
+    for (named, shown) in [
+        ("java/lang/String.java", Some("String.java")),
+        ("Größe.java", Some("Größe.java")),
+        // It would show as `Stringexe.java`.
+        ("String\u{202e}avaj.exe", None),
+        ("Str\u{200b}ing.java", None),
+        (&long, None),
+        ("..\\..\\String.java", Some("String.java")),
+        ("java/..", None),
+        ("java/", None),
+    ] {
+        let definition = defined_in(session.as_ref(), &format!("library {named}"));
+        let name = definition.map(|definition| match definition.file {
+            DefinedIn::Supplied(file) => file.name.to_string(),
+            DefinedIn::Worktree(path) => panic!("{path:?} is in the worktree"),
+        });
+        assert_eq!(name.as_deref(), shown, "{named}");
+    }
+    let from = |from: &str| {
+        let definition = defined_in(session.as_ref(), &format!("library A.java from {from}"));
+        match definition.unwrap().file {
+            DefinedIn::Supplied(file) => file.from.to_string(),
+            DefinedIn::Worktree(path) => panic!("{path:?} is in the worktree"),
+        }
+    };
+    assert_eq!(from("lib\u{202e}rary 2.0"), "library 2.0");
+    assert_eq!(from(&"é".repeat(300)), "é".repeat(100));
+}
+
+#[test]
+fn a_file_the_server_no_longer_has_says_why() {
+    let fixture = Fixture::new();
+    let Started { session, .. } = fixture.start();
+    let gone = SuppliedFile {
+        id: "library/Gone.java".into(),
+        name: "Gone.java".into(),
+        from: "library 1.0".into(),
+    };
+    let error = block_on(session.supplied_text(&gone)).unwrap_err();
+    assert_eq!(error.to_string(), "it's gone");
+    assert!(session.is_running());
+    let answer = session.supplied_text(&gone);
+    drop(session);
+    // Whether it was asked or not, something answers.
+    assert!(block_on(answer).is_err());
 }
 
 #[test]
@@ -694,13 +882,22 @@ fn only_a_trusted_plugin_runs_a_build_and_sees_what_it_made() {
     ));
     assert_eq!(
         fixture.hover("gradle help"),
-        "Err(NotAllowed), sees [false, false]"
+        "Err(NotAllowed), sees [false, false, false]"
     );
     fixture.trust();
+    // WASI can't tell whether a folder is there as administrator, as `sandbox::elevated` says.
+    let sees = format!("sees {:?}", [!sandbox::elevated(); 3]);
     // It's asked, though the worktree has none.
     assert_eq!(
         fixture.hover("gradle help"),
-        "Err(NoWrapper), sees [true, true]"
+        format!("Err(NoWrapper), {sees}")
+    );
+    assert_eq!(
+        fixture.hover("maven validate"),
+        format!(
+            "Err(NoMaven(\"The project has no Maven wrapper that says which Maven it uses, and no \
+             Maven was found on this machine.\")), {sees}"
+        )
     );
 }
 

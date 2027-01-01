@@ -4,13 +4,16 @@
 mod open_pull_request;
 mod reading_tab;
 
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 
 use gpui::{AnyView, App, Context, Entity, Task, Window};
 use mock::Mock;
 use model::{
     FileKey, Notice, Notices, ProjectId, Projects, RunKind, Source,
-    fixtures::{self, DOTFILES, FailingRead, HARBOR, TARKKA, pull_requests::branch_files},
+    fixtures::{
+        self, DOTFILES, FailingRead, FakeLanguageServers, HARBOR, TARKKA,
+        pull_requests::branch_files,
+    },
 };
 use theme::DensityPreset;
 
@@ -269,6 +272,13 @@ fn window_mocks() -> Vec<Mock> {
             PATH_ROW.set(false, cx);
             framed(|view, _, cx| open_tabs(view, 4, 1, cx), window, cx)
         }),
+        mock_window::mock("project", "library_source", |window, cx| {
+            framed(show_library_source, window, cx)
+        }),
+        mock_window::mock("project", "library_source_no_path_row", |window, cx| {
+            PATH_ROW.set(false, cx);
+            framed(show_library_source, window, cx)
+        }),
         mock_window::mock("project", "tabs_off", |window, cx| {
             TABS.set(TabsMode::Off, cx);
             framed(|view, _, cx| open_tabs(view, 4, 1, cx), window, cx)
@@ -508,6 +518,45 @@ fn open_tabs(view: &mut ProjectView, count: usize, selected: usize, cx: &mut Con
         }
         main_view.select_uncommitted(selected, cx);
     });
+}
+
+/// Goes to where the sample Java file's `Object` is defined, in a file only its language server has.
+fn show_library_source(view: &mut ProjectView, window: &mut Window, cx: &mut Context<ProjectView>) {
+    (view.worktree.projects).update(cx, |projects, cx| {
+        projects.set_language_servers(Arc::new(FakeLanguageServers), cx)
+    });
+    let editor = view.main_view.update(cx, |main_view, cx| {
+        let path = fixtures::SYNTAX_SAMPLE.into();
+        let source = Source::Uncommitted;
+        main_view.select(FileKey { source, path }, cx);
+        main_view.editor().clone()
+    });
+    let mut asked = false;
+    cx.observe_in(&editor, window, move |_, editor, window, cx| {
+        // Only a server that's running knows where anything is.
+        let analyzed = (editor.read(cx).document().cloned())
+            .filter(|document| document.read(cx).language_server().is_some());
+        let Some(document) = analyzed.filter(|_| !asked) else {
+            return;
+        };
+        asked = true;
+        let definition = document.update(cx, |document, cx| {
+            let object = document.text().to_string().find("Object");
+            document.definition(object.expect("it's in the sample"), cx)
+        });
+        editor.update(cx, |_, cx| {
+            cx.spawn_in(window, async move |editor, cx| {
+                let (key, offset) = definition.await.expect("the sample server knows it");
+                editor
+                    .update_in(cx, |editor, window, cx| {
+                        editor.show_definition(key, offset, window, cx)
+                    })
+                    .ok();
+            })
+            .detach()
+        });
+    })
+    .detach();
 }
 
 /// Does `then` under Manual saving with a commit message written and the tabs at `typed` typed in.

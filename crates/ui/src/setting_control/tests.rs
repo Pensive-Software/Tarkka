@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use crate::test_support::px;
-use gpui::{Context, Modifiers, Render, TestAppContext, Window, div, point, prelude::*};
+use gpui::{Context, Modifiers, Render, TestAppContext, Window, div, point};
 use settings::{Control, Setting};
 
 use super::*;

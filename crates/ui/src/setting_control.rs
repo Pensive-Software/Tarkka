@@ -6,7 +6,7 @@ use components::{
     Callback, FolderField, IconName, Opened, ScrollToChange, SegmentedControl, Select, Stepper,
     Toggle,
 };
-use gpui::{AnyElement, App, Context, IntoElement, SharedString};
+use gpui::{AnyElement, App, Context, SharedString, div, prelude::*};
 use settings::{AnySetting, ControlState, EditTarget, Scope};
 use strum::VariantArray;
 
@@ -73,6 +73,15 @@ pub(crate) fn setting_control(
             return FolderField::new(id, label.clone())
                 .on_click(move |_, cx| pick_folder(setting, target.edited, cx))
                 .into_any_element();
+        }
+        // Too large to change here, so this says how long it is. Settings shows it in full.
+        ControlState::List { entries, .. } => {
+            let count = match entries.len() {
+                0 => "None".to_owned(),
+                1 => "1 entry".to_owned(),
+                count => format!("{count} entries"),
+            };
+            return div().child(count).into_any_element();
         }
         ControlState::Segmented { labels, selected } => {
             SegmentedControl::new(id, labels.clone(), *selected)

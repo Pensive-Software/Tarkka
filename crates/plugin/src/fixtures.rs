@@ -81,3 +81,12 @@ pub fn serve_if_host() {
 fn plugin_host() {
     serve_if_host();
 }
+
+/// A host that never says it's one, when [`host_command`] started it.
+#[cfg(test)]
+#[test]
+fn silent_host() {
+    if env::var_os(HOST_ENV).is_some() {
+        std::thread::sleep(std::time::Duration::from_secs(120));
+    }
+}

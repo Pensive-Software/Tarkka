@@ -31,6 +31,7 @@ pub struct SettingRow {
     warning: Option<SharedString>,
     default: Option<SharedString>,
     on_reset: Option<Callback<()>>,
+    below: Option<AnyElement>,
 }
 
 impl SettingRow {
@@ -52,6 +53,7 @@ impl SettingRow {
             warning: None,
             default: None,
             on_reset: None,
+            below: None,
         }
     }
 
@@ -104,6 +106,13 @@ impl SettingRow {
         self.on_reset = Some(callback(handler));
         self
     }
+
+    /// Shows `below` under the text and the control, for a value too large to sit beside its name,
+    /// such as a list.
+    pub fn below(mut self, below: Option<impl IntoElement>) -> Self {
+        self.below = below.map(IntoElement::into_any_element);
+        self
+    }
 }
 
 impl RenderOnce for SettingRow {
@@ -127,13 +136,10 @@ impl RenderOnce for SettingRow {
                     },
                 )
             }));
-        div()
-            .id(self.id)
+        let line = div()
             .flex()
             .items_center()
             .gap_4()
-            .px(density.row_padding)
-            .py((density.row_height - dp(8.)) / 2.)
             .child(
                 div()
                     .flex_1()
@@ -206,7 +212,13 @@ impl RenderOnce for SettingRow {
                     .gap_2()
                     .children(reset)
                     .child(self.control),
-            )
+            );
+        div()
+            .id(self.id)
+            .px(density.row_padding)
+            .py((density.row_height - dp(8.)) / 2.)
+            .child(line)
+            .children(self.below.map(|below| div().mt_2().child(below)))
     }
 }
 

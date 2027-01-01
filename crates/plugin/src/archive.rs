@@ -1,4 +1,5 @@
-//! A plugin's zip, which has its `plugin.toml` at the root beside everything else it ships.
+//! A plugin's zip, which has its `plugin.toml` at the root beside everything else it ships, or
+//! another zip Tarkka downloads.
 //!
 //! Anyone could have made the zip, so nothing in it lands outside the folder it's unpacked in:
 //! only plain files and folders, by names that mean the same on every system.
@@ -75,9 +76,9 @@ fn unpack_limited(archive: &Path, destination: &Path, limit: u64) -> Result<()> 
 }
 
 /// Why `part` of a path can't be a file's name on every system, if it can't.
-fn problem_with(part: &str) -> Option<&'static str> {
+pub(crate) fn problem_with(part: &str) -> Option<&'static str> {
     if part.is_empty() || part == "." || part == ".." {
-        return Some("its path isn't a plain one inside the zip");
+        return Some("its path isn't a plain one");
     }
     let is_refused = |c: char| c.is_control() || r#"\:<>"|?*"#.contains(c);
     if part.contains(is_refused) || part.ends_with(['.', ' ']) {

@@ -79,11 +79,12 @@ pub use git_problem::{GitProblem, GitVersion, Platform};
 pub use history::History;
 pub use language::{Comment, LanguageHint, TokenRole, TokenSpan, highlight};
 pub use language_server::{
-    Definition, Diagnostic, DiagnosticSeverity, FileEvent, FoldersOff, Hover, InlayHint,
-    InlayHintKind, LanguageGroup, LanguageServerBackend, LanguageSession, PluginChoices,
-    PluginFolder, PluginPermission, PluginSource, PluginSummary, ProgressSender, ProgressUpdate,
-    Reply, ServerOption, ServerOptions, ServerProgress, ServerProvider, SessionFile, SetupProgress,
-    Stamped, Started, Starting, Trusted,
+    DefinedIn, Definition, Diagnostic, DiagnosticSeverity, FileEvent, FoldersOff, FoundFolder,
+    Hover, InlayHint, InlayHintKind, LanguageGroup, LanguageServerBackend, LanguageSession,
+    OptionKind, OptionValue, PluginChoices, PluginFolder, PluginPermission, PluginSource,
+    PluginSummary, ProgressSender, ProgressUpdate, Reply, ServerOption, ServerOptions,
+    ServerProgress, ServerProvider, SessionFile, SetupProgress, Stamped, Started, Starting,
+    SuppliedFile, Trusted,
 };
 pub use live_pull_request::{
     Asked, Changing, DraftReply, DraftReview, EarlierTextArrived, KnownPullRequest,

@@ -76,6 +76,13 @@ const SYSTEM_WRITE: &[&str] = &["/dev/null", "/dev/full"];
 /// Which name servers to ask, which a program that may reach the internet reads.
 const RESOLV_CONF: &str = "/etc/resolv.conf";
 
+/// Whether `path` leads into a folder every program here may read.
+pub(crate) fn reads_anyway(path: &Path) -> bool {
+    let real = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let path = real(path);
+    (SYSTEM_READ.iter()).any(|folder| path.starts_with(real(Path::new(folder))))
+}
+
 /// Nothing takes long to set up here, so `_report` is never told anything.
 pub(crate) fn spawn(
     command: &Command,
@@ -83,7 +90,7 @@ pub(crate) fn spawn(
     _report: Report<'_>,
 ) -> Result<crate::Child> {
     let ruleset = ruleset(policy)?;
-    let filter = socket_filter(policy.network);
+    let filter = call_filter(policy.network, command.stays_in_group);
     let (mut std, stdin, stdout) = unix::std_command(command, &command.program, &command.args)?;
     let ruleset_fd = ruleset.as_raw_fd();
     let filter_address = filter.as_ptr() as usize;
@@ -255,9 +262,9 @@ enum To {
 /// socket pairs still work, but not datagram ones, as one end can be connected to another
 /// program's datagram socket, such as journald's. It also refuses the kernel's keyrings, which
 /// can hold the user's secrets, and System V's shared memory, queues and semaphores, which
-/// another program's may be reached through by number. A call made for another architecture is
-/// refused.
-fn socket_filter(network: bool) -> Vec<libc::sock_filter> {
+/// another program's may be reached through by number, and with `in_group`, leaving the process
+/// group. A call made for another architecture is refused.
+fn call_filter(network: bool, in_group: bool) -> Vec<libc::sock_filter> {
     use To::{Allow, Next, Pair, Refuse};
     let mut refused = vec![
         libc::SYS_io_uring_setup,
@@ -278,6 +285,9 @@ fn socket_filter(network: bool) -> Vec<libc::sock_filter> {
     ];
     if !network {
         refused.push(libc::SYS_socket);
+    }
+    if in_group {
+        refused.extend([libc::SYS_setsid, libc::SYS_setpgid]);
     }
     let mut program = vec![
         (LD_W_ABS, Next, Next, ARCH),

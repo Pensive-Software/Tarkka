@@ -60,6 +60,22 @@ pub struct FileVersions {
     pub new_source: FileSource,
 }
 
+impl FileVersions {
+    /// A file a language server supplies as `text`, called `name`. It has no changes.
+    pub(crate) fn supplied(name: PathBuf, text: String) -> Self {
+        let source = FileSource {
+            path: name,
+            origin: FileOrigin::Supplied,
+        };
+        Self {
+            old: Version::Text(text.clone()),
+            new: Version::Text(text),
+            old_source: source.clone(),
+            new_source: source,
+        }
+    }
+}
+
 /// The original location of one diff input, independent of its language and text stamp.
 /// A missing side still retains the path/revision that was requested.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -74,6 +90,8 @@ pub enum FileOrigin {
     /// The resolved commit ID, or no commit for an unborn HEAD/root commit's parent.
     /// Fixtures use their synthetic commit IDs. Never a moving `HEAD` expression.
     Commit(Option<String>),
+    /// A language server supplied it, so its path is only a name.
+    Supplied,
 }
 
 /// Which lines changed between two texts, as runs of old lines replaced by new ones, in order.

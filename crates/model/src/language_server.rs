@@ -3,6 +3,9 @@
 //! A server analyzes the files in one worktree. Tarkka opens its copy of each uncommitted file
 //! there, so the server reads unsaved edits, and asks it about that text. Offsets are UTF-8
 //! bytes in the snapshot a result is stamped with, never the server's own coordinates.
+//!
+//! A server can also supply files that are in no worktree, such as the source of a library's class.
+//! Tarkka opens one to show a definition in it, only to read, and asks the server about it too.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -22,12 +25,13 @@ use anyhow::{Result, anyhow};
 use futures::{
     FutureExt,
     channel::{mpsc, oneshot},
-    future::BoxFuture,
+    future::{self, BoxFuture},
 };
+use gpui::SharedString;
 use language::TokenSpan;
 use text::{SourceStamp, TextSnapshot};
 
-use crate::Notice;
+use crate::{FileKey, Notice, Source};
 
 /// A server a backend can start, and the languages it analyzes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,18 +68,59 @@ pub struct ServerOption {
     pub key: String,
     pub name: String,
     pub description: String,
-    /// Its values with their labels, the default first.
-    pub choices: Vec<(String, String)>,
+    pub kind: OptionKind,
+}
+
+/// What the user can give for an option.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OptionKind {
+    /// One of these values, each with its label, the default first.
+    Choice(Vec<(String, String)>),
+    /// The path of one of the JDKs its plugin is lent, or nothing, for the server to choose.
+    Jdk,
+    /// Any number of strings.
+    Strings,
+    /// Any number of files and folders, each relative to the worktree or anywhere on this machine.
+    /// The server can read them all.
+    Paths,
 }
 
 impl ServerOption {
-    pub fn default_value(&self) -> &str {
-        self.choices.first().map_or("", |(value, _)| value)
+    pub fn default_value(&self) -> OptionValue {
+        match &self.kind {
+            OptionKind::Choice(choices) => {
+                let first = choices.first().map(|(value, _)| value.clone());
+                OptionValue::Text(first.unwrap_or_default())
+            }
+            OptionKind::Jdk => OptionValue::Text(String::new()),
+            OptionKind::Strings | OptionKind::Paths => OptionValue::List(Vec::new()),
+        }
+    }
+
+    /// Whether `value` is one it can have.
+    pub fn accepts(&self, value: &OptionValue) -> bool {
+        match (&self.kind, value) {
+            (OptionKind::Choice(choices), OptionValue::Text(value)) => {
+                choices.iter().any(|(offered, _)| offered == value)
+            }
+            (OptionKind::Jdk, OptionValue::Text(_))
+            | (OptionKind::Strings | OptionKind::Paths, OptionValue::List(_)) => true,
+            _ => false,
+        }
     }
 }
 
+/// What the user gave for an option.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OptionValue {
+    /// For a choice or a JDK, which is empty when the server chooses.
+    Text(String),
+    /// For strings and paths.
+    List(Vec<String>),
+}
+
 /// The value of each of a server's options, by key.
-pub type ServerOptions = BTreeMap<String, String>;
+pub type ServerOptions = BTreeMap<String, OptionValue>;
 
 /// Where a plugin comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -142,7 +187,15 @@ pub struct PluginFolder {
     /// What the plugin says it reads in them.
     pub why: String,
     /// The folders of the kind on this machine, which its servers read unless it's turned off.
-    pub found: Vec<PathBuf>,
+    pub found: Vec<FoundFolder>,
+}
+
+/// A folder on this machine of a kind plugins read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FoundFolder {
+    /// What tells it from the others of its kind, such as `jdk-21.0.2`, for a kind with many.
+    pub name: Option<String>,
+    pub path: PathBuf,
 }
 
 /// Kinds of folder turned off, each as a plugin's ID and the kind's key.
@@ -309,6 +362,22 @@ pub trait LanguageSession: Send + Sync {
         text: TextSnapshot,
     ) -> Result<(Box<dyn SessionFile>, mpsc::UnboundedReceiver<FileEvent>)>;
 
+    /// Opens `file`, which this server or one it took the place of supplies, as [`Self::open`]
+    /// opens the worktree's, but with no diagnostics. `text` is what [`Self::supplied_text`] gave.
+    fn open_supplied(
+        &self,
+        file: &SuppliedFile,
+        _language: &str,
+        _text: TextSnapshot,
+    ) -> Result<(Box<dyn SessionFile>, mpsc::UnboundedReceiver<FileEvent>)> {
+        Err(supplies_none(file))
+    }
+
+    /// The whole text of a file the server said it supplies.
+    fn supplied_text(&self, file: &SuppliedFile) -> BoxFuture<'static, Result<String>> {
+        future::ready(Err(supplies_none(file))).boxed()
+    }
+
     /// Whether its process is still running. A stopped session never starts again.
     fn is_running(&self) -> bool;
 
@@ -318,6 +387,10 @@ pub trait LanguageSession: Send + Sync {
     fn files_changed(&self, paths: Option<&[PathBuf]>) {
         let _ = paths;
     }
+}
+
+fn supplies_none(file: &SuppliedFile) -> anyhow::Error {
+    anyhow!("the language server has no {} to show", file.name)
 }
 
 /// A file open in a session. Requests ask about the text of the last [`Self::change`].
@@ -331,7 +404,8 @@ pub trait SessionFile: Send {
     /// What the server says about the symbol at `offset`, if anything.
     fn hover(&self, offset: usize) -> Reply<Option<Hover>>;
 
-    /// Where the symbol at `offset` is defined, when that's in the worktree.
+    /// Where the symbol at `offset` is defined, when that's in the worktree or a file the server
+    /// supplies.
     fn definition(&self, offset: usize) -> Reply<Option<Definition>>;
 
     /// The hints the server shows in the bytes in `range`, in order.
@@ -409,10 +483,51 @@ pub struct Hover {
 /// Where a symbol is defined.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Definition {
-    /// Relative to the worktree.
-    pub path: PathBuf,
+    pub file: DefinedIn,
     /// The byte its name starts at, in the text the server has for that file.
     pub offset: usize,
+}
+
+/// The file a symbol is defined in.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum DefinedIn {
+    /// A file in the worktree, by its path relative to it.
+    Worktree(PathBuf),
+    /// One the server supplies.
+    Supplied(SuppliedFile),
+}
+
+/// A file that's in no worktree, such as the source of a library's class, whose text a language
+/// server has.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct SuppliedFile {
+    /// What the server knows it by. It means nothing to Tarkka.
+    pub id: SharedString,
+    /// Its name alone, such as `String.java`, in no folder.
+    pub name: SharedString,
+    /// Where it's from, such as `java.base, JDK 21`.
+    pub from: SharedString,
+}
+
+impl Definition {
+    /// In the worktree's file at `path`.
+    pub fn at(path: impl Into<PathBuf>, offset: usize) -> Self {
+        Self {
+            file: DefinedIn::Worktree(path.into()),
+            offset,
+        }
+    }
+
+    /// The file it's in, as `server`, by provider ID, told of it.
+    pub(crate) fn key(self, server: SharedString) -> FileKey {
+        match self.file {
+            DefinedIn::Worktree(path) => FileKey {
+                source: Source::Uncommitted,
+                path,
+            },
+            DefinedIn::Supplied(file) => FileKey::supplied(server, file),
+        }
+    }
 }
 
 /// The answer to one request, which cancels the request when it's dropped unanswered.

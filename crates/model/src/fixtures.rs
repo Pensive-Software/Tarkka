@@ -23,7 +23,9 @@ pub use fake_forge::FakeForge;
 pub use fake_git::{
     FailingRead, FakeGit, RefusedWrite, RemoteCall, SAMPLE_PROJECT_THEME, Tree, line_counts,
 };
-pub use fake_language_server::{FAKE_JAVA_SERVERS, FAKE_SERVER, FakeLanguageServers};
+pub use fake_language_server::{
+    FAKE_JAVA_SERVERS, FAKE_SERVER, FakeLanguageServers, supplied_object,
+};
 pub use fake_pty::FakePty;
 pub use fake_recent::FakeRecent;
 pub use fake_updates::FakeUpdates;

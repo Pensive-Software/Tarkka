@@ -13,13 +13,16 @@ use std::{
     net::{IpAddr, Ipv4Addr},
     sync::{
         Arc, Condvar, Mutex,
-        atomic::{AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        mpsc,
     },
     thread,
     time::Duration,
 };
 
 use plugin_protocol::DownloadError;
+
+use crate::process::{Waited, wait_for};
 
 /// The largest file Tarkka downloads.
 pub(crate) const MAX_FILE: u64 = 128 << 20;
@@ -139,13 +142,38 @@ impl Downloads {
         }
         // So downloads going on at once can't hold much more than the budget between them.
         let limit = MAX_FILE.min(left.load(Ordering::Relaxed));
-        let bytes = self.fetch.fetch(url, limit, cancelled)?;
+        let bytes = self.fetch_until(url, limit, cancelled)?;
         let size = bytes.len() as u64;
         left.try_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
             left.checked_sub(size)
         })
         .map_err(|_| DownloadError::TooLarge)?;
         Ok(bytes)
+    }
+}
+
+impl Downloads {
+    /// Fetches `url` on a thread of its own, as a server that says nothing keeps it waiting, and
+    /// leaves it to end by itself once `cancelled` says to give up.
+    fn fetch_until(&self, url: &str, limit: u64, cancelled: &dyn Fn() -> bool) -> Downloaded {
+        let (answer, answered) = mpsc::channel();
+        let given_up = Arc::new(AtomicBool::new(false));
+        let (fetch, url, over) = (self.fetch.clone(), url.to_owned(), given_up.clone());
+        thread::Builder::new()
+            .name("plugin download".into())
+            .spawn(move || {
+                let fetched = fetch.fetch(&url, limit, &|| over.load(Ordering::Acquire));
+                answer.send(fetched).ok();
+            })
+            .map_err(|error| DownloadError::Failed(error.to_string()))?;
+        match wait_for(&answered, cancelled) {
+            Waited::Got(fetched) => fetched,
+            Waited::Cancelled => {
+                given_up.store(true, Ordering::Release);
+                Err(DownloadError::Failed("the server stopped".into()))
+            }
+            Waited::Ended => Err(DownloadError::Failed("it wasn't downloaded".into())),
+        }
     }
 }
 
@@ -240,17 +268,14 @@ pub(crate) fn is_public(ip: IpAddr) -> bool {
             if let Some(ip) = embedded {
                 return is_public_v4(ip);
             }
-            !(ip.is_unspecified()
-                || ip.is_loopback()
-                || ip.is_multicast()
-                // Unique local, fc00::/7.
-                || first & 0xfe00 == 0xfc00
-                // Link-local, fe80::/10, and site-local, fec0::/10.
-                || first & 0xffc0 == 0xfe80
-                || first & 0xffc0 == 0xfec0
-                // IPv4-compatible, ::/96, and documentation, 2001:db8::/32.
-                || ip.segments()[..6] == [0; 6]
-                || (first == 0x2001 && second == 0xdb8))
+            // The internet's are all in 2000::/3.
+            first & 0xe000 == 0x2000
+                // Protocol assignments, 2001::/23, such as Teredo, which carries an IPv4 address,
+                // and benchmarking.
+                && !(first == 0x2001 && second < 0x200)
+                // Documentation, 2001:db8::/32 and 3fff::/20.
+                && !(first == 0x2001 && second == 0xdb8)
+                && !(first == 0x3fff && second < 0x1000)
         }
     }
 }

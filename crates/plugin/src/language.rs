@@ -4,17 +4,20 @@
 //! into it, one at a time, in the order Tarkka asked. While nothing is asked, the thread calls the
 //! server's `work` until it says it's done. The server can start threads of its own.
 //!
-//! A server sees three folders and nothing else:
+//! A server sees four folders and nothing else:
 //! - `/workspace`, the worktree, read-only.
 //! - `/plugin`, the plugin's own folder, read-only, for data it ships with.
 //! - `/data`, a folder of its own in the cache folder, which it can write, for indexes it keeps
 //!   between runs. Its servers in every worktree share it.
+//! - `/worktree-data`, another it can write, which only this worktree's servers share, and which
+//!   goes once the worktree does.
 //!
-//! With the `build-tools` permission, it also sees two folders in `/build`, read-only, with what
+//! With the `build-tools` permission, it also sees three folders in `/build`, read-only, with what
 //! the worktree's builds made, as [`plugin_protocol::build_folder`] says.
 //!
 //! And, read-only, the folders of each kind its manifest asks for that [`Places::find`] finds,
-//! unless the user turned the kind off.
+//! unless the user turned the kind off, and what the user chose for its options that's outside the
+//! worktree, as [`crate::chosen`] says.
 
 use std::{
     collections::{BTreeSet, HashMap, VecDeque},
@@ -35,23 +38,26 @@ use anyhow::{Context as _, Result, anyhow, bail};
 use futures::{
     FutureExt,
     channel::{mpsc, oneshot},
-    future,
+    future::{self, BoxFuture},
 };
 use model::{
-    Definition, Diagnostic, DiagnosticSeverity, FileEvent, FoldersOff, Hover, InlayHint,
-    InlayHintKind, LanguageGroup, LanguageSession, PluginFolder, PluginPermission, PluginSource,
-    PluginSummary, ProgressSender, ProgressUpdate, Reply, ServerOption, ServerOptions,
-    ServerProgress, ServerProvider, SessionFile, SetupProgress, Stamped, Started, Starting,
-    TokenRole, TokenSpan, Trusted,
+    DefinedIn, Definition, Diagnostic, DiagnosticSeverity, FileEvent, FoldersOff, FoundFolder,
+    Hover, InlayHint, InlayHintKind, LanguageGroup, LanguageSession, PluginFolder,
+    PluginPermission, PluginSource, PluginSummary, ProgressSender, ProgressUpdate, Reply,
+    ServerOption, ServerOptions, ServerProgress, ServerProvider, SessionFile, SetupProgress,
+    Stamped, Started, Starting, SuppliedFile, TokenRole, TokenSpan, Trusted,
 };
-use plugin_protocol::{self as protocol, DocumentId, ServerId, calls, host};
+use plugin_protocol::{self as protocol, DocumentId, FileRef, ServerId, calls, host};
+use sandbox::folders::{prune, record};
 use text::{Rope, TextSnapshot};
 
 use crate::{
-    FolderKind, FolderRequest, LanguageServer, PermissionKind, Plugin, cache,
+    FolderKind, FolderRequest, LanguageServer, OptionKind, PermissionKind, Plugin,
+    build::{Builds, ListFiles, Tools, WorktreeBuilds},
+    cache, chosen,
     download::{Downloads, Fetch, Https},
     folders::Places,
-    gradle::{Builds, Gradle, ListFiles},
+    install::{self, Held},
     process::{self, HostCommand, Instance, Stop},
     wasm::{Mount, Sandbox},
     watch::{self, Watch},
@@ -61,6 +67,10 @@ use crate::{
 pub(crate) const PLUGIN_PROGRESS: &str = "plugin:";
 /// Versions of each file kept for diagnostics that arrive for one before the latest.
 const VERSIONS_KEPT: usize = 8;
+/// The longest name a file a plugin supplies can have, in bytes, which is a file system's.
+const MAX_NAME: usize = 255;
+/// How much is shown of where a file a plugin supplies is from, in characters.
+const MAX_FROM: usize = 100;
 
 /// The language servers of the plugins installed.
 #[derive(Clone, Default)]
@@ -162,11 +172,16 @@ impl PluginServers {
                         key: option.key.clone(),
                         name: option.name.clone(),
                         description: option.description.clone(),
-                        choices: option
-                            .choices
-                            .iter()
-                            .map(|choice| (choice.value.clone(), choice.label.clone()))
-                            .collect(),
+                        kind: match option.kind {
+                            OptionKind::Choice => model::OptionKind::Choice(
+                                (option.choices.iter())
+                                    .map(|choice| (choice.value.clone(), choice.label.clone()))
+                                    .collect(),
+                            ),
+                            OptionKind::Jdk => model::OptionKind::Jdk,
+                            OptionKind::Strings => model::OptionKind::Strings,
+                            OptionKind::Paths => model::OptionKind::Paths,
+                        },
                     })
                     .collect(),
             })
@@ -201,7 +216,10 @@ impl PluginServers {
                             label: folder.kind.label().to_owned(),
                             why: folder.why.clone(),
                             found: (places.find(folder.kind).into_iter())
-                                .map(|found| found.path)
+                                .map(|found| FoundFolder {
+                                    name: found.name,
+                                    path: found.path,
+                                })
                                 .collect(),
                         })
                         .collect(),
@@ -282,7 +300,7 @@ impl PluginServers {
     }
 
     /// Starts the server `provider` names for `worktree`, telling `progress` about the work it
-    /// does. When there's a `cache` folder, its `/data` and its compiled module are kept there, as
+    /// does. When there's a `cache` folder, its folders and its compiled module are kept there, as
     /// [`crate::cache`] says. Compiling a large module can take seconds, so starting happens on the
     /// server's own thread.
     pub fn start(
@@ -318,6 +336,8 @@ impl PluginServers {
             None => (Vec::new(), Vec::new()),
         };
         let places = self.places();
+        let reads_repository = (self.folders_off.as_ref())
+            .is_some_and(|off| !off.contains(&(id.clone(), FolderKind::MavenRepository)));
         let permissions = self.permissions(&found.plugin);
         let granted = |wanted: PermissionKind| {
             (permissions.iter()).any(|(kind, withheld)| *kind == wanted && withheld.is_none())
@@ -328,13 +348,7 @@ impl PluginServers {
             .get_or_init(|| Arc::new(Https::default()))
             .clone();
         let downloads = Downloads::new(network, fetch);
-        let options: Vec<_> = options
-            .iter()
-            .map(|(key, value)| protocol::OptionValue {
-                key: key.clone(),
-                value: value.clone(),
-            })
-            .collect();
+        let options = options.clone();
         let (answer, answered) = oneshot::channel();
         let abandoned = process::Abandon::default();
         let waiting = abandoned.waiting();
@@ -343,9 +357,11 @@ impl PluginServers {
             .name(format!("{name} plugin"))
             .spawn(move || {
                 let lent = lend(&places, &folders_on, &folders_off);
-                let builds = files.map(|files| (files, places));
+                let home = places.home.clone();
+                let builds = files.map(|files| (files, places, reads_repository));
                 let asked = Asked {
                     lent,
+                    home,
                     options,
                     permissions,
                     downloads,
@@ -382,17 +398,29 @@ impl PluginServers {
     }
 }
 
+/// Removes what's kept in `folders` for worktrees and repositories that are gone, which can take
+/// a while, on a thread of its own.
+pub(crate) fn prune_later(folders: Vec<PathBuf>) {
+    thread::Builder::new()
+        .name("plugin folders cleanup".into())
+        .spawn(move || folders.iter().for_each(|folders| prune(folders)))
+        .ok();
+}
+
 /// What a server is started with, beyond its plugin and worktree.
 struct Asked {
     /// The folders lent to it.
     lent: Lent,
-    options: Vec<protocol::OptionValue>,
+    /// The user's home folder.
+    home: Option<PathBuf>,
+    options: ServerOptions,
     /// Each permission its plugin asks for, and why it's withheld, if it is.
     permissions: Vec<(PermissionKind, Option<String>)>,
     /// Whether it may download files, and how.
     downloads: Downloads,
-    /// What running its worktree's build needs, if it may.
-    builds: Option<(ListFiles, Places)>,
+    /// What running its worktree's build needs, if it may, and whether that may read the user's
+    /// Maven repository, which it may unless the user turned that folder off for the plugin.
+    builds: Option<(ListFiles, Places, bool)>,
     /// Where the work it reports goes.
     progress: ProgressSender,
     /// Stops it if nothing waits for it any more.
@@ -413,6 +441,7 @@ fn start(
 ) -> Result<Ready> {
     let Asked {
         mut lent,
+        home,
         options,
         permissions,
         downloads,
@@ -442,21 +471,54 @@ fn start(
             guest: "/data".into(),
             writable: true,
         });
+        let worktrees = cache::worktree_data(cache, &plugin.key());
+        mounts.push(Mount {
+            host: record(&worktrees, worktree)?,
+            guest: protocol::WORKTREE_DATA.into(),
+            writable: true,
+        });
+        prune_later(vec![worktrees]);
     }
+    let jdks = lent.jdks();
     mounts.extend(lent.mounts);
-    let gradle = match (builds, cache) {
-        (Some((files, places)), Some(cache)) => Some(Gradle::new(
-            worktree,
-            &cache::builds(cache, &plugin.key()),
-            plugin.key(),
-            host.clone(),
-            places,
-            cache::sandbox(&cache::servers(cache)),
-            files,
-        )?),
+    let has_paths = (server.options.iter()).any(|option| option.kind == OptionKind::Paths);
+    let copies = match cache.filter(|_| has_paths) {
+        Some(cache) => {
+            let worktrees = cache::lent(cache, &plugin.key());
+            let copies = record(&worktrees, worktree)?;
+            prune_later(vec![worktrees]);
+            Some(copies)
+        }
+        None => None,
+    };
+    let places = chosen::Places {
+        worktree,
+        home: home.as_deref(),
+        copies: copies.as_deref(),
+    };
+    let mut options = chosen::Options::new(&server.options, &options, &places);
+    if let Some(copies) = &copies {
+        // Those of files that changed, or were chosen before.
+        install::prune(copies, &[]);
+    }
+    mounts.append(&mut options.mounts);
+    let builds = match (builds, cache) {
+        (Some((files, places, reads_repository)), Some(cache)) => {
+            let tools = Tools {
+                plugin: plugin.key(),
+                host: host.clone(),
+                places,
+                sandbox_state: cache::sandbox(&cache::servers(cache)),
+                files,
+                reads_repository,
+                fetch: downloads.fetch.clone(),
+            };
+            let builds = cache::builds(cache, &plugin.key());
+            Some(WorktreeBuilds::new(worktree, &builds, tools)?)
+        }
         _ => None,
     };
-    mounts.extend(gradle.iter().flat_map(Gradle::mounts));
+    mounts.extend(builds.iter().flat_map(WorktreeBuilds::mounts));
     let (stopped, stopped_receiver) = oneshot::channel();
     let shared = Arc::new(Shared {
         running: AtomicBool::new(true),
@@ -487,7 +549,7 @@ fn start(
         }),
         abandoned,
         downloads,
-        builds: Builds(gradle.map(|gradle| Arc::new(gradle) as _)),
+        builds: Builds(builds.map(|builds| Arc::new(builds) as _)),
     })
     .with_context(|| format!("Couldn't start {}", server.name))?;
     if let Some(needed) =
@@ -498,10 +560,15 @@ fn start(
     }
     lent.folders
         .retain(|folder| !left_out.contains(&folder.guest));
+    let jdks: Vec<_> = (jdks.into_iter())
+        .filter(|(guest, ..)| !left_out.contains(guest))
+        .map(|(_, name, path)| (name, path))
+        .collect();
+    options.started(&jdks, &left_out);
     let threads = thread::available_parallelism().map_or(1, NonZeroUsize::get);
     let started = instance.call(calls::Start {
         id: server.id.clone(),
-        options,
+        options: options.values,
         threads: u32::try_from(threads).unwrap_or(u32::MAX),
         folders: lent.folders,
         folders_off: lent.off,
@@ -554,6 +621,7 @@ fn start(
         stop,
         id,
         documents: HashMap::new(),
+        _lent: options.held,
     };
     Ok((server, started, receiver, shared))
 }
@@ -564,6 +632,19 @@ struct Lent {
     folders: Vec<protocol::LentFolder>,
     /// The kinds turned off.
     off: Vec<String>,
+}
+
+impl Lent {
+    /// Each JDK, with where the server sees it, the name it's lent under, and its path.
+    fn jdks(&self) -> Vec<(String, String, PathBuf)> {
+        (self.folders.iter().zip(&self.mounts))
+            .filter(|(folder, _)| folder.kind == FolderKind::Jdks.key())
+            .map(|(folder, mount)| {
+                let name = folder.guest.rsplit('/').next().unwrap_or_default();
+                (folder.guest.clone(), name.to_owned(), mount.host.clone())
+            })
+            .collect()
+    }
 }
 
 /// Each folder in `places` of a kind `on` asks for, read-only, where the request says, and none
@@ -614,8 +695,26 @@ struct Server {
     instance: Instance,
     stop: Stop,
     id: ServerId,
-    /// By path.
-    documents: HashMap<String, DocumentId>,
+    documents: HashMap<FileRef, DocumentId>,
+    /// The copies of files lent to it.
+    _lent: Vec<Held>,
+}
+
+impl Server {
+    /// Opens a file, which a server may refuse without failing.
+    fn open(&mut self, call: calls::Open) -> Result<()> {
+        let file = call.file.clone();
+        match self.instance.call(call)? {
+            Ok(document) => {
+                self.documents.insert(file, document);
+            }
+            Err(error) => {
+                let name = name(&file);
+                eprintln!("Couldn't open {name} in a plugin's server: {error}");
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Makes the calls `receiver` asks for, and the server's background work between them, until
@@ -674,11 +773,10 @@ pub(crate) struct Shared {
 }
 
 struct SharedState {
-    /// By path.
-    files: HashMap<String, OpenFile>,
-    /// The last revision given to each path that was opened, so one opened again starts after
+    files: HashMap<FileRef, OpenFile>,
+    /// The last revision given to each file that was opened, so one opened again starts after
     /// it, and diagnostics for its text before can't be taken for its text now.
-    revisions: HashMap<String, u64>,
+    revisions: HashMap<FileRef, u64>,
     /// Taken when the server stops, or when its session's dropped so nothing reports it.
     stopped: Option<oneshot::Sender<String>>,
 }
@@ -707,10 +805,11 @@ impl Shared {
         }
     }
 
-    /// The server's diagnostics for an open file, from any of its threads.
+    /// The server's diagnostics for an open file, from any of its threads. A file it supplies has
+    /// none, so its ID here would be a path that isn't open.
     pub(crate) fn publish_diagnostics(&self, call: host::PublishDiagnostics) {
         let state = self.state();
-        let Some(file) = state.files.get(&call.path) else {
+        let Some(file) = state.files.get(&FileRef::Worktree(call.path)) else {
             return;
         };
         // Diagnostics for a revision Tarkka no longer keeps are out of date anyway.
@@ -804,27 +903,24 @@ impl Drop for PluginSession {
     }
 }
 
-impl LanguageSession for PluginSession {
-    fn open(
+impl PluginSession {
+    fn open_file(
         &self,
-        path: &Path,
+        key: FileRef,
         language: &str,
         text: TextSnapshot,
     ) -> Result<(Box<dyn SessionFile>, mpsc::UnboundedReceiver<FileEvent>)> {
         if !self.is_running() {
             bail!("the server stopped");
         }
-        let Some(key) = path.to_str().map(|path| path.replace('\\', "/")) else {
-            bail!("{} isn't valid UTF-8", path.display());
-        };
         if text.rope().len_bytes() > process::MAX_TEXT {
-            bail!("{key} is too large for a plugin's server");
+            bail!("{} is too large for a plugin's server", name(&key));
         }
         let (events, receiver) = mpsc::unbounded();
         let revision = {
             let mut state = self.shared.state();
             if state.files.contains_key(&key) {
-                bail!("{key} is open already");
+                bail!("{} is open already", name(&key));
             }
             let revision = state.revisions.get(&key).map_or(0, |last| last + 1);
             state.revisions.insert(key.clone(), revision);
@@ -837,30 +933,23 @@ impl LanguageSession for PluginSession {
             );
             revision
         };
-        let (path, contents) = (key.clone(), text.rope().to_string());
+        let (file, contents) = (key.clone(), text.rope().to_string());
         let language = language.to_owned();
         let file_language = language.clone();
         let call: Call = Box::new(move |server: &mut Server| {
-            let opened = server.instance.call(calls::Open {
+            server.open(calls::Open {
                 server: server.id,
-                path: path.clone(),
+                file,
                 language,
                 text: contents,
                 revision,
-            })?;
-            match opened {
-                Ok(document) => {
-                    server.documents.insert(path, document);
-                }
-                Err(error) => eprintln!("Couldn't open {path} in a plugin's server: {error}"),
-            }
-            Ok(())
+            })
         });
         self.sender
             .send(Message::Call(call))
             .map_err(|_| anyhow!("the server stopped"))?;
         let file = PluginFile {
-            path: key,
+            file: key,
             language: file_language,
             revision,
             latest: text,
@@ -868,6 +957,65 @@ impl LanguageSession for PluginSession {
             shared: self.shared.clone(),
         };
         Ok((Box::new(file), receiver))
+    }
+}
+
+impl LanguageSession for PluginSession {
+    fn open(
+        &self,
+        path: &Path,
+        language: &str,
+        text: TextSnapshot,
+    ) -> Result<(Box<dyn SessionFile>, mpsc::UnboundedReceiver<FileEvent>)> {
+        let Some(path) = path.to_str().map(|path| path.replace('\\', "/")) else {
+            bail!("{} isn't valid UTF-8", path.display());
+        };
+        self.open_file(FileRef::Worktree(path), language, text)
+    }
+
+    fn open_supplied(
+        &self,
+        file: &SuppliedFile,
+        language: &str,
+        text: TextSnapshot,
+    ) -> Result<(Box<dyn SessionFile>, mpsc::UnboundedReceiver<FileEvent>)> {
+        let file = protocol::Supplied {
+            id: file.id.to_string(),
+            name: file.name.to_string(),
+            from: file.from.to_string(),
+        };
+        self.open_file(FileRef::Supplied(file), language, text)
+    }
+
+    fn supplied_text(&self, file: &SuppliedFile) -> BoxFuture<'static, Result<String>> {
+        let (answer, answered) = oneshot::channel();
+        let (id, name) = (file.id.to_string(), file.name.clone());
+        let call: Call = Box::new(move |server: &mut Server| {
+            // Closed again before the server got to it.
+            if answer.is_canceled() {
+                return Ok(());
+            }
+            let server_id = server.id;
+            let text = server.instance.call(calls::SuppliedText {
+                server: server_id,
+                id,
+            })?;
+            let text = match text {
+                Ok(text) if text.len() > process::MAX_TEXT => {
+                    Err(anyhow!("{name} is too large to show"))
+                }
+                text => text.map_err(|why| anyhow!(why)),
+            };
+            answer.send(text).ok();
+            Ok(())
+        });
+        // When the server stopped, the answer goes with the call.
+        self.sender.send(Message::Call(call)).ok();
+        async move {
+            let stopped = |_| Err(anyhow!("the language server stopped"));
+            answered.await.unwrap_or_else(stopped)
+        }
+        .boxed()
     }
 
     fn is_running(&self) -> bool {
@@ -925,9 +1073,17 @@ pub(crate) fn edit(old: &Rope, new: &Rope) -> protocol::Edit {
     }
 }
 
+/// What `file` is called in a message.
+fn name(file: &FileRef) -> &str {
+    match file {
+        FileRef::Worktree(path) => path,
+        FileRef::Supplied(file) => &file.name,
+    }
+}
+
 /// A file open in a plugin's server.
 struct PluginFile {
-    path: String,
+    file: FileRef,
     language: String,
     revision: u64,
     latest: TextSnapshot,
@@ -941,9 +1097,9 @@ impl PluginFile {
         &self,
         call: impl FnOnce(&mut Instance, Option<DocumentId>) -> Result<()> + Send + 'static,
     ) -> Result<()> {
-        let path = self.path.clone();
+        let file = self.file.clone();
         let boxed: Call = Box::new(move |server: &mut Server| {
-            let document = server.documents.get(&path).copied();
+            let document = server.documents.get(&file).copied();
             call(&mut server.instance, document)
         });
         self.sender
@@ -961,14 +1117,14 @@ impl PluginFile {
         let cancelled = Arc::new(AtomicBool::new(false));
         let text = self.latest.clone();
         let cancelled_call = cancelled.clone();
-        let path = self.path.clone();
+        let file = self.file.clone();
         let sent = self.call(move |instance, document| {
             if cancelled_call.load(Ordering::Acquire) {
                 return Ok(());
             }
             let Some(document) = document else {
                 answer
-                    .send(Err(anyhow!("the server wouldn't open {path}")))
+                    .send(Err(anyhow!("the server wouldn't open {}", name(&file))))
                     .ok();
                 return Ok(());
             };
@@ -994,11 +1150,11 @@ impl PluginFile {
 
 impl Drop for PluginFile {
     fn drop(&mut self) {
-        self.shared.state().files.remove(&self.path);
-        let path = self.path.clone();
+        self.shared.state().files.remove(&self.file);
+        let file = self.file.clone();
         let close: Call =
             Box::new(
-                move |server: &mut Server| match server.documents.remove(&path) {
+                move |server: &mut Server| match server.documents.remove(&file) {
                     Some(document) => server.instance.call(calls::Close { document }),
                     None => Ok(()),
                 },
@@ -1015,17 +1171,17 @@ impl SessionFile for PluginFile {
         self.latest = text.clone();
         {
             let mut state = self.shared.state();
-            state.revisions.insert(self.path.clone(), revision);
-            if let Some(file) = state.files.get_mut(&self.path) {
+            state.revisions.insert(self.file.clone(), revision);
+            if let Some(file) = state.files.get_mut(&self.file) {
                 file.versions.push_back((revision, text.clone()));
                 while file.versions.len() > VERSIONS_KEPT {
                     file.versions.pop_front();
                 }
             }
         }
-        let (path, language) = (self.path.clone(), self.language.clone());
+        let (file, language) = (self.file.clone(), self.language.clone());
         let change: Call = Box::new(move |server: &mut Server| {
-            let Some(&document) = server.documents.get(&path) else {
+            let Some(&document) = server.documents.get(&file) else {
                 return Ok(());
             };
             let changed = server.instance.call(calls::Change {
@@ -1037,23 +1193,19 @@ impl SessionFile for PluginFile {
                 return Ok(());
             };
             // Its copy isn't Tarkka's, so it gets Tarkka's whole.
-            eprintln!("A plugin's server lost track of {path}, so it's opened again: {reason}");
-            server.documents.remove(&path);
+            eprintln!(
+                "A plugin's server lost track of {}, so it's opened again: {reason}",
+                name(&file)
+            );
+            server.documents.remove(&file);
             server.instance.call(calls::Close { document })?;
-            let opened = server.instance.call(calls::Open {
+            server.open(calls::Open {
                 server: server.id,
-                path: path.clone(),
+                file,
                 language,
                 text: text.rope().to_string(),
                 revision,
-            })?;
-            match opened {
-                Ok(document) => {
-                    server.documents.insert(path, document);
-                }
-                Err(error) => eprintln!("Couldn't open {path} in a plugin's server: {error}"),
-            }
-            Ok(())
+            })
         });
         self.sender
             .send(Message::Call(change))
@@ -1086,14 +1238,12 @@ impl SessionFile for PluginFile {
             move |instance, document| instance.call(calls::Definition { document, offset }),
             |location: Option<protocol::Location>, _| {
                 let location = location?;
-                let path = PathBuf::from(&location.path);
-                // A plugin can't send Tarkka outside the worktree.
-                let inside = path.components().next().is_some()
-                    && path
-                        .components()
-                        .all(|component| matches!(component, PathComponent::Normal(_)));
-                inside.then_some(Definition {
-                    path,
+                let file = match location.file {
+                    FileRef::Worktree(path) => DefinedIn::Worktree(inside_worktree(&path)?),
+                    FileRef::Supplied(file) => DefinedIn::Supplied(supplied(file)?),
+                };
+                Some(Definition {
+                    file,
                     offset: location.offset as usize,
                 })
             },
@@ -1167,6 +1317,38 @@ impl SessionFile for PluginFile {
             },
         )
     }
+}
+
+/// `path`, unless it leads out of the worktree, where a plugin can't send Tarkka.
+fn inside_worktree(path: &str) -> Option<PathBuf> {
+    let path = PathBuf::from(path);
+    let mut parts = path.components();
+    let is_plain = parts.all(|part| matches!(part, PathComponent::Normal(_)));
+    (is_plain && path.file_name().is_some()).then_some(path)
+}
+
+/// `file` as Tarkka shows it: its name alone, in no folder, and one line of where it's from. `None`
+/// when it has no name to show.
+fn supplied(file: protocol::Supplied) -> Option<SuppliedFile> {
+    // Those that show nothing, or that turn the text around them, as in `gnp.java` for `avaj.png`.
+    let unseen = |c: char| {
+        c.is_control()
+            || matches!(c, '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}')
+            || matches!(c, '\u{2060}'..='\u{206f}' | '\u{feff}')
+    };
+    let name = file.name.rsplit(['/', '\\']).next()?.trim();
+    if matches!(name, "" | "." | "..") || name.len() > MAX_NAME || name.contains(unseen) {
+        return None;
+    }
+    let from: String = (file.from.lines().next().unwrap_or_default().trim().chars())
+        .filter(|c| !unseen(*c))
+        .take(MAX_FROM)
+        .collect();
+    Some(SuppliedFile {
+        name: name.to_owned().into(),
+        from: from.into(),
+        id: file.id.into(),
+    })
 }
 
 fn role(role: protocol::TokenRole) -> TokenRole {

@@ -56,7 +56,14 @@ pub fn startup() -> Startup {
                     server: update::SERVER.into(),
                     files: Arc::new({
                         let git = git.clone();
-                        move |worktree| project_files(&*git, worktree)
+                        move |worktree| {
+                            project_files(worktree, |folder| {
+                                Ok(
+                                    model::GitBackend::files(&*git, folder, model::Trust::Trusted)?
+                                        .files,
+                                )
+                            })
+                        }
                     }),
                 });
             }
@@ -77,20 +84,24 @@ pub fn startup() -> Startup {
     }
 }
 
-/// The files of `worktree`, those of its submodules among them, those Git ignores left out. A
-/// language server starts only in a repository the user trusts.
+/// The files of `worktree`, those of its submodules among them, those Git ignores left out, given
+/// those Git lists in a repository's folder. A language server starts only in a repository the
+/// user trusts.
 #[cfg(not(feature = "demo"))]
-fn project_files(git: &dyn model::GitBackend, worktree: &Path) -> anyhow::Result<Vec<PathBuf>> {
+fn project_files(
+    worktree: &Path,
+    listed: impl Fn(&Path) -> anyhow::Result<Vec<PathBuf>>,
+) -> anyhow::Result<Vec<PathBuf>> {
     let mut files = Vec::new();
     let mut folders = vec![PathBuf::new()];
     while let Some(folder) = folders.pop() {
-        for file in git
-            .files(&worktree.join(&folder), model::Trust::Trusted)?
-            .files
-        {
+        for file in listed(&worktree.join(&folder))? {
             let file = folder.join(file);
-            // Git lists a submodule as one entry, its folder.
-            if worktree.join(&file).join(".git").exists() {
+            // Git lists a submodule as one entry, its folder. A link isn't one, and could lead
+            // round in circles, or to another repository.
+            let at = worktree.join(&file);
+            let is_folder = std::fs::symlink_metadata(&at).is_ok_and(|found| found.is_dir());
+            if is_folder && at.join(".git").exists() {
                 folders.push(file);
             } else {
                 files.push(file);
@@ -126,3 +137,6 @@ fn sample_config() -> model::fixtures::FakeConfig {
     config.edit_trusted(&model::fixtures::trusted().to_text());
     config
 }
+
+#[cfg(all(test, not(feature = "demo")))]
+mod tests;

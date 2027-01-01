@@ -345,16 +345,26 @@ fn setting_item(query: &Query, row: &SettingRow, matches: Vec<Range<usize>>) -> 
     let hint = match &row.state {
         ControlState::Toggle(_) => query.hint(&Confirm, "Toggle"),
         ControlState::Folder { .. } => query.hint(&Confirm, "Choose"),
+        ControlState::List { .. } => None,
         // The arrows name a pair of bindings, so they stay as drawn.
         _ => Some(KeyHint::new("←→", "Change")),
     };
-    let show = query.hint(&ConfirmSecondary, "Show in Settings");
+    // A list is only changed in Settings.
+    let is_list = matches!(row.state, ControlState::List { .. });
+    let show = query.hint(
+        if is_list { &Confirm } else { &ConfirmSecondary },
+        "Show in Settings",
+    );
     Item {
         entry: PaletteEntry::new(setting.name())
             .description(setting.description())
             .matches(matches)
             .hints(hint.into_iter().chain(show)),
-        action: Action::Step(id),
+        action: if is_list {
+            Action::ShowSetting(id)
+        } else {
+            Action::Step(id)
+        },
         secondary: Action::ShowSetting(id),
         narrow: None,
     }

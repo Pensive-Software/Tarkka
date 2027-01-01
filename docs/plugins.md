@@ -49,6 +49,12 @@ name = "Inspections"
 description = "Which problems to report"
 choices = [{ value = "all", label = "All" }, { value = "errors", label = "Errors only" }]
 
+[[language_server.option]]
+key = "classpath"
+name = "More of the classpath"
+description = "Jars and class folders to compile against, beside those the build names"
+kind = "paths"              # rather than a choice, as below
+
 [[folder]]                  # a folder outside the worktree its servers read, as below
 kind = "jdks"
 guest = "/jdks"
@@ -65,17 +71,33 @@ why = "To ask a Gradle project's own build which libraries it uses"
 
 A server whose group already has servers, such as `rust`, is offered as an alternative to them, under Languages in the Plugins settings. A server named like one Tarkka already knows, such as `tsgo`, is left out.
 
+### Options
+
+An option's `kind` says what the user gives for it, and `Start`'s `options` has a value of that kind for each:
+
+| `kind` | What the user gives | What the server gets |
+|---|---|---|
+| `choice`, or none | One of `choices`, the first until they choose | `Choice`, with its value |
+| `jdk` | One of the JDKs on this machine, or Automatic, for the plugin to choose, until they do | `Jdk`: `Any`, `Named` with the name it's lent under, such as `jdk-21.0.2`, or `Missing` with its path when it isn't lent. The manifest has to ask for the `jdks` folders. |
+| `strings` | Any number of strings, such as folders to leave out or arguments for a build | `Strings`, in their order |
+| `paths` | Any number of files and folders, in the project or anywhere on this machine | `Paths`, each with where the server sees it, or a sentence saying why it isn't lent |
+
+A server starts again when its options change. They can be set everywhere or for one project. Both are the user's own settings, in Tarkka's config folder, and nothing in a repository can change either, so an option may lend a file or change how a build runs.
+
+A path in the project is relative to the worktree, so it's the same one in each worktree, and the server sees it in `/workspace`. Tarkka doesn't check that it's there. It lends any other read-only, in `/lent`, under its own name. A folder is lent as it is. A file is a copy made as the server starts, in `plugins/lent` in the cache folder, as WASI lends only folders and lending the one it's in would show what's beside it. So a server sees a newer jar only once it starts again. These aren't lent, whoever chose them: the home folder or one that holds it, a whole drive, a folder where credentials are kept, and one reached through a link in a repository, as a pull request could change where that leads.
+
 In Rust, a plugin is a `cdylib` crate built for `wasm32-wasip1-threads`, or `wasm32-wasip1` if it starts no threads. The plugin SDK in the `tarkka-plugins` repository wraps the protocol in plain traits, with helpers for offsets, files, options and background work, so start there. Without it, the protocol crate's `guest` feature has the calling convention, as [`crates/plugin/fixtures/test-plugin`](../crates/plugin/fixtures/test-plugin), the one the tests install, uses. A plugin in another language implements the convention and postcard itself. `plugin::PROTOCOL` is the version a build of Tarkka speaks.
 
 ## The sandbox
 
-A plugin runs in [Wasmtime](https://wasmtime.dev). It has WASI preview 1's files, clocks and random numbers, so `std` works, but it can't run programs, open sockets or read the environment, and what it prints goes to Tarkka's standard error. A language server sees three folders, and the folders its plugin asks for, and nothing else:
+A plugin runs in [Wasmtime](https://wasmtime.dev). It has WASI preview 1's files, clocks and random numbers, so `std` works, but it can't run programs, open sockets or read the environment, and what it prints goes to Tarkka's standard error. A language server sees four folders, the folders its plugin asks for, and what the user chose for its [options](#options), and nothing else:
 
 | Path | What it is | Access |
 |---|---|---|
 | `/workspace` | The worktree it analyzes | Read |
 | `/plugin` | The plugin's own folder, for data it ships with | Read |
 | `/data` | `plugins/data/<plugin id>` in the cache folder, or `plugins/data/bundled.<plugin id>` for one that comes with Tarkka, for indexes it keeps between runs. Every worktree's server shares it, and it outlives updates and removing the plugin. | Read and write |
+| `/worktree-data` | A folder for the worktree in `plugins/worktree-data`, in one named as the plugin's `/data` is, for what can be made again, such as an index of the worktree. It outlives updates too, and goes once the worktree does. Two servers of one worktree may use it at once, as when two windows have it open. | Read and write |
 
 ### Folders a plugin asks for
 
@@ -87,7 +109,7 @@ A server sometimes needs files outside the worktree, such as the JDK's class lib
 | `maven-repository` | `~/.m2/repository`, without the `settings.xml` beside it |
 | `gradle-caches` | `caches/modules-2` in `GRADLE_USER_HOME`, or in `~/.gradle`, without the `gradle.properties` there |
 
-`guest` is where the plugin sees them: a plain absolute path, apart from `/workspace`, `/plugin`, `/data` and the other folders' paths. `Start`'s `folders` lists each folder lent with its kind, so a server knows which JDKs there are without listing `guest`, and `folders_off` the kinds the user turned off, so it can say where to turn them on rather than that there are none. A folder that holds the home folder, or is in one where credentials are kept, such as `~/.ssh` or `~/.aws`, is never lent, whatever an environment variable says. Nor is one the plugin's sandbox can't be let read, as on Windows a JDK only an administrator may let it read can be, and `folders` leaves it out.
+`guest` is where the plugin sees them: a plain absolute path, apart from `/workspace`, `/plugin`, `/data`, `/worktree-data`, `/build`'s folders, `/lent` and the other folders' paths. `Start`'s `folders` lists each folder lent with its kind, so a server knows which JDKs there are without listing `guest`, and `folders_off` the kinds the user turned off, so it can say where to turn them on rather than that there are none. A folder that holds the home folder, or holds or is in one where credentials are kept, such as `~/.ssh` or `~/.aws`, is never lent, whatever an environment variable says. Nor is one the plugin's sandbox can't be let read, as on Windows a JDK only an administrator may let it read can be, and `folders` leaves it out.
 
 They're lent without asking, since they hold code anyone can download, though none is lent until Settings has said which kinds are off, a moment after Tarkka starts. A plugin's page in Settings lists the folders of each kind found on this machine and what the plugin says it reads in them, and the user can turn a kind off. Servers that start after that can't read them.
 
@@ -98,9 +120,9 @@ A plugin may ask to do more than read what it's lent, with a `[[permission]]` fo
 | `kind` | What it lets a plugin do |
 |---|---|
 | `network` | Download files over HTTPS, with `Download`, as below |
-| `build-tools` | Run the project's Gradle wrapper, with `RunGradle`, as below |
+| `build-tools` | Run the project's Gradle or Maven build, with `RunGradle` and `RunMaven`, as below |
 
-Trust is for the build installed: the setting is `plugins.<id>.trusted.<fingerprint>`, where the fingerprint is a hash of `plugin.toml` and the server modules it names. An update to the plugin, or another plugin installed with its ID, isn't trusted until the user trusts it again, and a plugin under development needs trusting again after each build. Nothing is trusted until Settings has said which are, a moment after Tarkka starts, and trusting a plugin affects only servers that start after that.
+Trust is for the build installed: the setting is `plugins.<id>.trusted.<fingerprint>`, where the fingerprint is a hash of `plugin.toml` and every other file of the plugin. An update to the plugin, or another plugin installed with its ID, isn't trusted until the user trusts it again, and a plugin under development needs trusting again after each build. Nothing is trusted until Settings has said which are, a moment after Tarkka starts, and trusting a plugin affects only servers that start after that.
 
 `Start`'s `permissions` lists each permission the manifest asks for, with `withheld` saying why it isn't granted, if it isn't, in sentences a server can show the user as they are, such as which switch to turn on.
 
@@ -119,18 +141,22 @@ A host whose plugin isn't granted `network` gets `NotAllowed` for every URL.
 
 ### Running the project's build
 
-Only a Gradle build can say all that it declares, as its files are programs. A plugin with the `build-tools` permission runs the worktree's Gradle wrapper with the `RunGradle` host call, giving it arguments and files of its own, such as an init script that writes what the build declares. The build's code is the project's, which a pull request can change, so it runs in [a sandbox of its own](sandbox.md), never the plugin's or Tarkka's process:
+Only a project's own build tool can say all that it declares, as Gradle's files are programs, and Maven's plugins are. A plugin with the `build-tools` permission runs the worktree's Gradle wrapper with the `RunGradle` host call, or its Maven with `RunMaven`, giving it arguments and files of its own, such as an init script that writes what the build declares, or a small project of its own for Maven to resolve. The build's code is the project's, which a pull request can change, so it runs in [a sandbox of its own](sandbox.md), never the plugin's or Tarkka's process:
 
-- It runs in a copy of the worktree, so it can't change the worktree. The copy has the files Git lists, not the ones it ignores, such as a `.env`, and has no `.git`. A sandboxed plugin host writes the copy, as Tarkka's own process would follow a link an earlier build left there.
-- Gradle's home is a folder of its own for each repository, so the build reads none of the user's Gradle settings or credentials, and downloads Gradle and the libraries itself the first time. It may read `~/.m2/repository`.
-- It runs on the newest JDK on this machine with long-term support that runs the Gradle its wrapper names, or else the newest that does, or `RunGradle` answers `NoJdk`. A build runs for at most 45 minutes, and stops with its server. A worktree's builds run one at a time.
+- It runs in a copy of the worktree, so it can't change the worktree. The copy has the files Git lists, not the ones it ignores, such as a `.env`, and has no `.git`. A link in the project is copied as the file it leads to, if Git lists that too, and otherwise left out. A sandboxed plugin host writes the copy, as Tarkka's own process would follow a link an earlier build left there.
+- Gradle's home is a folder of its own for each repository, so the build reads none of the user's Gradle settings or credentials, and downloads Gradle and the libraries itself the first time. It may read `~/.m2/repository`, unless the user turned that folder off for the plugin.
+- Maven's local repository is likewise a folder of its own for each repository. Maven reads the project's `.mvn`, but neither the user's `settings.xml` nor the one beside an installed Maven, as those may hold credentials. It looks for a library in `~/.m2/repository` first, if builds may read that, and copies it from there. It downloads nothing over plain HTTP, as Maven itself hasn't since 3.8.1. A worktree's Maven build waits for one of another worktree of its repository, as Maven can't share a local repository between processes.
+- It runs on the newest JDK on this machine with long-term support that runs the build tool's version, or else the newest that does. A call can name a JDK instead, as when the user chose one with a `jdk` option. When none runs the build tool, or the one named doesn't, the call answers `NoJdk`, saying which would. The build may read every JDK Tarkka finds, whether or not the user turned the plugin's `jdks` folder off, as it can't run without one. A build runs for at most 45 minutes, and stops with its server. A worktree's builds run one at a time.
 
-The plugin sees what a build made in two folders, which it can only read:
+A Maven build runs the version `.mvn/wrapper/maven-wrapper.properties` names: one on this machine if it's the same, or else downloaded, as [Downloading files](#downloading-files) says, whether or not the plugin has the `network` permission, and checked against the hash there if it gives one. A project that names none uses an installed Maven: `MAVEN_HOME`'s or `M2_HOME`'s, the one `mvn` on `PATH` belongs to, SDKMAN's or Scoop's, or one the user's own wrappers downloaded. Without either, `RunMaven` answers `NoMaven`. No build of either kind runs while it could read a password beside an installed Maven, which [sandbox.md](sandbox.md#what-each-one-may-reach) explains. Tarkka starts Maven with `java` itself, as `mvnw` needs a shell, and what runs is a copy no build can change.
+
+The plugin sees what a build made in three folders, which it can only read:
 
 | Folder | What's in it |
 |---|---|
 | `/build/worktree` | The worktree's own: `project`, the copy, `files`, those the plugin gave the last build, and `out`, for what builds write for the plugin |
 | `/build/gradle` | What the repository's worktrees share: `home`, which is Gradle's home, with the libraries it downloaded |
+| `/build/maven` | The same for Maven: `repository`, its local repository, with every library a build resolved |
 
 In the arguments, `{build}` stands for the path the build knows `/build/worktree` by. On this machine they're in `plugins/builds/<plugin>` in the cache folder, and go when their worktree or repository does.
 
@@ -144,7 +170,7 @@ Each server runs in a process of its own, a plugin host, which is Tarkka's own e
 
 Tarkka stops a server by killing its host, which ends a call in progress and every thread at once. It can happen at any time, as when the plugin is replaced or turned off, and the server isn't told first, so it saves an index as it goes. That's why there's a process: Wasmtime's own way of interrupting a plugin, a check at every loop and call, made the Java engine about 1.5 times slower. The host also ends when Tarkka does, as its input closes. A plugin that crashes its host or runs out of memory takes only that process with it.
 
-The host runs in a sandbox of its own, as language servers do, which can read only Tarkka's executable, the plugin's folder, the worktree and the folders lent to it, change only `/data` and the plugin's compiled modules, and reach no network. Wasmtime keeps a plugin to its folders, and the sandbox keeps the host to them too, should a plugin ever get out of Wasmtime. See [sandbox.md](sandbox.md).
+The host runs in a sandbox of its own, as language servers do, which can read only Tarkka's executable, the plugin's folder, the worktree and the folders lent to it, change only `/data`, `/worktree-data` and the plugin's compiled modules, and reach no network. Wasmtime keeps a plugin to its folders, and the sandbox keeps the host to them too, should a plugin ever get out of Wasmtime. See [sandbox.md](sandbox.md).
 
 Starting a host costs a process and, the first time, compiling the module. A call costs a trip through a pipe each way, which is small next to analysis.
 
@@ -153,6 +179,14 @@ Starting a host costs a process and, the first time, compiling the module. A cal
 A plugin built for `wasm32-wasip1-threads` can start threads, through `std::thread` or a pool such as rayon's, to index or check in parallel. Each thread is another instance of the module sharing its memory, so it runs at the speed of the plugin's other code. Every thread has the same folders, but a file one thread opens can't be used from another. WASI says there's one core, so a plugin sizes its pools by the `threads` its `Start` gives, which is the machine's cores. It can start four times that many threads, at least 16 and at most 256, past which starting another fails.
 
 When any of its threads traps, its host ends, and the server with it, with that thread's reason.
+
+### Files outside the worktree
+
+A definition can be in a file no worktree has, such as the source of a JDK's class. A `Location` names its file with a `FileRef`: `Worktree` has a path in the worktree, and `Supplied` a file the server supplies, by an `id`, a `name` such as `String.java`, and where it's `from`, such as `java.base, JDK 21`. Tarkka asks for the file's text with `SuppliedText` when the user goes there, and shows the reason when the server has none.
+
+Tarkka never reads `id` as a path. It gives it back as it was, so it can be anything the server can find the text by. It should name the same text for as long as Tarkka runs, or a file that's open would differ from what the server says about it. So when the text depends on the JDK, the `id` should too. `name` picks the file's syntax and icon, and only what's after its last `/` is shown.
+
+The file opens in a tab like any other, marked as not in the project, and only to read. The server gets `Open` with the same `FileRef`, and is asked for hover, definitions and semantic tokens in it. It isn't sent changes to it, and diagnostics can't be about it, as `PublishDiagnostics` names a path in the worktree. Only the server that supplied it is asked about it. When that server restarts, the file stays open and the new one gets `Open` for it, which it can refuse.
 
 ### Reading many files
 
@@ -177,8 +211,9 @@ The plugin's allocator decides how well threads scale. The default one in `wasm3
 - `plugin` finds plugins, unpacks them, downloads those that come with Tarkka and checks their manifests. Its `process` module starts a plugin host for each server and talks to it, and its `wasm` module, in the host, runs the module and its threads in a sandbox. Its `PluginServers` turns each language server into a `ServerProvider`, and a running one into a `LanguageSession`.
 - `lsp` offers the plugins' servers next to its own, and starts one through `PluginServers`.
 - `plugin`'s `folders` module finds the folders of each kind a manifest can ask for.
+- `plugin`'s `chosen` module turns what the user chose for a server's options into what the server is told, and lends the files and folders among it.
 - `plugin`'s `download` module downloads files for plugins, in Tarkka's own process.
-- `plugin`'s `gradle` module runs builds for plugins, and has the copies they run in made.
+- `plugin`'s `build` module runs Gradle and Maven builds for plugins, and has the copies they run in made.
 - `ui`'s `plugins` module makes the Plugins settings, which list rust-analyzer and tsgo as plugins too, has the backend find the plugins again when they or the settings change, and tells it which kinds of folder are off and which plugins are trusted.
 - `tarkka` says where plugins are, and runs as a plugin host when started with `--plugin-host`.
 
@@ -190,7 +225,7 @@ The plugin's allocator decides how well threads scale. The default one in `wasm3
 - **Running as administrator on Windows.** A sandbox Tarkka starts then isn't told which drive a path is on, which `wasmtime-wasi` asks for to list a folder or to make, rename or remove one, so a plugin can only read and write files, and Tarkka says so. `ListFiles` and `ReadFiles` still work, as Tarkka compares the paths of the volume's device instead. Patching `wasmtime-wasi` to fall back to `\\?\GLOBALROOT` paths, which do work there, or answering WASI's folder calls in Tarkka, would fix it.
 - **Settings.** Why a plugin didn't load is only in a notice, not on a page of its own.
 - **Downloads.** Settings doesn't say which hosts a plugin downloads from, nor does anything cap how much it downloads over time. A plugin can't download through a proxy, or from a repository inside the user's network.
-- **Other build tools.** A plugin can run only Gradle, and only through a wrapper at the top of the worktree, not `mvnw` or an installed `gradle`. A build that needs credentials, as for a company's own repository, or what Git ignores, fails.
+- **Other build tools.** A plugin can run Gradle only through a wrapper at the top of the worktree, not an installed `gradle`. Maven isn't given a `toolchains.xml`, so a build that asks for a toolchain fails, and one kept only on a company's own server can't be downloaded. A build that needs credentials, as for a company's own repository, or what Git ignores, fails.
 
 ## Converting Soopy Code's Java engine
 

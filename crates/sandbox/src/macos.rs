@@ -67,9 +67,12 @@ const NETWORK: &str = r#"(allow system-socket)
   (subpath "/private/var/db/mds"))
 "#;
 
-/// What a program that may listen needs, on the loopback interface alone.
-const LISTEN: &str = r#"(allow network-bind (local ip "localhost:*"))
-(allow network-inbound (local ip "localhost:*"))
+/// What a program that may listen needs. Other machines can connect to it too, which Seatbelt can't
+/// prevent: it checks a socket as it starts to listen, not who then connects, and its `localhost`
+/// is each of this machine's addresses, not only the loopback one. That gives a program little, as
+/// only one that reaches the internet is let listen, and it could connect to those machines itself.
+const LISTEN: &str = r#"(allow network-bind (local ip "*:*"))
+(allow network-inbound (local ip "*:*"))
 "#;
 
 /// Nothing takes long to set up here, so `_report` is never told anything.

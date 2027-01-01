@@ -119,7 +119,7 @@ impl Editor {
         let colors = &cx.theme().colors;
         let panes = self.shows_panes();
         // The three panes mark the result whatever the mode, since the sides say what changed.
-        let marks = panes || self.mode != Mode::Plain;
+        let marks = panes || self.shown_mode(cx) != Mode::Plain;
         let word = |kind: LineKind| kind.word_fill(colors);
         let display_line =
             |side, start, text: String, style: &TextStyle, marked: Option<&Range<usize>>| {

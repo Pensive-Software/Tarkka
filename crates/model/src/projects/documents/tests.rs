@@ -4,8 +4,11 @@ use gpui::TestAppContext;
 
 use super::*;
 use crate::{
-    GitBackend as _, Version,
-    fixtures::{self, FAKE_SERVER, FailingRead, FakeGit, FakeLanguageServers, LANGUAGE_SAMPLE},
+    GitBackend as _, ServerChoices, Version,
+    fixtures::{
+        self, FAKE_JAVA_SERVERS, FAKE_SERVER, FailingRead, FakeGit, FakeLanguageServers,
+        LANGUAGE_SAMPLE, SYNTAX_SAMPLE, TARKKA,
+    },
 };
 
 const COLORS: &str = "crates/theme/src/colors.rs";
@@ -278,4 +281,126 @@ async fn catalog_changes_reach_open_and_pending_documents(cx: &mut TestAppContex
     assert_eq!(after.language.language.as_str(), "rust");
     assert_eq!(after.text.stamp(), before.text.stamp());
     assert!(!after.same_input(&before));
+}
+
+/// Opens the file the sample Java server supplies, beside the sample Java file that names it.
+async fn open_supplied(
+    projects: &Entity<Projects>,
+    cx: &mut TestAppContext,
+) -> (Load<Opened>, FileKey, Load<Opened>) {
+    let java = open(projects, &uncommitted(SYNTAX_SAMPLE), cx).await;
+    cx.run_until_parked();
+    let document = java.document().unwrap().clone();
+    let answer = document.update(cx, |document, cx| {
+        let at = document.text().to_string().find("Object").unwrap();
+        document.definition(at, cx)
+    });
+    let (key, offset) = answer.await.unwrap();
+    assert_eq!(key.as_supplied(), Some(&fixtures::supplied_object()));
+    let supplied = open(projects, &key, cx).await;
+    cx.run_until_parked();
+    let text = text_of(&supplied, cx);
+    assert!(text[offset..].starts_with("Object {"));
+    (java, key, supplied)
+}
+
+fn text_of(opened: &Load<Opened>, cx: &mut TestAppContext) -> String {
+    let document = opened.document().unwrap();
+    document.read_with(cx, |document, _| document.text().to_string())
+}
+
+fn server_of(opened: &Load<Opened>, cx: &mut TestAppContext) -> Option<String> {
+    cx.run_until_parked();
+    let document = opened.document().unwrap();
+    document.read_with(cx, |document, _| {
+        document.language_server().map(str::to_owned)
+    })
+}
+
+#[gpui::test]
+async fn a_file_a_server_supplies_is_only_read_and_never_follows_git(cx: &mut TestAppContext) {
+    let projects = cx.new(|_| fixtures::trusting(Arc::default()));
+    projects.update(cx, |projects, cx| {
+        projects.set_language_servers(Arc::new(FakeLanguageServers), cx)
+    });
+    let (_java, key, supplied) = open_supplied(&projects, cx).await;
+    let before = text_of(&supplied, cx);
+    let document = supplied.document().unwrap().clone();
+    let hover = document.update(cx, |document, cx| {
+        assert!(!document.is_editable());
+        assert!(document.diff().changes.is_empty());
+        assert!(document.diagnostics().is_empty());
+        assert!(document.edit(0..0, "mine", cx).is_none());
+        document.save(cx);
+        document.revert(cx).detach();
+        let object = before.find("Object other").unwrap();
+        document.hover(object, cx)
+    });
+    let hover = hover.await.expect("its server says what a name in it is");
+    assert!(hover.markdown.contains("class Object"));
+
+    // Reading everything again, as after a checkout, leaves it alone.
+    projects.update(cx, |projects, cx| {
+        let root = Path::new(fixtures::TARKKA_ROOT);
+        projects.refresh_documents(root, |_| true, cx).detach();
+    });
+    cx.run_until_parked();
+    assert_eq!(text_of(&supplied, cx), before);
+    let notices = cx.update(Notices::global);
+    notices.read_with(cx, |notices, _| assert!(notices.held().is_empty()));
+
+    drop((supplied, document));
+    cx.run_until_parked();
+    assert!(!is_open(&projects, &key, cx));
+}
+
+#[gpui::test]
+async fn a_file_a_server_supplies_is_only_ever_in_that_server(cx: &mut TestAppContext) {
+    let projects = cx.new(|_| fixtures::trusting(Arc::default()));
+    projects.update(cx, |projects, cx| {
+        projects.set_language_servers(Arc::new(FakeLanguageServers), cx)
+    });
+    let (java, key, supplied) = open_supplied(&projects, cx).await;
+    let [first, second] = FAKE_JAVA_SERVERS;
+    assert_eq!(server_of(&supplied, cx).as_deref(), Some(first));
+    let choose = |server: Option<&str>, cx: &mut TestAppContext| {
+        let choices = ServerChoices {
+            servers: [("java".to_owned(), server.map(str::to_owned))].into(),
+            ..ServerChoices::default()
+        };
+        projects.update(cx, |projects, cx| {
+            projects.set_server_choices([(TARKKA, choices)], cx)
+        });
+    };
+    // Another server doesn't know it, so it's only text until its own runs again.
+    choose(Some(second), cx);
+    assert_eq!(server_of(&java, cx).as_deref(), Some(second));
+    assert_eq!(server_of(&supplied, cx), None);
+    choose(Some(first), cx);
+    assert_eq!(server_of(&supplied, cx).as_deref(), Some(first));
+
+    let before = text_of(&supplied, cx);
+    choose(None, cx);
+    assert_eq!(server_of(&supplied, cx), None);
+    // Reading everything again doesn't ask for it, which nothing would answer.
+    projects.update(cx, |projects, cx| {
+        let root = Path::new(fixtures::TARKKA_ROOT);
+        projects.refresh_documents(root, |_| true, cx).detach();
+    });
+    cx.run_until_parked();
+    assert_eq!(text_of(&supplied, cx), before);
+    let notices = cx.update(Notices::global);
+    notices.read_with(cx, |notices, _| assert!(notices.held().is_empty()));
+    drop(supplied);
+    cx.run_until_parked();
+    // Nothing has its text now.
+    let failed = open(&projects, &key, cx).await;
+    assert!(matches!(failed, Load::Failed(_)));
+    let notices = cx.update(Notices::global);
+    notices.read_with(cx, |notices, _| {
+        let [notice] = notices.held()[..] else {
+            panic!("it's reported once");
+        };
+        assert_eq!(notice.notice.title, "Couldn't open Object.java");
+    });
 }

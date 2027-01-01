@@ -240,6 +240,7 @@ fn element_name(key: &FileKey) -> String {
         Source::Uncommitted => format!("uncommitted-{path}"),
         Source::Commit(sha) => format!("{sha}-{path}"),
         Source::Between { from, to } => format!("{from}-{to}-{path}"),
+        Source::Supplied { server, file } => format!("{server}-{}", file.id),
     }
 }
 

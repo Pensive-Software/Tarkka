@@ -8,6 +8,7 @@ crate::language_server_contract!(keeps_the_contract, |check| {
         path: Path::new("src/main.rs"),
         text: SAMPLE,
         edited: &SAMPLE.replace("Hi", "Hello"),
+        library: Some((Path::new("src/Main.java"), "Object name;")),
     };
     check(&FakeLanguageServers, &sample);
 });

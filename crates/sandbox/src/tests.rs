@@ -22,6 +22,20 @@ fn probe() {
             "read" => fs::read(target).is_ok(),
             "see" => Path::new(target).exists(),
             "write" => fs::write(target, "written").is_ok(),
+            // With what it takes to run code of its own in that process.
+            #[cfg(windows)]
+            "control" => {
+                use windows_sys::Win32::{Foundation::CloseHandle, System::Threading as threading};
+
+                let access = threading::PROCESS_CREATE_THREAD
+                    | threading::PROCESS_VM_OPERATION
+                    | threading::PROCESS_VM_WRITE;
+                // SAFETY: a plain call, whose handle, if it gives one, is closed here.
+                unsafe {
+                    let process = threading::OpenProcess(access, 0, target.parse().unwrap());
+                    !process.is_null() && CloseHandle(process) != 0
+                }
+            }
             // Windows drops a sandbox's packets rather than refuse them, so this doesn't wait
             // for the system's own timeout.
             "connect" => std::net::TcpStream::connect_timeout(
@@ -71,6 +85,16 @@ fn probe() {
                     unsafe { libc::syscall(libc::SYS_keyctl, GET_KEYRING_ID, SESSION_KEYRING, 0) };
                 asked >= 0 || std::io::Error::last_os_error().raw_os_error() != Some(libc::EACCES)
             }
+            // As the filter refuses it, rather than as the kernel does for a group's leader.
+            #[cfg(target_os = "linux")]
+            "leave" => {
+                // SAFETY: plain calls, which change only this process's group.
+                let left = match target {
+                    "session" => unsafe { libc::setsid() },
+                    _ => unsafe { libc::setpgid(0, 0) },
+                };
+                left >= 0 || std::io::Error::last_os_error().raw_os_error() != Some(libc::EACCES)
+            }
             // Waits until Tarkka closes its input, or kills it.
             "wait" => std::io::stdin().read_to_end(&mut Vec::new()).is_ok(),
             _ => panic!("no step called {what}"),
@@ -89,7 +113,12 @@ fn run_probe(policy: Policy, steps: &[String]) -> Vec<String> {
 
 /// [`run_probe`], telling `report` how far setting up the sandbox has got.
 fn run_probe_reporting(policy: Policy, steps: &[String], report: Report<'_>) -> Vec<String> {
-    let mut command = Command::new(std::env::current_exe().unwrap(), policy);
+    let command = Command::new(std::env::current_exe().unwrap(), policy);
+    probe_with(command, steps, report)
+}
+
+/// [`run_probe_reporting`], with `command`, which runs this executable.
+fn probe_with(mut command: Command, steps: &[String], report: Report<'_>) -> Vec<String> {
     command
         .args(["tests::probe", "--exact", "--nocapture", "--test-threads=1"])
         .env(PROBE, steps.join("|"));
@@ -178,20 +207,24 @@ fn a_sandboxed_program_keeps_only_the_variables_it_needs_and_those_it_is_given()
         ("REMOVED", "gone"),
     ]
     .map(|(key, value)| (OsString::from(key), OsString::from(value)));
-    let keys = |network: bool| {
+    let keys = |network: bool, settings: bool| {
         let policy = Policy {
             network,
             ..Policy::default()
         };
         let mut command = Command::new("program", policy);
         command.env("GIVEN", "here").env_remove("PATH");
+        if !settings {
+            command.without_network_settings();
+        }
         (command.environment_from(inherited.clone()).into_iter())
             .map(|(key, _)| key.into_string().unwrap())
             .collect::<Vec<_>>()
     };
-    assert_eq!(keys(false), ["GIVEN", "LC_ALL"]);
+    assert_eq!(keys(false, true), ["GIVEN", "LC_ALL"]);
+    assert_eq!(keys(true, false), ["GIVEN", "LC_ALL"]);
     assert_eq!(
-        keys(true),
+        keys(true, true),
         [
             "CARGO_REGISTRIES_MIRROR_INDEX",
             "GIVEN",
@@ -340,6 +373,36 @@ fn a_killed_program_ends() {
     assert!(!child.wait().unwrap().success());
 }
 
+/// Why sandboxes that are given different things have different names.
+#[cfg(windows)]
+#[test]
+fn a_sandboxed_program_controls_only_those_in_a_sandbox_of_its_name() {
+    let policy = |name: &str| Policy {
+        name: name.into(),
+        ..Policy::default()
+    };
+    let mut command = Command::new(
+        std::env::current_exe().unwrap(),
+        policy("tarkka-sandbox-test"),
+    );
+    command
+        .args(["tests::probe", "--exact", "--nocapture", "--test-threads=1"])
+        .env(PROBE, "wait -");
+    let mut child = command.spawn().unwrap();
+    // Its input stays open, so it's there until it's killed.
+    let _input = child.stdin.take();
+    let steps = [format!("control {}", child.id())];
+    assert_eq!(
+        run_probe(policy("tarkka-sandbox-test"), &steps),
+        ["control worked"]
+    );
+    assert_eq!(
+        run_probe(policy("tarkka-sandbox-test.other"), &steps),
+        ["control refused"]
+    );
+    child.kill().unwrap();
+}
+
 #[test]
 fn a_sandboxed_program_that_may_listen_takes_connections_from_this_machine() {
     let policy = Policy {
@@ -349,7 +412,14 @@ fn a_sandboxed_program_that_may_listen_takes_connections_from_this_machine() {
         ..Policy::default()
     };
     let steps = ["listen 127.0.0.1:0".to_owned()];
-    assert_eq!(run_probe(policy, &steps), ["listen worked"]);
+    assert_eq!(run_probe(policy.clone(), &steps), ["listen worked"]);
+    if cfg!(target_os = "macos") {
+        let policy = Policy {
+            listen: false,
+            ..policy
+        };
+        assert_eq!(run_probe(policy, &steps), ["listen refused"]);
+    }
 }
 
 #[test]
@@ -419,6 +489,28 @@ fn a_sandboxed_program_makes_stream_socket_pairs_but_not_datagram_ones_nor_reach
     }
 }
 
+/// As Gradle's own process does on Linux, which then wouldn't stop with the build.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_program_kept_in_its_group_cannot_leave_it() {
+    let steps = ["leave session".to_owned(), "leave group".to_owned()];
+    let policy = Policy {
+        name: "tarkka-sandbox-test".into(),
+        network: true,
+        ..Policy::default()
+    };
+    assert_eq!(
+        run_probe(policy.clone(), &steps),
+        ["leave worked", "leave worked"]
+    );
+    let mut command = Command::new(std::env::current_exe().unwrap(), policy);
+    command.stay_in_group();
+    assert_eq!(
+        probe_with(command, &steps, &|_| {}),
+        ["leave refused", "leave refused"]
+    );
+}
+
 /// As downloading crates needs. The name has to be looked up through the system's settings, so
 /// this reaches the internet.
 #[cfg(not(windows))]
@@ -431,6 +523,20 @@ fn a_sandbox_with_network_looks_up_names() {
     };
     let steps = ["lookup index.crates.io:443".to_owned()];
     assert_eq!(run_probe(policy, &steps), ["lookup worked"]);
+}
+
+#[test]
+fn any_sandbox_reads_the_systems_files_where_it_cannot_be_kept_from_them() {
+    let folder = tempfile::tempdir().unwrap();
+    let own = folder.path().join("settings.xml");
+    fs::write(&own, "").unwrap();
+    assert!(!reads_anyway(&own));
+    let system = if cfg!(windows) {
+        r"C:\Windows\System32\drivers\etc\hosts"
+    } else {
+        "/etc/hosts"
+    };
+    assert_eq!(reads_anyway(Path::new(system)), !cfg!(target_os = "macos"));
 }
 
 /// Such as Cargo settings above a worktree with a secret in them, which Cargo would stop at if it

@@ -76,8 +76,46 @@ fn run(
 /// A window on tarkka with Settings open on Plugins, which lists the sample plugin, with
 /// `settings` loaded.
 fn plugins(settings: &str, window: &mut Window, cx: &mut App) -> AnyView {
+    plugins_from(plugins::SamplePlugins::default(), settings, window, cx)
+}
+
+/// Settings open on what the user can choose for the sample plugin's server, with `chosen` in its
+/// table, and the field to add to its classpath open when `adding`.
+fn options(chosen: &str, adding: bool, window: &mut Window, cx: &mut App) -> AnyView {
+    let sample = plugins::SamplePlugins::with_options();
+    let settings = format!("[plugins.soopy-java.servers.soopy-java]\n{chosen}");
+    let view = plugins_from(sample, &settings, window, cx);
+    let tarkka = view.clone().downcast::<Tarkka>().ok();
+    let settings = tarkka.and_then(|tarkka| tarkka.read(cx).settings_view());
+    if let Some(settings) = settings {
+        settings.update(cx, |settings, cx| {
+            let (key, scope) = (SERVER_CLASSPATH, Scope::Everywhere);
+            settings.jump_to_place(Place::Setting { key, scope }, cx);
+            if let Some(setting) = cx.global::<Settings>().find(key).filter(|_| adding) {
+                settings.open_field(setting, scope, window, cx);
+            }
+        });
+    }
+    view
+}
+
+/// Something for each of the sample plugin's options.
+const CHOSEN: &str = r#"jdk = "/usr/lib/jvm/java-21-openjdk"
+excluded = ["generated", "node_modules"]
+classpath = ["libs/annotations.jar", "/home/sam/src/clients/northwind/tooling/out/production/classes"]
+"#;
+
+/// The setting for the sample plugin's option that lends files.
+const SERVER_CLASSPATH: &str = "plugins.soopy-java.servers.soopy-java.classpath";
+
+fn plugins_from(
+    sample: plugins::SamplePlugins,
+    settings: &str,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
     // Before the window declares the sample servers'.
-    plugins::declare_settings(Arc::new(plugins::SamplePlugins::default()), cx);
+    plugins::declare_settings(Arc::new(sample), cx);
     let view = mock_window::tarkka(Some(TARKKA), window, cx);
     Settings::load(settings, cx);
     view.update(cx, |tarkka, cx| {
@@ -223,6 +261,12 @@ pub(crate) fn mocks() -> Vec<Mock> {
             )
         }),
         mock_window::mock("settings", "plugins", |w, cx| plugins("", w, cx)),
+        mock_window::mock("settings", "plugins_options", |w, cx| {
+            options("", false, w, cx)
+        }),
+        mock_window::mock("settings", "plugins_options_chosen", |w, cx| {
+            options(CHOSEN, true, w, cx)
+        }),
         mock_window::mock("settings", "plugins_folder_off", |w, cx| {
             plugins(
                 "[plugins.soopy-java.folders]\nmaven-repository = false\n",

@@ -19,8 +19,12 @@ use std::{
     sync::Arc,
 };
 
-use anyhow::Result;
-use futures::{StreamExt as _, channel::mpsc};
+use anyhow::{Result, anyhow};
+use futures::{
+    FutureExt as _, StreamExt as _,
+    channel::mpsc,
+    future::{self, BoxFuture},
+};
 use gpui::{Context, Entity, Task, WeakEntity};
 use language::{Capability, ProviderRegistration, Registry};
 
@@ -28,6 +32,7 @@ use super::{ProjectId, Projects, Trust};
 use crate::{
     Backend, Document, LanguageGroup, LanguageServerBackend, LanguageSession, Notice, Notices,
     Origin, ProgressUpdate, ServerOptions, ServerProgress, ServerProvider, Severity, Started,
+    SuppliedFile,
 };
 
 pub(super) struct LanguageServers {
@@ -231,9 +236,9 @@ impl Projects {
             .map(|option| {
                 let value = chosen
                     .and_then(|chosen| chosen.get(&option.key))
-                    .filter(|value| option.choices.iter().any(|(offered, _)| offered == *value))
-                    .map_or(option.default_value(), String::as_str);
-                (option.key.clone(), value.to_owned())
+                    .filter(|value| option.accepts(value));
+                let value = value.cloned().unwrap_or_else(|| option.default_value());
+                (option.key.clone(), value)
             })
             .collect()
     }
@@ -337,6 +342,33 @@ impl Projects {
             Some(Slot::Failed) => {}
             // Never started, or stopped without telling yet.
             Some(Slot::Running { .. }) | None => self.start_language_server(key, document, cx),
+        }
+    }
+
+    /// The text of `file`, which `server` supplies, by provider ID, from the one running for
+    /// `worktree`.
+    pub(super) fn supplied_text(
+        &self,
+        worktree: &Path,
+        server: &str,
+        file: &SuppliedFile,
+    ) -> BoxFuture<'static, Result<String>> {
+        let servers = self.language_servers.as_ref();
+        let slot = servers.and_then(|servers| {
+            let key = (worktree.to_path_buf(), server.to_owned());
+            servers.sessions.get(&key)
+        });
+        match slot {
+            Some(Slot::Running { session, .. }) if session.is_running() => {
+                session.supplied_text(file)
+            }
+            _ => {
+                let mut providers = servers.iter().flat_map(|servers| &servers.providers);
+                let known = providers.find(|known| known.id == server);
+                let label = known.map_or(server, |known| known.label.as_str());
+                let why = anyhow!("{label} has its text, and isn't running");
+                future::ready(Err(why)).boxed()
+            }
         }
     }
 
@@ -638,8 +670,6 @@ impl Projects {
         provider: &str,
         progress: ServerProgress,
     ) {
-        use futures::FutureExt as _;
-
         let backend: Arc<dyn LanguageServerBackend> =
             Arc::new(crate::fixtures::FakeLanguageServers);
         let servers = self

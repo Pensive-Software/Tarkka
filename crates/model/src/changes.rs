@@ -4,10 +4,13 @@
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
+    sync::Arc,
     time::SystemTime,
 };
 
 use gpui::SharedString;
+
+use crate::SuppliedFile;
 
 /// How a file changed, as Git's status letters say it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -168,13 +171,20 @@ pub enum Source {
         from: SharedString,
         to: SharedString,
     },
+    /// None of the worktree's own: `file` is one the language server `server`, by provider ID,
+    /// supplies. It's only to read, and Git and the disk know nothing of it.
+    Supplied {
+        server: SharedString,
+        file: Arc<SuppliedFile>,
+    },
 }
 
 impl Source {
-    /// The commit its new text is in. `None` for uncommitted files, which are on disk.
+    /// The commit its new text is in. `None` for uncommitted files, which are on disk, and for one
+    /// a language server supplies.
     pub fn commit(&self) -> Option<&SharedString> {
         match self {
-            Source::Uncommitted => None,
+            Source::Uncommitted | Source::Supplied { .. } => None,
             Source::Commit(sha) | Source::Between { to: sha, .. } => Some(sha),
         }
     }
@@ -184,7 +194,29 @@ impl Source {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct FileKey {
     pub source: Source,
+    /// Relative to the worktree, or only the name of one a language server supplies.
     pub path: PathBuf,
+}
+
+impl FileKey {
+    /// The file `file` that the language server `server` supplies.
+    pub fn supplied(server: SharedString, file: SuppliedFile) -> Self {
+        Self {
+            path: PathBuf::from(file.name.as_ref()),
+            source: Source::Supplied {
+                server,
+                file: Arc::new(file),
+            },
+        }
+    }
+
+    /// The file, when a language server supplies it.
+    pub fn as_supplied(&self) -> Option<&SuppliedFile> {
+        match &self.source {
+            Source::Supplied { file, .. } => Some(file),
+            Source::Uncommitted | Source::Commit(_) | Source::Between { .. } => None,
+        }
+    }
 }
 
 /// A commit as it's listed. What it changes is read once it's opened, with

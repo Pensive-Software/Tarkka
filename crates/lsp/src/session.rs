@@ -784,10 +784,7 @@ impl Inner {
             Some(open) => open.latest().rope().clone(),
             None => Rope::from_str(&std::fs::read_to_string(uri::path(target)?).ok()?),
         };
-        Some(Definition {
-            path,
-            offset: protocol::offset(&rope, position)?,
-        })
+        Some(Definition::at(path, protocol::offset(&rope, position)?))
     }
 
     fn initialized(&self, state: &mut State, message: Value) {

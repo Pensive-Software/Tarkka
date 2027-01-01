@@ -44,7 +44,7 @@ impl Editor {
             .enabled(editable)
             .keys(shortcut(&Paste, cx));
         let mut items = vec![(cut, Item::Cut), (copy, Item::Copy), (paste, Item::Paste)];
-        if self.blame.source.is_some() {
+        if self.can_blame(cx) {
             items.push((blame_action(self.scope, cx), Item::Blame));
         }
         items

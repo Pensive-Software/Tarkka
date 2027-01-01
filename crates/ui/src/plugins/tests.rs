@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 
 use gpui::TestAppContext;
+use model::OptionValue;
 use model::fixtures::{FAKE_JAVA_SERVERS, FakeLanguageServers};
 
 use super::*;
@@ -202,6 +203,43 @@ fn a_failed_download_is_tried_again_and_said_once(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_projects_options_are_its_own_and_reach_its_servers(cx: &mut TestAppContext) {
+    started(SamplePlugins::with_options(), "", cx);
+    let chosen = |scope, cx: &mut TestAppContext| {
+        cx.read(|cx| {
+            let choices = cx.global::<Plugins>().pages.server_choices(scope, cx);
+            choices.options[SamplePlugins::ID].clone()
+        })
+    };
+    let text = |value: &str| OptionValue::Text(value.into());
+    let list = |of: &[&str]| OptionValue::List(of.iter().map(|&it| it.to_owned()).collect());
+    let expected = |jdk, excluded: &[&str], classpath: &[&str]| {
+        model::ServerOptions::from([
+            ("jdk".to_owned(), text(jdk)),
+            ("excluded".to_owned(), list(excluded)),
+            ("classpath".to_owned(), list(classpath)),
+        ])
+    };
+    let project = Scope::Project(model::ProjectId(1));
+    assert_eq!(chosen(project, cx), expected("", &[], &[]));
+    let source = "[plugins.soopy-java.servers.soopy-java]\nexcluded = ['generated']\n";
+    cx.update(|cx| assert_eq!(Settings::load(source, cx), Vec::<String>::new()));
+    let own = "[plugins.soopy-java.servers.soopy-java]\n\
+               jdk = '/opt/jdk-26'\nexcluded = []\nclasspath = ['libs/a.jar']\n";
+    let problems = cx.update(|cx| Settings::load_project(model::ProjectId(1), own, cx));
+    // Even a JDK that isn't on this machine now.
+    assert_eq!(problems, Vec::<String>::new());
+    assert_eq!(
+        chosen(project, cx),
+        expected("/opt/jdk-26", &[], &["libs/a.jar"])
+    );
+    assert_eq!(
+        chosen(Scope::Everywhere, cx),
+        expected("", &["generated"], &[])
+    );
+}
+
+#[gpui::test]
 fn languages_with_two_servers_on_have_a_choice(cx: &mut TestAppContext) {
     started(FakeLanguageServers, "", cx);
     let [jdtls, java_next] = FAKE_JAVA_SERVERS;
@@ -220,7 +258,10 @@ fn languages_with_two_servers_on_have_a_choice(cx: &mut TestAppContext) {
     });
     let chosen = choices(cx);
     assert_eq!(chosen.servers["java"].as_deref(), Some(java_next));
-    assert_eq!(chosen.options[java_next]["indexing"], "full");
+    assert_eq!(
+        chosen.options[java_next]["indexing"],
+        model::OptionValue::Text("full".into())
+    );
 
     cx.update(|cx| Settings::load(&format!("plugins.{jdtls}.enabled = false\n"), cx));
     assert!(!listed(Scope::Everywhere, cx).contains(&choice));

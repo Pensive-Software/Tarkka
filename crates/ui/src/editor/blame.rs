@@ -76,9 +76,16 @@ impl Editor {
         document.is_some_and(|document| blame_failed(document.read(cx)))
     }
 
+    /// A file a language server supplies is in no commit, so it has no blame.
+    pub(super) fn can_blame(&self, cx: &App) -> bool {
+        let document = self.document.as_ref().map(|document| document.read(cx));
+        let supplied = document.is_some_and(|document| document.key().as_supplied().is_some());
+        self.blame.source.is_some() && !supplied
+    }
+
     /// The column takes room from the lines, which then wrap elsewhere.
     pub(super) fn follow_blame(&mut self, cx: &mut Context<Self>) {
-        let shows = self.blame.source.is_some()
+        let shows = self.can_blame(cx)
             && shows_blame(self.scope, cx)
             && !self.shows_panes()
             && !self.blame_failed(cx);

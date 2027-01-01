@@ -71,7 +71,7 @@ pub(crate) fn command(
         .spawn(move || clean(&cleaned))
         .ok();
     let mut policy = Policy {
-        name: kind.program().into(),
+        name: sandbox_name(kind, &repository),
         read: vec![worktree.to_path_buf(), command.folder.clone()],
         write: Vec::new(),
         state: Some(state),
@@ -105,6 +105,14 @@ pub(crate) fn command(
         command: sandboxed,
         lockfile,
     })
+}
+
+/// What the sandbox of `kind` is called for `repository`. On Windows, programs in sandboxes of one
+/// name can take each other over, so another repository's build scripts, which could then read
+/// this one's worktree, are in one of another name. Worktrees of one repository share theirs, as
+/// they do its Cargo home.
+pub(crate) fn sandbox_name(kind: ServerKind, repository: &Path) -> String {
+    format!("{}.{}", kind.program(), path_key(repository))
 }
 
 /// Lets rust-analyzer, with its folders in `own`, and those for the repository in `shared`, run

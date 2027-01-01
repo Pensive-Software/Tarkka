@@ -122,6 +122,19 @@ fn the_home_and_folders_of_credentials_are_never_lent() {
     assert!(refused(&home.join(".config/gcloud/x")));
     assert!(!refused(&home.join(".m2/repository")));
     assert!(!refused(&home.join(".config/other")));
+    // Nor a folder that holds one, or the settings beside Maven's repository.
+    fs::create_dir_all(home.join(".gradle/caches/modules-2")).unwrap();
+    assert!(refused(&home.join(".config")));
+    assert!(refused(&home.join(".m2")));
+    assert!(refused(&home.join(".gradle")));
+    assert!(!refused(&home.join(".gradle/caches/modules-2")));
+    // A dotfiles repository can hold the folder itself.
+    let kept = home.join("dotfiles/kube");
+    fs::create_dir_all(&kept).unwrap();
+    sandbox::link_folder(&home.join(".kube"), &kept).unwrap();
+    assert!(refused(&home.join(".kube")));
+    assert!(refused(&kept));
+    assert!(refused(&home.join("dotfiles")));
     // Even when it's where a JDK is said to be.
     let ssh = home.join(".ssh/jdk");
     make_jdk(&ssh);

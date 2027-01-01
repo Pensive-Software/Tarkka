@@ -8,14 +8,15 @@
 //! environment, so a plugin can't reach past what it was given.
 
 mod archive;
+mod build;
 pub mod bundled;
 pub mod cache;
+mod chosen;
 mod download;
 mod files;
 #[cfg(any(test, feature = "fixtures"))]
 pub mod fixtures;
 mod folders;
-mod gradle;
 pub mod install;
 mod language;
 mod manifest;
@@ -32,11 +33,11 @@ use anyhow::{Context as _, Result, bail};
 use install::{Held, LOCK_WAIT, named_by_hash, once_held, prune};
 use sha2::{Digest as _, Sha256};
 
+pub use build::ListFiles;
 pub use download::{Fetch, Https};
-pub use gradle::ListFiles;
 pub use language::PluginServers;
 pub use manifest::{
-    Choice, FolderKind, FolderRequest, Group, LanguageServer, Manifest, PermissionKind,
+    Choice, FolderKind, FolderRequest, Group, LanguageServer, Manifest, OptionKind, PermissionKind,
     PermissionRequest, ServerOption,
 };
 pub use process::{HOST_FLAG, HostCommand, run_host};
@@ -57,7 +58,7 @@ pub struct Plugin {
     pub manifest: Manifest,
     /// Changes whenever any of its files do, so a server knows when it's running an old one.
     pub revision: String,
-    /// A hash of its manifest and modules, which the user's trust in it is for, so another
+    /// A hash of its manifest and every file with it, which the user's trust in it is for, so another
     /// plugin installed later with the same ID, or a changed one, isn't trusted for it.
     pub fingerprint: String,
     /// Whether it's one that comes with Tarkka, matching its pin. What it asks for is accepted
@@ -75,7 +76,7 @@ impl Plugin {
             .with_context(|| format!("Couldn't read {}", path.display()))?;
         let manifest =
             Manifest::parse(&text).with_context(|| format!("{} isn't valid", path.display()))?;
-        let fingerprint = fingerprint(folder, &text, &manifest);
+        let fingerprint = fingerprint(folder, &text);
         Ok(Self {
             folder: folder.to_path_buf(),
             manifest,
@@ -153,18 +154,20 @@ fn is_whole(folder: &Path) -> bool {
     check_whole(folder).is_ok()
 }
 
-/// A hash of `manifest`, whose text is `text`, and of each module it names in `folder`, as hex.
-fn fingerprint(folder: &Path, text: &str, manifest: &Manifest) -> String {
+/// A hash of the manifest's `text` and of every file in `folder`, as hex. A module does what the
+/// files beside it say, such as a script it has a build run.
+fn fingerprint(folder: &Path, text: &str) -> String {
     let mut hash = Sha256::new();
     let mut add = |bytes: &[u8]| {
         hash.update((bytes.len() as u64).to_le_bytes());
         hash.update(bytes);
     };
     add(text.as_bytes());
-    for server in &manifest.language_servers {
-        add(server.module.as_os_str().as_encoded_bytes());
-        // One that can't be read is hashed as nothing, and won't run anyway.
-        add(&fs::read(folder.join(&server.module)).unwrap_or_default());
+    for (path, _) in files_in(folder) {
+        let name = path.strip_prefix(folder).unwrap_or(&path);
+        add(name.as_os_str().as_encoded_bytes());
+        // One that can't be read is hashed as nothing, as the plugin can't read it either.
+        add(install::sha256(&path).unwrap_or_default().as_bytes());
     }
     hash.finalize()[..16]
         .iter()
@@ -245,6 +248,14 @@ pub fn discover(folder: &Path, cache: Option<&Path>) -> Discovered {
 /// Changes when any file in `folder` does, going by their sizes and times, so nothing large is
 /// read each time.
 fn revision(folder: &Path) -> String {
+    let files: Vec<_> = (files_in(folder).into_iter())
+        .map(|(path, found)| (path, found.len(), found.modified().ok()))
+        .collect();
+    format!("{:x}", Sha256::digest(format!("{files:?}")))
+}
+
+/// Every file in `folder`, and in the folders in it, sorted by path.
+fn files_in(folder: &Path) -> Vec<(PathBuf, fs::Metadata)> {
     let mut files = Vec::new();
     let mut folders = vec![folder.to_path_buf()];
     while let Some(folder) = folders.pop() {
@@ -256,12 +267,12 @@ fn revision(folder: &Path) -> String {
             if metadata.is_dir() {
                 folders.push(entry.path());
             } else {
-                files.push((entry.path(), metadata.len(), metadata.modified().ok()));
+                files.push((entry.path(), metadata));
             }
         }
     }
-    files.sort();
-    format!("{:x}", Sha256::digest(format!("{files:?}")))
+    files.sort_by(|(a, _), (b, _)| a.cmp(b));
+    files
 }
 
 #[cfg(test)]

@@ -11,6 +11,7 @@ use gpui::{AppContext as _, TestAppContext};
 use text::TextSnapshot;
 
 use super::*;
+use crate::OptionValue;
 use crate::{
     FileEvent, FileKey, ProgressSender, SessionFile, SetupProgress, Source, Starting,
     fixtures::{
@@ -329,7 +330,8 @@ async fn a_projects_choices_move_its_documents_between_servers(cx: &mut TestAppC
         })
     };
     let [jdtls, java_next] = FAKE_JAVA_SERVERS;
-    let indexing = |value: &str| ServerOptions::from([("indexing".into(), value.into())]);
+    let indexing =
+        |value: &str| ServerOptions::from([("indexing".into(), OptionValue::Text(value.into()))]);
     let choose = |server: Option<&str>, value: &str, cx: &mut TestAppContext| {
         let choices = ServerChoices {
             servers: HashMap::from([("java".into(), server.map(str::to_owned))]),
@@ -389,7 +391,7 @@ async fn a_start_chosen_away_from_while_starting_leaves_the_one_after_it_alone(
             servers: HashMap::from([("java".into(), Some(java_next.into()))]),
             options: HashMap::from([(
                 java_next.into(),
-                ServerOptions::from([("indexing".into(), indexing.into())]),
+                ServerOptions::from([("indexing".into(), OptionValue::Text(indexing.into()))]),
             )]),
             ..ServerChoices::default()
         };

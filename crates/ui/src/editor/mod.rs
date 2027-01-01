@@ -387,6 +387,15 @@ impl Editor {
         }
     }
 
+    /// How the file shows: a language server's has no changes to show, so it's always plain.
+    fn shown_mode(&self, cx: &App) -> Mode {
+        let document = self.document.as_ref().map(|document| document.read(cx));
+        match document.and_then(|document| document.key().as_supplied()) {
+            Some(_) => Mode::Plain,
+            None => self.laid_out_as(),
+        }
+    }
+
     fn text<'a>(&self, cx: &'a App) -> Option<&'a Rope> {
         Some(self.document.as_ref()?.read(cx).text())
     }
@@ -432,7 +441,7 @@ impl Editor {
                 rows(
                     document.diff(),
                     document.line_count(),
-                    self.laid_out_as(),
+                    self.shown_mode(cx),
                     &revealed,
                     Some(cursor),
                     sided.as_ref().map_or(&[], |sided| &sided.conflicts),

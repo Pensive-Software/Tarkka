@@ -1,6 +1,7 @@
 //! The settings view: a rail of categories, the current category's pages, and that category's
 //! settings in a scroll the list follows down to the setting, with a search across every category.
 
+mod lists;
 #[cfg(feature = "mocks")]
 mod mocks;
 mod outline;
@@ -43,7 +44,7 @@ use crate::{
     view_callback,
 };
 
-actions!(settings_view, [Dismiss, FocusSearch]);
+actions!(settings_view, [Dismiss, FocusSearch, AddEntry, CloseField]);
 
 const CONTEXT: &str = "SettingsView";
 /// A page or a setting becomes current once its top crosses this far below the top of the page.
@@ -66,6 +67,8 @@ pub(crate) fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         key_binding("escape", Dismiss, Some(CONTEXT), cx),
         key_binding("/", FocusSearch, Some("SettingsView && !TextInput"), cx),
+        key_binding("enter", AddEntry, Some(lists::CONTEXT), cx),
+        key_binding("escape", CloseField, Some(lists::CONTEXT), cx),
     ]);
 }
 
@@ -155,6 +158,9 @@ pub(crate) struct SettingsView {
     /// Sliding a configuration moved from one kind's table into the other's, and asking the
     /// window for trust when a table wants it.
     _run_tables: Vec<Subscription>,
+    projects: Entity<Projects>,
+    /// The field open to add to a setting that holds a list.
+    adding: Option<lists::Adding>,
     search: Entity<TextInput>,
     /// The menu of the setting dropdown that's open, by the setting's key.
     menus: Popover<&'static str>,
@@ -266,6 +272,8 @@ impl SettingsView {
             run_configs,
             _run_tables: run_tables,
             project,
+            projects,
+            adding: None,
             search,
             menus: Popover::default(),
             scroll: SmoothScroll::new(),
@@ -888,6 +896,7 @@ impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let outline = self.outline(cx);
         self.track(window, cx);
+        self.track_field(window, cx);
         self.show_pending(window, cx);
         let query = self.query(cx);
         let hits = (!query.is_empty()).then(|| search(&outline, &query, self.home()));
@@ -923,6 +932,8 @@ impl Render for SettingsView {
             .on_action(cx.listener(Self::dismiss))
             .on_action(popover::close_on_escape(cx))
             .on_action(cx.listener(Self::focus_search))
+            .on_action(cx.listener(Self::add_entry))
+            .on_action(cx.listener(Self::close_field))
             .flex()
             .flex_1()
             .min_h_0()

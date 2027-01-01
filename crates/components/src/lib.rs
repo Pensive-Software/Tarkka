@@ -32,6 +32,7 @@ mod copy_button;
 mod dialog;
 mod diff;
 mod diff_stat;
+mod entry_list;
 mod error_text;
 mod fade_text;
 mod file_icon;
@@ -149,6 +150,7 @@ pub use context_menu::ContextMenu;
 pub use copy_button::CopyButton;
 pub use diff::{DiffRow, LineKind, Picked};
 pub use diff_stat::DiffStat;
+pub use entry_list::EntryList;
 pub use fade_text::{FadeText, fade_cut};
 pub use file_icon::FileIcon;
 pub use file_preview::{FilePreview, Picture, Preview, file_size};
@@ -280,6 +282,7 @@ pub fn mocks() -> Vec<mock::Mock> {
         context_menu::mocks(),
         action_menu::mocks(),
         icon::mocks(),
+        entry_list::mocks(),
         file_icon::mocks(),
         file_preview::mocks(),
         avatar::mocks(),

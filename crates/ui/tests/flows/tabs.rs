@@ -55,6 +55,47 @@ fn a_file_a_page_has_open_joins_its_language_server_in_a_tab(cx: &mut TestAppCon
 }
 
 #[gpui::test]
+fn a_definition_in_a_library_opens_only_to_read_and_apart_from_the_project(
+    cx: &mut TestAppContext,
+) {
+    let mut app = App::new(cx).with_language_servers();
+    app.user_settings("editor.save = \"manual\"\n");
+    app.outside_tarkka(|git| {
+        let root = Path::new(TARKKA_ROOT);
+        let text = b"Object first;\n";
+        git.write_file(root, Path::new("First.java"), text).unwrap();
+    });
+    let mut window = app.open_editor(TARKKA, "First.java");
+    window.follow_inside("editor:First.java", 80., 10.);
+    assert!(window.shows_file("Object.java"));
+    assert!(window.shows("tag:Not in the project"));
+
+    window.type_text("mine");
+    window.right_click("tab:Object.java");
+    assert!(window.shows("menu-item:Close"));
+    assert!(!window.shows("menu-item:Copy path"));
+    window.press(Key::Dismiss);
+    // Nothing of the project's is called that.
+    window.press(Key::FilterFiles);
+    window.type_text("Object.java");
+    assert!(!window.shows("row:Object.java"));
+
+    // Changes that are read again leave it open, and with nothing typed in it, it closes unasked.
+    window.deactivate();
+    window.activate();
+    assert!(window.shows_file("Object.java"));
+    window.middle_click("tab:Object.java");
+    assert!(!window.shows("button:Save"));
+    assert!(window.shows_file("First.java"));
+    assert_eq!(app.file(TARKKA_ROOT, "First.java"), "Object first;\n");
+    // The project's own file takes the typing, so closing it asks.
+    window.click("content");
+    window.type_text("mine");
+    window.middle_click("tab:First.java");
+    assert!(window.shows("button:Save"));
+}
+
+#[gpui::test]
 fn a_tab_of_another_kind_shows_until_a_file_is_selected(cx: &mut TestAppContext) {
     let mut app = App::new(cx).with_shell();
     let mut window = app.open_editor(TARKKA, "palette.rs");

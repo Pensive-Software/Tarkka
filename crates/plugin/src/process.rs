@@ -38,8 +38,8 @@ use sandbox::{Child, Policy};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::{
+    build::{BuildCall, Builds, Mirror, STOPPED},
     download::Downloads,
-    gradle::{Builds, Mirror},
     language::Shared,
     wasm::{self, Sandbox, THREAD_STACK},
 };
@@ -567,8 +567,38 @@ fn policy(start: &Start<'_>) -> Policy {
     policy
 }
 
-/// Has a host, in the sandbox `policy` describes, copy a worktree as `mirror` says.
-pub(crate) fn mirror(host: &HostCommand, policy: Policy, mirror: Mirror) -> Result<()> {
+/// How often what's waited for is checked for not being wanted any more.
+const CHECK: Duration = Duration::from_millis(100);
+
+/// How waiting for something ended.
+pub(crate) enum Waited<T> {
+    Got(T),
+    /// It isn't wanted any more.
+    Cancelled,
+    /// Nothing is left to send it.
+    Ended,
+}
+
+/// Waits for what `receiver` gets, until `cancelled` says it isn't wanted any more.
+pub(crate) fn wait_for<T>(receiver: &mpsc::Receiver<T>, cancelled: &dyn Fn() -> bool) -> Waited<T> {
+    loop {
+        match receiver.recv_timeout(CHECK) {
+            Ok(got) => return Waited::Got(got),
+            Err(mpsc::RecvTimeoutError::Timeout) if cancelled() => return Waited::Cancelled,
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => return Waited::Ended,
+        }
+    }
+}
+
+/// Has a host, in the sandbox `policy` describes, copy a worktree as `mirror` says, or stops it
+/// once `cancelled` says to.
+pub(crate) fn mirror(
+    host: &HostCommand,
+    policy: Policy,
+    mirror: Mirror,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<()> {
     let mut command = sandbox::Command::new(&host.program, policy);
     command.args(&host.args).stderr(sandbox::Stderr::Inherit);
     for (key, value) in &host.env {
@@ -578,13 +608,25 @@ pub(crate) fn mirror(host: &HostCommand, policy: Policy, mirror: Mirror) -> Resu
     let (Some(mut input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
         bail!("the process has no input or output");
     };
-    let mut output = BufReader::new(output);
-    skip_preamble(&mut output)?;
-    write_frame(&mut input, &ToHost::Mirror(mirror), &[])?;
-    match read_frame(&mut output)? {
-        (FromHost::Reply, _) => Ok(()),
-        (FromHost::Failed(reason), _) => bail!(reason),
-        _ => bail!("the process answered something else"),
+    let (answer, answered) = mpsc::channel();
+    let copy = move || {
+        let mut output = BufReader::new(output);
+        skip_preamble(&mut output)?;
+        write_frame(&mut input, &ToHost::Mirror(mirror), &[])?;
+        match read_frame(&mut output)? {
+            (FromHost::Reply, _) => Ok(()),
+            (FromHost::Failed(reason), _) => bail!(reason),
+            _ => bail!("the process answered something else"),
+        }
+    };
+    thread::Builder::new()
+        .name("plugin copy".into())
+        .spawn(move || answer.send(copy()).ok())?;
+    // Dropping the process as this returns stops it, which ends the thread too.
+    match wait_for(&answered, cancelled) {
+        Waited::Got(copied) => copied,
+        Waited::Cancelled => bail!(STOPPED),
+        Waited::Ended => bail!("the process stopped answering"),
     }
 }
 
@@ -632,7 +674,11 @@ impl Reader {
                             continue;
                         }
                         Ok(host::Request::RunGradle(call)) => {
-                            self.build(id, call);
+                            self.build(id, BuildCall::Gradle(call));
+                            continue;
+                        }
+                        Ok(host::Request::RunMaven(call)) => {
+                            self.build(id, BuildCall::Maven(call));
                             continue;
                         }
                         Ok(request) => request.answer(&mut HostCalls { reader: &self }),
@@ -659,7 +705,7 @@ impl Reader {
 
     /// Answers host call `id` once the build `call` asks for ends, on a thread of its own, giving
     /// up once the host stops or fails.
-    fn build(&self, id: u64, call: host::RunGradle) {
+    fn build(&self, id: u64, call: BuildCall) {
         let (builds, input, process) = (
             self.builds.clone(),
             self.input.clone(),
@@ -769,9 +815,13 @@ impl host::Handler for HostCalls<'_> {
         vec![Err(DownloadError::Failed("it wasn't downloaded".into())); call.urls.len()]
     }
 
-    // Nor by this, but by `Reader::build`.
+    // Nor by these, but by `Reader::build`.
 
     fn run_gradle(&mut self, _: host::RunGradle) -> Result<(), BuildError> {
+        Err(BuildError::NotAllowed)
+    }
+
+    fn run_maven(&mut self, _: host::RunMaven) -> Result<(), BuildError> {
         Err(BuildError::NotAllowed)
     }
 }

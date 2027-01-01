@@ -7,8 +7,8 @@ use futures::{StreamExt, executor::block_on};
 use text::{Rope, SourceId, SourceStamp, TextSnapshot};
 
 use crate::{
-    FileEvent, LanguageServerBackend, ProgressSender, ServerOptions, SessionFile, Started,
-    TokenRole,
+    DefinedIn, FileEvent, LanguageServerBackend, ProgressSender, ServerOptions, SessionFile,
+    Started, SuppliedFile, TokenRole,
 };
 
 /// What the language server checks run on: the server `provider`, started on the worktree at
@@ -20,6 +20,9 @@ pub struct Sample<'a> {
     pub path: &'a Path,
     pub text: &'a str,
     pub edited: &'a str,
+    /// A file, and its text whose first word the server says is defined in a file it supplies, if it
+    /// supplies any.
+    pub library: Option<(&'a Path, &'a str)>,
 }
 
 pub type Check = fn(&dyn LanguageServerBackend, &Sample);
@@ -39,6 +42,7 @@ macro_rules! language_server_contract {
                 providers_are_distinct,
                 an_unknown_server_never_starts,
                 a_session_answers_for_the_latest_text,
+                a_file_the_server_supplies_opens_beside_the_worktrees,
             },
         }
     };
@@ -60,6 +64,74 @@ fn an_unknown_server_never_starts(backend: &dyn LanguageServerBackend, sample: &
     );
 }
 
+/// Starts `provider` with each of its options at its default.
+fn start(backend: &dyn LanguageServerBackend, worktree: &Path, provider: &str) -> Started {
+    let options = backend
+        .providers()
+        .into_iter()
+        .find(|known| known.id == provider)
+        .into_iter()
+        .flat_map(|known| known.options)
+        .map(|option| (option.key.clone(), option.default_value()))
+        .collect();
+    block_on(backend.start(worktree, provider, &options, progress())).unwrap()
+}
+
+fn snapshot(source: &SourceId, revision: usize, text: &str) -> TextSnapshot {
+    let stamp = SourceStamp {
+        source: source.clone(),
+        revision,
+    };
+    TextSnapshot::new(stamp, &Rope::from_str(text))
+}
+
+/// A definition can be in a file the server supplies, whose text it gives, and which opens beside
+/// the worktree's as one of them does, but with no diagnostics. A server that supplies none gives no
+/// text and opens none.
+fn a_file_the_server_supplies_opens_beside_the_worktrees(
+    backend: &dyn LanguageServerBackend,
+    sample: &Sample,
+) {
+    let Started { session, .. } = start(backend, sample.worktree, sample.provider);
+    let empty = || snapshot(&SourceId::default(), 0, "");
+    let unknown = SuppliedFile {
+        id: "no-such-file".into(),
+        name: "Gone.java".into(),
+        from: "nowhere".into(),
+    };
+    let Some((path, library)) = sample.library else {
+        assert!(block_on(session.supplied_text(&unknown)).is_err());
+        assert!(session.open_supplied(&unknown, "java", empty()).is_err());
+        return;
+    };
+    let text = snapshot(&SourceId::default(), 0, library);
+    let (file, _events) = session.open(path, "java", text).unwrap();
+    let definition = block_on(file.definition(0)).unwrap().value.unwrap();
+    let DefinedIn::Supplied(supplied) = definition.file else {
+        panic!("{:?} is in the worktree", definition.file);
+    };
+    // Its name is all of its path.
+    assert_eq!(Path::new(supplied.name.as_ref()).components().count(), 1);
+    let text = block_on(session.supplied_text(&supplied)).unwrap();
+    let latest = snapshot(&SourceId::default(), 0, &text);
+    let offset = definition.offset;
+    text::validate_range(latest.rope(), &(offset..offset)).unwrap();
+
+    let open = || session.open_supplied(&supplied, "java", latest.clone());
+    let (file, mut events) = open().unwrap();
+    assert!(open().is_err(), "it opens twice");
+    let hover = block_on(file.hover(offset)).unwrap();
+    assert_eq!(hover.stamp, *latest.stamp());
+    assert!(hover.value.is_some(), "nothing says what {supplied:?} has");
+    let reported = events.try_recv();
+    assert!(
+        !matches!(reported, Ok(FileEvent::Diagnostics(_))),
+        "{reported:?}"
+    );
+    drop(file);
+    open().unwrap();
+}
+
 /// A file opens once, and the server's answers and diagnostics are for its latest text, before
 /// and after it changes and once it opens again.
 fn a_session_answers_for_the_latest_text(backend: &dyn LanguageServerBackend, sample: &Sample) {
@@ -69,29 +141,12 @@ fn a_session_answers_for_the_latest_text(backend: &dyn LanguageServerBackend, sa
         path,
         text,
         edited,
+        ..
     } = *sample;
-    let options = backend
-        .providers()
-        .into_iter()
-        .find(|known| known.id == provider)
-        .into_iter()
-        .flat_map(|known| known.options)
-        .map(|option| (option.key.clone(), option.default_value().to_owned()))
-        .collect();
-    let Started { session, .. } =
-        block_on(backend.start(worktree, provider, &options, progress())).unwrap();
+    let Started { session, .. } = start(backend, worktree, provider);
     assert!(session.is_running());
     let source = SourceId::default();
-    let snapshot = |revision, text: &str| {
-        TextSnapshot::new(
-            SourceStamp {
-                source: source.clone(),
-                revision,
-            },
-            &Rope::from_str(text),
-        )
-    };
-    let (first, second) = (snapshot(0, text), snapshot(1, edited));
+    let (first, second) = (snapshot(&source, 0, text), snapshot(&source, 1, edited));
     let language = backend.providers()[0].languages[0].clone();
     let (mut file, mut events) = session.open(path, &language, first.clone()).unwrap();
     assert!(
@@ -129,7 +184,7 @@ fn providers_are_distinct(backend: &dyn LanguageServerBackend, sample: &Sample) 
         assert!(!known.id.is_empty() && !known.languages.is_empty());
         assert!(!known.group.id.is_empty() && !known.group.name.is_empty());
         for option in &known.options {
-            assert!(!option.key.is_empty() && !option.choices.is_empty());
+            assert!(!option.key.is_empty() && option.accepts(&option.default_value()));
         }
         assert!(providers[..index].iter().all(|other| other.id != known.id));
     }
@@ -154,7 +209,10 @@ fn answers_are_for_the_latest_text(file: &dyn SessionFile, latest: &TextSnapshot
         let definition = block_on(file.definition(offset)).unwrap();
         assert_eq!(definition.stamp, *latest.stamp());
         if let Some(definition) = definition.value {
-            assert!(definition.path.is_relative(), "{definition:?}");
+            let DefinedIn::Worktree(path) = &definition.file else {
+                panic!("{definition:?} isn't in the worktree");
+            };
+            assert!(path.is_relative(), "{definition:?}");
         }
     }
 }

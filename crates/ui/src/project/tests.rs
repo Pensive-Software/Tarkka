@@ -36,11 +36,7 @@ async fn a_definition_in_another_file_opens_it_with_the_cursor_there(cx: &mut Te
     };
     let offset = text.find("fn shorten").unwrap() + "fn ".len();
     editor.update_in(cx, |editor, window, cx| {
-        let definition = model::Definition {
-            path: key.path.clone(),
-            offset,
-        };
-        editor.show_definition(definition, window, cx)
+        editor.show_definition(key.clone(), offset, window, cx)
     });
     cx.run_until_parked();
     assert_eq!(

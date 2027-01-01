@@ -125,7 +125,7 @@ impl Document {
     fn blamed(&self, side: DocumentSide) -> Option<Blamed> {
         let commit = |file: &super::SideFile| match &file.source.origin {
             FileOrigin::Commit(commit) => commit.clone(),
-            FileOrigin::Worktree => None,
+            FileOrigin::Worktree | FileOrigin::Supplied => None,
         };
         let (file, since) = match side {
             DocumentSide::Base => (&self.base_file, None),

@@ -1,6 +1,6 @@
 //! What a language server reports about a document's new side: its diagnostics, the inlay hints
 //! and colors each editor shows, hovers and definitions. Only an uncommitted file that's on disk
-//! is analyzed, since the server reads the worktree.
+//! is analyzed, since the server reads the worktree, and a file the server supplied itself.
 //!
 //! Results follow edits made while they were on their way, and diagnostics, hints and colors
 //! already shown follow typing, so nothing jumps or blinks while the server catches up.
@@ -12,7 +12,7 @@ use std::{
 };
 
 use futures::StreamExt;
-use gpui::{Context, Task};
+use gpui::{Context, SharedString, Task};
 use language::TokenSpan;
 use text::{Bias, SourceStamp, TextChange, TextSnapshot};
 
@@ -21,7 +21,7 @@ use super::{
     syntax::{DocumentSyntax, QueryOwner, follow_spans},
 };
 use crate::{
-    Definition, Diagnostic, FileEvent, Hover, InlayHint, LanguageSession, Notice, Notices, Origin,
+    Diagnostic, FileEvent, FileKey, Hover, InlayHint, LanguageSession, Notice, Notices, Origin,
     Reply, SessionFile, Source, Stamped, SyntaxViewport,
 };
 
@@ -208,9 +208,17 @@ impl Document {
 
     /// The language server that should analyze this document, if one should.
     pub(crate) fn wanted_language_server(&self) -> Option<String> {
-        if !self.semantic.wanted || self.key.source != Source::Uncommitted || !self.new_file.present
-        {
+        if !self.semantic.wanted || !self.new_file.present {
             return None;
+        }
+        match &self.key.source {
+            Source::Uncommitted => {}
+            // Only the server that supplied it knows it, while its project still chooses it.
+            Source::Supplied { server, .. } => {
+                let mut chosen = self.semantic.chosen.values().flatten();
+                return chosen.find(|chosen| *chosen == server.as_ref()).cloned();
+            }
+            Source::Commit(_) | Source::Between { .. } => return None,
         }
         let selection = self.source_snapshot(DocumentSide::New).language;
         match self.semantic.chosen.get(selection.language.as_str()) {
@@ -255,7 +263,11 @@ impl Document {
         }
         self.detach_language_server(cx);
         let input = self.source_snapshot(DocumentSide::New);
-        let opened = session.open(&self.key.path, input.language.language.as_str(), input.text);
+        let language = input.language.language.as_str();
+        let opened = match self.key.as_supplied() {
+            Some(file) => session.open_supplied(file, language, input.text),
+            None => session.open(&self.key.path, language, input.text),
+        };
         let (file, mut events) = match opened {
             Ok(opened) => opened,
             Err(error) => {
@@ -379,9 +391,23 @@ impl Document {
         self.ask(|file| file.hover(offset), cx)
     }
 
-    /// Where the symbol at `offset` is defined, when the server finds it in the worktree.
-    pub fn definition(&self, offset: usize, cx: &mut Context<Self>) -> Task<Option<Definition>> {
-        self.ask(|file| file.definition(offset), cx)
+    /// The file the symbol at `offset` is defined in and the byte its name starts at there, when
+    /// that's in the worktree or a file the server supplies.
+    pub fn definition(
+        &self,
+        offset: usize,
+        cx: &mut Context<Self>,
+    ) -> Task<Option<(FileKey, usize)>> {
+        let Some(server) = self.language_server() else {
+            return Task::ready(None);
+        };
+        let server = SharedString::from(server.to_owned());
+        let answer = self.ask(|file| file.definition(offset), cx);
+        cx.spawn(async move |_, _| {
+            let definition = answer.await?;
+            let offset = definition.offset;
+            Some((definition.key(server), offset))
+        })
     }
 
     /// The server's answer to `request`, unless the text changed while it was on its way.

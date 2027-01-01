@@ -67,7 +67,10 @@ impl TabMenu {
                 Item::SplitDown,
             ));
         }
-        if let TabId::File(_) = self.tab {
+        // One a language server supplies has no path to copy or open.
+        if let TabId::File(key) = &self.tab
+            && key.as_supplied().is_none()
+        {
             items.push((
                 action(IconName::Copy, "Copy path").divided(),
                 Item::CopyPath,
@@ -97,8 +100,10 @@ impl MainView {
     ) {
         if let Some(tab) = self.halves.used().tabs.get(index).map(Tab::id) {
             let open_in_file_manager = match &tab {
-                TabId::File(key) => self.worktree.open_in_file_manager_label(&key.path, cx),
-                TabId::Item(_) => None,
+                TabId::File(key) if key.as_supplied().is_none() => {
+                    self.worktree.open_in_file_manager_label(&key.path, cx)
+                }
+                TabId::File(_) | TabId::Item(_) => None,
             };
             let menu = TabMenu {
                 position,

@@ -29,7 +29,7 @@ fn start_idle_thread(instance: &mut Instance) {
     let document = instance
         .call(calls::Open {
             server,
-            path: "a.rs".into(),
+            file: plugin_protocol::FileRef::Worktree("a.rs".into()),
             language: "rust".into(),
             text: "idle-thread".into(),
             revision: 0,

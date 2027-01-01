@@ -7,7 +7,8 @@
 //! - Publishes diagnostics from `work`, not as files change, as a server that checks in the
 //!   background would. Revision 0 says how many bytes the file has on disk, read through the
 //!   sandbox, and later ones say how many the edit has.
-//! - Answers hover with its options, unless the file's text starts with a command:
+//! - Answers hover with its options, and for files and folders where it sees each and what's in it,
+//!   unless the file's text starts with a command:
 //!   - `probe`: what the sandbox lets it do, one `name: ok` or `name: error` per line.
 //!   - `spin`: never answers.
 //!   - `trap`: panics, which traps.
@@ -20,23 +21,26 @@
 //!   - `reopened`: the revision the file was opened at, and the one it's at.
 //!   - `permissions`: each permission asked for, one per line, as `kind: granted` or `kind:` and
 //!     why it's withheld.
-//!   - `gradle` and arguments: runs the worktree's build with them, then says how it went and
+//!   - `gradle` or `maven` and arguments: runs the worktree's build with them, then says how it went and
 //!     whether it sees the folders builds have.
 //!   - `download` and URLs: downloads them, then says what came for each, one per line.
 //!   - `download-behind` and URLs: downloads them on another thread, which it leaves to it, then
 //!     logs, which Tarkka answers meanwhile, and answers.
 //! - Refuses a change that leaves the file starting with `diverge`, as a server whose copy went
 //!   wrong would.
-//! - Puts every definition at the start of `b.txt`, or outside the worktree for `escape`.
+//! - Puts every definition at the start of `b.txt`, or outside the worktree for `escape`, or at byte
+//!   3 of a file it supplies for `library`, called what follows that, or `Base.java`. It answers
+//!   hover in a file it supplies with what it was told of it, publishes diagnostics for its ID, and
+//!   has no text for one called `Gone.java`.
 //! - Gives a hint at the start of the span asked about, and one past the end of the file.
 //! - Colors bytes 0..2 as a keyword, plus a token overlapping it and one past the end.
 
 use std::{collections::HashMap, fs, thread};
 
 use plugin_protocol::{
-    AskedPermission, CodeLens, Completion, Diagnostic, DocumentId, Edit, FileEdit, Hover,
-    InlayHint, InlayHintKind, LentFolder, Location, LogLevel, Reference, ServerId, Severity, Span,
-    Token, TokenRole, build_folder,
+    AskedPermission, Chosen, CodeLens, Completion, Diagnostic, DocumentId, Edit, FileEdit, FileRef,
+    Hover, InlayHint, InlayHintKind, LentFolder, Location, LogLevel, OptionValue, Reference,
+    ServerId, Severity, Span, Supplied, Token, TokenRole, WORKTREE_DATA, build_folder,
     calls::{self, Handler},
     guest, host,
 };
@@ -64,7 +68,9 @@ struct Server {
 }
 
 struct Document {
+    /// In the worktree, or the ID of one it supplies.
     path: String,
+    supplied: Option<Supplied>,
     text: String,
     revision: u64,
     /// The revision it was opened at.
@@ -87,10 +93,10 @@ impl Plugin {
 
 impl Handler for Plugin {
     fn start(&mut self, call: calls::Start) -> Result<ServerId, String> {
-        if call.options.iter().any(|option| option.value == "refuse") {
+        if chose(&call.options, "refuse") {
             return Err(format!("{} was told to refuse", call.id));
         }
-        if call.options.iter().any(|option| option.value == "hang") {
+        if chose(&call.options, "hang") {
             for count in 0_u64.. {
                 fs::write("/data/starting", count.to_string()).ok();
                 thread::sleep(std::time::Duration::from_millis(10));
@@ -100,7 +106,7 @@ impl Handler for Plugin {
         let options = call
             .options
             .iter()
-            .map(|option| format!("{}={}", option.key, option.value))
+            .map(|option| format!("{}={}", option.key, describe(&option.value)))
             .collect::<Vec<_>>()
             .join(",");
         self.server = Some(Server {
@@ -122,7 +128,11 @@ impl Handler for Plugin {
     }
 
     fn open(&mut self, call: calls::Open) -> Result<DocumentId, String> {
-        if call.path == "unopenable.rs" {
+        let (path, supplied) = match call.file {
+            FileRef::Worktree(path) => (path, None),
+            FileRef::Supplied(file) => (file.id.clone(), Some(file)),
+        };
+        if path == "unopenable.rs" {
             return Err("it can't be opened".into());
         }
         let id = DocumentId(self.next_document);
@@ -130,7 +140,8 @@ impl Handler for Plugin {
         self.documents.insert(
             id,
             Document {
-                path: call.path,
+                path,
+                supplied,
                 text: call.text,
                 revision: call.revision,
                 opened_at: call.revision,
@@ -194,7 +205,9 @@ impl Handler for Plugin {
     fn hover(&mut self, call: calls::Hover) -> Result<Option<Hover>, String> {
         let text = self.text(call.document);
         let path = &self.documents[&call.document].path;
-        let markdown = if text.starts_with("probe") {
+        let markdown = if let Some(file) = &self.documents[&call.document].supplied {
+            format!("{} from {}, which is {}", file.name, file.from, file.id)
+        } else if text.starts_with("probe") {
             probe(path)
         } else if text.starts_with("spin") {
             let mut n = 0u64;
@@ -255,10 +268,11 @@ impl Handler for Plugin {
                 .collect::<Vec<_>>()
                 .join("\n")
         } else if let Some(args) = text.strip_prefix("gradle") {
-            let built = guest::run_gradle(Vec::new(), words(args));
-            let seen =
-                [build_folder::WORKTREE, build_folder::GRADLE].map(|at| fs::read_dir(at).is_ok());
-            format!("{built:?}, sees {seen:?}")
+            let built = guest::run_gradle(Vec::new(), words(args), None);
+            format!("{built:?}, sees {:?}", sees_builds())
+        } else if let Some(args) = text.strip_prefix("maven") {
+            let built = guest::run_maven(Vec::new(), words(args), None);
+            format!("{built:?}, sees {:?}", sees_builds())
         } else if let Some(urls) = text.strip_prefix("download-behind") {
             let urls = words(urls);
             thread::spawn(move || guest::download(urls));
@@ -303,11 +317,30 @@ impl Handler for Plugin {
     }
 
     fn definition(&mut self, call: calls::Definition) -> Result<Option<Location>, String> {
-        let escape = self.text(call.document).starts_with("escape");
-        Ok(Some(Location {
-            path: if escape { "../outside.txt" } else { "b.txt" }.into(),
-            offset: 0,
-        }))
+        let text = self.text(call.document);
+        if let Some(name) = text.strip_prefix("library") {
+            let (name, from) = name.split_once(" from ").unwrap_or((name, "library 1.0"));
+            let name = match name.trim() {
+                "" => "Base.java",
+                name => name,
+            };
+            let file = Supplied {
+                id: format!("library/{name}"),
+                name: name.into(),
+                from: from.into(),
+            };
+            return Ok(Some(Location::supplied(file, 3)));
+        }
+        let escape = text.starts_with("escape");
+        let path = if escape { "../outside.txt" } else { "b.txt" };
+        Ok(Some(Location::new(path, 0)))
+    }
+
+    fn supplied_text(&mut self, call: calls::SuppliedText) -> Result<String, String> {
+        if call.id == "library/Gone.java" {
+            return Err("it's gone".into());
+        }
+        Ok(format!("// {}\nclass Base {{}}\n", call.id))
     }
 
     fn inlay_hints(&mut self, call: calls::InlayHints) -> Result<Vec<InlayHint>, String> {
@@ -357,6 +390,38 @@ impl Handler for Plugin {
     }
 }
 
+/// Whether one of `options` is the choice `value`.
+fn chose(options: &[OptionValue], value: &str) -> bool {
+    let chosen = |option: &OptionValue| matches!(&option.value, Chosen::Choice(it) if it == value);
+    options.iter().any(chosen)
+}
+
+fn describe(value: &Chosen) -> String {
+    match value {
+        Chosen::Choice(value) => value.clone(),
+        Chosen::Jdk(jdk) => format!("{jdk:?}"),
+        Chosen::Strings(strings) => format!("{strings:?}"),
+        Chosen::Paths(paths) => (paths.iter())
+            .map(|path| match &path.guest {
+                Ok(guest) => format!("[{guest}: {}]", contents(guest)),
+                Err(why) => format!("[{why}]"),
+            })
+            .collect(),
+    }
+}
+
+/// The text of the file at `path`, or the names of what's in the folder there.
+fn contents(path: &str) -> String {
+    if let Ok(entries) = fs::read_dir(path) {
+        let mut names: Vec<_> = (entries.flatten())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        return names.join(" ");
+    }
+    fs::read_to_string(path).unwrap_or_else(|_| "unreadable".into())
+}
+
 /// Reads the file at `path` on disk from four threads at once, each opening it on its own and
 /// logging, and says what they read.
 fn read_on_threads(path: &str, cores: u32) -> String {
@@ -388,10 +453,24 @@ fn probe(path: &str) -> String {
         outcome("write-workspace", fs::write("/workspace/new.txt", "x")),
         outcome("write-plugin", fs::write("/plugin/new.txt", "x")),
         outcome("write-data", fs::write("/data/new.txt", "x")),
+        outcome(
+            "write-worktree-data",
+            fs::write(format!("{WORKTREE_DATA}/new.txt"), "x"),
+        ),
         outcome("escape", fs::read("/workspace/../outside.txt").map(drop)),
         format!("env: {}\n", std::env::vars().count()),
     ]
     .concat()
+}
+
+/// Whether it sees each folder builds have.
+fn sees_builds() -> [bool; 3] {
+    let folders = [
+        build_folder::WORKTREE,
+        build_folder::GRADLE,
+        build_folder::MAVEN,
+    ];
+    folders.map(|at| fs::read_dir(at).is_ok())
 }
 
 /// The words in `text`.

@@ -3,9 +3,11 @@
 
 use std::{collections::HashMap, path::Path};
 
-use components::{Breadcrumb, DiffStat, Icon, IconName, PanelMessage, SegmentedControl, TabBar};
-use gpui::{AnyElement, App, Context, SharedString, div, prelude::*};
-use model::{FileChange, FileKey, Load, Opened, Source, short_sha};
+use components::{
+    Breadcrumb, DiffStat, Icon, IconName, PanelMessage, SegmentedControl, TabBar, Tag,
+};
+use gpui::{AnyElement, App, Context, Div, SharedString, div, prelude::*};
+use model::{FileChange, FileKey, Load, Opened, short_sha};
 use strum::VariantArray;
 use theme::{ActiveTheme, IconSize, Typeset, dp};
 
@@ -20,6 +22,9 @@ use crate::{
     blame::blame_button, editor::Mode, file_icon::file_icon, read_error, view_callback,
     view_callback_with,
 };
+
+/// Marks a file a language server supplies, such as a library's source.
+const NOT_IN_PROJECT: &str = "Not in the project";
 
 impl MainView {
     pub(in crate::project) fn render_main_view(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -121,7 +126,11 @@ impl MainView {
                 self.file_tab(tab, shared, cx)
                     .preview(tab.preview && mode == TabsMode::Preview)
                     .when(!path_row, |row| {
-                        row.tooltip(tab.key.path.display().to_string())
+                        let path = tab.key.path.display();
+                        row.tooltip(match tab.key.as_supplied() {
+                            Some(file) => format!("{path} from {}", file.from),
+                            None => path.to_string(),
+                        })
                     })
             }
             Tab::Item(item) => components::Tab::new(item.label(cx))
@@ -162,7 +171,8 @@ impl MainView {
             ))
     }
 
-    /// Shows the folder too when another tab has the same name.
+    /// When another tab has the same name, shows the folder too, or where the file is from when a
+    /// language server supplies it.
     fn file_tab(&self, tab: &FileTab, shared: bool, cx: &App) -> components::Tab {
         let FileKey { source, path } = &tab.key;
         let name = path.file_name().map_or_else(
@@ -173,6 +183,10 @@ impl MainView {
             .parent()
             .and_then(Path::file_name)
             .map(|folder| folder.to_string_lossy().into_owned());
+        let detail = match tab.key.as_supplied() {
+            Some(file) => Some(file.from.clone()),
+            None => folder.map(SharedString::from),
+        };
         let conflicted = self
             .worktree
             .file(&tab.key, cx)
@@ -180,7 +194,7 @@ impl MainView {
         components::Tab::new(name)
             .leading(file_icon(path, &self.worktree.projects, cx))
             .unsaved(tab.unsaved(cx))
-            .when_some(folder.filter(|_| shared), components::Tab::detail)
+            .when_some(detail.filter(|_| shared), components::Tab::detail)
             .when_some(
                 source.commit().map(|sha| short_sha(sha).to_owned()),
                 components::Tab::sha,
@@ -235,7 +249,7 @@ impl MainView {
                 .text_color(colors.text_faint)
                 .child(
                     div().flex().flex_1().min_w_0().child(
-                        Breadcrumb::new(self.crumbs(&key.source, file, unsaved, cx))
+                        Breadcrumb::new(self.crumbs(key, file, unsaved, cx))
                             .fade_start(|colors| colors.surface_app),
                     ),
                 )
@@ -257,6 +271,10 @@ impl MainView {
         file: &FileChange,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
+        // It has no changes, so nothing to switch or count.
+        if key.as_supplied().is_some() {
+            return vec![Tag::new(NOT_IN_PROJECT).into_any_element()];
+        }
         let mode = half.editor.read(cx).mode();
         let mut controls = Vec::new();
         controls.extend(self.render_conflicts(half, key, file, cx));
@@ -281,35 +299,28 @@ impl MainView {
         controls
     }
 
-    fn crumbs(
-        &self,
-        source: &Source,
-        file: &FileChange,
-        unsaved: bool,
-        cx: &App,
-    ) -> Vec<AnyElement> {
+    fn crumbs(&self, key: &FileKey, file: &FileChange, unsaved: bool, cx: &App) -> Vec<AnyElement> {
         let theme = cx.theme();
         let colors = &theme.colors;
         let mut crumbs = Vec::new();
-        if let Some(sha) = source.commit() {
-            crumbs.push(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .child(
-                        Icon::new(IconName::GitCommitHorizontal)
-                            .size(IconSize::Small)
-                            .color(colors.text_faint),
-                    )
-                    .child(
-                        div()
-                            .font_family(theme.fonts.code.clone())
-                            .text_color(colors.text_muted)
-                            .child(short_sha(sha).to_owned()),
-                    )
-                    .into_any_element(),
-            );
+        let place = |icon, text: Div| {
+            let icon = Icon::new(icon)
+                .size(IconSize::Small)
+                .color(colors.text_faint);
+            let place = div().flex().items_center().gap_1().child(icon);
+            place
+                .child(text.text_color(colors.text_muted))
+                .into_any_element()
+        };
+        if let Some(sha) = key.source.commit() {
+            let sha = div()
+                .font_family(theme.fonts.code.clone())
+                .child(short_sha(sha).to_owned());
+            crumbs.push(place(IconName::GitCommitHorizontal, sha));
+        }
+        if let Some(supplied) = key.as_supplied() {
+            let from = div().child(supplied.from.clone());
+            crumbs.push(place(IconName::BookOpen, from));
         }
         if let Some(folder) = file.path.parent() {
             crumbs.extend(folder.components().map(|folder| {

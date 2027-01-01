@@ -125,7 +125,7 @@ pub struct Setting<T: 'static> {
 pub type Choices<T> = &'static (dyn Fn(Scope, &App) -> Vec<Choice<T>> + Sync);
 
 /// How a setting is changed, and which values the file can give it: only the control's choices,
-/// except for [`Control::OpenSelect`] and [`Control::Folder`].
+/// except for [`Control::OpenSelect`], [`Control::Folder`] and [`Control::List`].
 pub enum Control<T: 'static> {
     /// Two values to flip between, off first. [`Control::Toggle`] is this for a `bool`.
     Switch(fn(Scope, &App) -> [Choice<T>; 2]),
@@ -145,6 +145,34 @@ pub enum Control<T: 'static> {
         pick: fn(PathBuf) -> T,
         unset: fn(Scope, &App) -> SharedString,
     },
+    /// Any number of entries the user types, added and removed one at a time. The file can hold any
+    /// value of the setting's type. [`Control::Strings`] and [`Control::Paths`] are this for a list
+    /// of strings.
+    List {
+        /// Whether they're files and folders, which the control also picks with the system's dialog.
+        paths: bool,
+        entries: fn(&T) -> Vec<String>,
+        set: fn(Vec<String>) -> T,
+    },
+}
+
+#[expect(
+    non_upper_case_globals,
+    reason = "declarations name them the way they name the other controls"
+)]
+impl Control<Vec<String>> {
+    /// Text of any kind, such as arguments.
+    pub const Strings: Self = Self::List {
+        paths: false,
+        entries: Vec::clone,
+        set: |entries| entries,
+    };
+    /// Files and folders, each relative to a project's worktree or a whole path.
+    pub const Paths: Self = Self::List {
+        paths: true,
+        entries: Vec::clone,
+        set: |entries| entries,
+    };
 }
 
 /// The value of a [`Control::Folder`] setting: an absolute path, since a relative one would depend
@@ -304,6 +332,11 @@ pub enum ControlState {
     Folder {
         label: SharedString,
     },
+    List {
+        entries: Vec<String>,
+        /// Whether they're files and folders.
+        paths: bool,
+    },
 }
 
 impl<T: Clone + PartialEq + Serialize + DeserializeOwned + Sync> Setting<T> {
@@ -350,6 +383,14 @@ impl<T: Clone + PartialEq + Serialize + DeserializeOwned + Sync> Setting<T> {
         {
             return unset(scope, cx);
         }
+        if let Control::List { entries, .. } = self.control {
+            let entries = entries(value);
+            return if entries.is_empty() {
+                "none".into()
+            } else {
+                entries.join(", ").into()
+            };
+        }
         match self
             .choices(scope, cx)
             .into_iter()
@@ -371,7 +412,7 @@ impl<T: Clone + PartialEq + Serialize + DeserializeOwned + Sync> Setting<T> {
             | Control::Select(choices)
             | Control::OpenSelect(choices)
             | Control::Stepper(choices) => choices(scope, cx),
-            Control::Folder { .. } => Vec::new(),
+            Control::Folder { .. } | Control::List { .. } => Vec::new(),
         }
     }
 
@@ -430,6 +471,8 @@ pub trait AnySetting: Sync {
     fn choose(&self, index: usize, target: EditTarget, cx: &mut App);
     /// Sets a folder control to `folder` in `scope`. Other controls ignore it.
     fn pick_folder(&self, folder: PathBuf, scope: Scope, cx: &mut App);
+    /// Gives a list control `entries` in `scope`. Other controls ignore it.
+    fn set_entries(&self, entries: Vec<String>, scope: Scope, cx: &mut App);
     /// What the value falls back to in `scope`, as a label, when that scope's own file changes it.
     fn changed_from(&self, scope: Scope, cx: &App) -> Option<SharedString>;
     /// The note of the choice the setting holds in `scope`, if it has one.
@@ -487,6 +530,10 @@ impl<S: AnySetting> AnySetting for ShownWhen<S> {
 
     fn pick_folder(&self, folder: PathBuf, scope: Scope, cx: &mut App) {
         self.setting.pick_folder(folder, scope, cx)
+    }
+
+    fn set_entries(&self, entries: Vec<String>, scope: Scope, cx: &mut App) {
+        self.setting.set_entries(entries, scope, cx)
     }
 
     fn changed_from(&self, scope: Scope, cx: &App) -> Option<SharedString> {
@@ -558,6 +605,10 @@ impl<T: Clone + PartialEq + Serialize + DeserializeOwned + Sync> AnySetting for 
             Control::Folder { .. } => ControlState::Folder {
                 label: self.label(&value, scope, cx),
             },
+            Control::List { paths, entries, .. } => ControlState::List {
+                entries: entries(&value),
+                paths,
+            },
         }
     }
 
@@ -581,6 +632,12 @@ impl<T: Clone + PartialEq + Serialize + DeserializeOwned + Sync> AnySetting for 
     fn pick_folder(&self, folder: PathBuf, scope: Scope, cx: &mut App) {
         if let Control::Folder { pick, .. } = self.control {
             self.set_in(pick(folder), scope, cx);
+        }
+    }
+
+    fn set_entries(&self, entries: Vec<String>, scope: Scope, cx: &mut App) {
+        if let Control::List { set, .. } = self.control {
+            self.set_in(set(entries), scope, cx);
         }
     }
 
@@ -622,7 +679,7 @@ impl<T: Clone + PartialEq + Serialize + DeserializeOwned + Sync> AnySetting for 
             .map_err(|error: toml::de::Error| error.message().to_string())?;
         if matches!(
             self.control,
-            Control::OpenSelect(_) | Control::Folder { .. }
+            Control::OpenSelect(_) | Control::Folder { .. } | Control::List { .. }
         ) {
             return Ok(());
         }

@@ -100,6 +100,11 @@ fn addresses_on_this_machine_or_its_network_are_not_public() {
         "fec0::1",
         "ff02::1",
         "2001:db8::1",
+        "3fff::1",
+        // Teredo, a network's own NAT64 prefix, and the one that discards all it's sent.
+        "2001:0:7f00:1::1",
+        "64:ff9b:1::a00:1",
+        "100::1",
     ] {
         assert!(!is_public(ip.parse().unwrap()), "{ip}");
     }
@@ -225,6 +230,34 @@ fn nothing_is_fetched_once_the_server_has_stopped() {
         "{files:?}"
     );
     assert_eq!(slow.fetched.load(Ordering::Relaxed), 0);
+}
+
+/// Waits until it's told to end, and never looks at whether it's cancelled, as a server that
+/// says nothing has it do.
+#[derive(Debug)]
+struct Silent(Mutex<mpsc::Receiver<()>>);
+
+impl Fetch for Silent {
+    fn fetch(&self, _: &str, _: u64, _: &dyn Fn() -> bool) -> Result<Vec<u8>, DownloadError> {
+        self.0.lock().unwrap().recv().ok();
+        Ok(Vec::new())
+    }
+}
+
+#[test]
+fn a_download_from_a_silent_server_ends_as_the_plugins_server_stops() {
+    let (_end, ended) = mpsc::channel();
+    let downloads = Downloads::new(true, Arc::new(Silent(Mutex::new(ended))));
+    let asked = AtomicUsize::new(0);
+    let started = Instant::now();
+    let files = downloads.download(&urls(["a"]), u64::MAX, &|| {
+        asked.fetch_add(1, Ordering::Relaxed) > 1
+    });
+    assert!(
+        matches!(files[..], [Err(DownloadError::Failed(_))]),
+        "{files:?}"
+    );
+    assert!(started.elapsed() < Duration::from_secs(10));
 }
 
 /// A name that leads to this machine, as a project's build file could name, is refused as it's

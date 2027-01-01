@@ -76,7 +76,7 @@ impl MainView {
                     .map_or_else(String::new, |commit| commit.title.to_string()),
             },
             // The changes never list these files, so they have no page to open here.
-            Source::Between { .. } => return None,
+            Source::Between { .. } | Source::Supplied { .. } => return None,
         };
         let projects = self.worktree.projects.clone();
         let (worktree, scope) = (self.worktree.path.clone(), self.worktree.scope());

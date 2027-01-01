@@ -222,6 +222,11 @@ pub(crate) fn sha256(path: &Path) -> Result<String> {
     Ok(format!("{:x}", hash.finalize()))
 }
 
+/// The SHA-256 of `bytes`, in lowercase hex.
+pub(crate) fn hash(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
 /// The folder in `parent` for what has the hash `sha256`. It's part of the hash, as Windows limits
 /// how long a path can be.
 pub(crate) fn named_by_hash(parent: &Path, sha256: &str) -> PathBuf {

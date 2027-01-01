@@ -11,6 +11,7 @@ use theme::{ActiveTheme, HAIRLINE, IconSize, Typeset, dp};
 
 use super::{
     Anchor, SettingsView, Spot,
+    lists::Lists,
     outline::Category,
     search::{Hit, Hits},
 };
@@ -117,7 +118,7 @@ impl SettingsView {
         setting: &'static dyn AnySetting,
         scope: Scope,
         hit: Option<&Hit>,
-        menus: &SettingMenus,
+        (menus, lists): (&SettingMenus, &Lists),
         cx: &App,
     ) -> SettingRow {
         let desktop = Desktop::global(cx);
@@ -134,12 +135,16 @@ impl SettingsView {
             None => (None, None, None),
         };
         let changed = setting.changed_from(scope, cx);
+        let state = setting.state(scope, cx);
+        let (control, below) = (lists.row(setting, &state, scope))
+            .unwrap_or_else(|| (setting_control(setting, &state, scope.into(), menus), None));
         let row = SettingRow::new(
             setting.key(),
             setting.name(),
             setting.description(),
-            setting_control(setting, &setting.state(scope, cx), scope.into(), menus),
+            control,
         )
+        .below(below)
         .matches(hit.map(|hit| hit.matches.clone()).unwrap_or_default())
         .note(note)
         .warning(warning)
@@ -167,7 +172,7 @@ impl SettingsView {
         let Some(entry) = outline.get(category) else {
             return Vec::new();
         };
-        let menus = SettingMenus::new(&self.menus, cx);
+        let controls = (&SettingMenus::new(&self.menus, cx), &Lists::new(self, cx));
         entry
             .pages
             .iter()
@@ -194,7 +199,7 @@ impl SettingsView {
                                         page.settings[place],
                                         entry.scope,
                                         None,
-                                        &menus,
+                                        controls,
                                         cx,
                                     ))
                                     .when(tracked, |row| {
@@ -249,11 +254,11 @@ impl SettingsView {
                     .into_any_element(),
             )];
         }
-        let menus = SettingMenus::new(&self.menus, cx);
+        let controls = (&SettingMenus::new(&self.menus, cx), &Lists::new(self, cx));
         let card = |id: &'static str, hits: &[&Hit], cx: &App| {
             let rows = hits.iter().map(|hit| {
                 let scope = outline[hit.category].scope;
-                self.row(hit.setting, scope, Some(hit), &menus, cx)
+                self.row(hit.setting, scope, Some(hit), controls, cx)
             });
             Card::new(id).rows(rows)
         };

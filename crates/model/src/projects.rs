@@ -315,6 +315,7 @@ impl WorktreeState {
             Source::Uncommitted => self.changes().map(|changes| &*changes.uncommitted),
             Source::Commit(sha) => self.commit_files(sha).map(|files| &**files),
             Source::Between { .. } => self.compared.get(source).map(Vec::as_slice),
+            Source::Supplied { .. } => None,
         };
         files.unwrap_or_default()
     }

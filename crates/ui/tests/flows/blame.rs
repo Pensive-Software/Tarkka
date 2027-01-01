@@ -1,9 +1,12 @@
 //! Who last changed each line, beside the lines in the editor.
 
-use std::{sync::Arc, time::Duration};
+use std::{path::Path, sync::Arc, time::Duration};
 
 use gpui::TestAppContext;
-use model::fixtures::{FailingRead, FakeForge, FakeGit, TARKKA, pull_requests::busy};
+use model::{
+    GitBackend as _,
+    fixtures::{FailingRead, FakeForge, FakeGit, TARKKA, TARKKA_ROOT, pull_requests::busy},
+};
 
 use crate::driver::{App, Key, Window};
 
@@ -41,6 +44,29 @@ fn blame_is_in_the_right_click_menu_of_the_code(cx: &mut TestAppContext) {
     assert!(window.shows_page_at("palette.rs") && says_who(&mut window));
     window.pick_in_menu("blame:Noor Hale", "Hide blame");
     assert!(!says_who(&mut window));
+}
+
+#[gpui::test]
+fn a_library_file_has_no_blame_to_show_or_hide(cx: &mut TestAppContext) {
+    let mut app = App::new(cx).with_language_servers();
+    app.outside_tarkka(|git| {
+        let root = Path::new(TARKKA_ROOT);
+        let text = b"Object first;\n";
+        git.write_file(root, Path::new("First.java"), text).unwrap();
+    });
+    let mut window = app.open_editor(TARKKA, "First.java");
+    window.press(Key::ToggleBlame);
+    window.right_click("editor:First.java");
+    assert!(window.shows("menu-item:Hide blame"));
+    window.press(Key::Dismiss);
+    window.press(Key::ToggleBlame);
+    window.follow_inside("editor:First.java", 80., 10.);
+    assert!(window.shows_file("Object.java"));
+
+    window.press(Key::ToggleBlame);
+    window.right_click("editor:Object.java");
+    assert!(window.shows("menu-unavailable:Cut"));
+    assert!(!window.shows("menu-item:Hide blame"));
 }
 
 #[gpui::test]
