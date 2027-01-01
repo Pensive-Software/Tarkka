@@ -1,4 +1,5 @@
 use super::*;
+use crate::tests::once_let_go;
 
 fn fill(text: &'static str) -> impl FnMut(&Path, &Path) -> Result<()> {
     move |folder, _| Ok(fs::write(folder.join("file"), text)?)
@@ -50,8 +51,10 @@ fn what_a_stopped_tarkka_left_is_removed_but_not_what_is_being_filled() {
     assert!(!left.exists());
     drop(holding);
     leave();
-    prune(parent.path(), &[]);
-    assert!(!left.exists());
+    once_let_go(|| {
+        prune(parent.path(), &[]);
+        !left.exists()
+    });
 }
 
 #[test]
@@ -82,10 +85,13 @@ fn pruning_leaves_what_is_held_or_kept() {
     let held = filled(&at("held"), "1", fill("x")).unwrap();
     drop(filled(&at("kept"), "1", fill("x")).unwrap());
     drop(filled(&at("unused"), "1", fill("x")).unwrap());
-    prune(parent.path(), &[at("kept")]);
-    let there = || ["held", "kept", "unused"].map(|name| at(name).is_dir());
-    assert_eq!(there(), [true, true, false]);
+    let prunes_to = |there: [bool; 3]| {
+        once_let_go(|| {
+            prune(parent.path(), &[at("kept")]);
+            ["held", "kept", "unused"].map(|name| at(name).is_dir()) == there
+        });
+    };
+    prunes_to([true, true, false]);
     drop(held);
-    prune(parent.path(), &[at("kept")]);
-    assert_eq!(there(), [false, true, false]);
+    prunes_to([false, true, false]);
 }

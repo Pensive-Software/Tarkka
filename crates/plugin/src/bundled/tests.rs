@@ -7,6 +7,7 @@ use std::{
 use zip::write::SimpleFileOptions;
 
 use super::*;
+use crate::tests::once_let_go;
 
 /// A plugin's zip, and its pin.
 fn sample(version: &str) -> (Vec<u8>, Pin) {
@@ -113,9 +114,11 @@ fn a_new_pin_downloads_its_version_and_removes_the_one_before() {
     let (url, _answering) = serve(second);
     let plugin = new.install(cache.path(), &url).unwrap();
     assert_eq!(plugin.manifest.version, "2.0.0");
-    prune(cache.path(), std::slice::from_ref(&new));
+    once_let_go(|| {
+        prune(cache.path(), std::slice::from_ref(&new));
+        old.installed(cache.path()).unwrap().is_none()
+    });
     assert!(new.installed(cache.path()).unwrap().is_some());
-    assert!(old.installed(cache.path()).unwrap().is_none());
 }
 
 #[test]

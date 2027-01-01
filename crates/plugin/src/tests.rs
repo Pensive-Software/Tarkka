@@ -1,4 +1,20 @@
+use std::{
+    thread,
+    time::{Duration, Instant},
+};
+
 use super::*;
+
+/// Waits for `check`, which needs a lock that was just let go. A program that another test is
+/// starting has the open lock file too until it runs, which keeps it locked.
+#[track_caller]
+pub(crate) fn once_let_go(mut check: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !check() {
+        assert!(Instant::now() < deadline, "it never came true");
+        thread::sleep(Duration::from_millis(10));
+    }
+}
 
 fn install(root: &Path, folder: &str, id: &str) {
     let folder = root.join(folder);
@@ -85,8 +101,10 @@ fn a_zip_is_unpacked_into_the_cache_and_removed_with_its_plugin() {
     let old = first.folder.clone();
     drop(first);
     fs::remove_file(&path).unwrap();
-    assert!(find().is_none());
-    assert!(!old.exists());
+    once_let_go(|| {
+        assert!(find().is_none());
+        !old.exists()
+    });
 }
 
 #[test]

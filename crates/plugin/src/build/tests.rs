@@ -6,7 +6,7 @@ use std::{
 use plugin_protocol::{BuildFile, DownloadError};
 
 use super::*;
-use crate::install;
+use crate::{install, tests::once_let_go};
 
 /// A folder that looks like a JDK of `version`.
 fn jdk(parent: &Path, version: &str) -> Found {
@@ -738,7 +738,7 @@ fn one_build_of_a_worktree_runs_at_a_time() {
     let waited = second.lock(build, &|| asked.swap(true, Ordering::Relaxed));
     assert_eq!(waited.unwrap_err().to_string(), STOPPED);
     drop(held);
-    assert!(second.lock(build, &|| true).is_ok());
+    once_let_go(|| second.lock(build, &|| true).is_ok());
 }
 
 #[test]

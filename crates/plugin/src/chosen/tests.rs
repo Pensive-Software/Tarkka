@@ -1,4 +1,5 @@
 use super::*;
+use crate::tests::once_let_go;
 
 struct Machine {
     folder: tempfile::TempDir,
@@ -118,6 +119,9 @@ fn a_file_is_copied_again_only_once_it_changes() {
     assert_ne!(first, second);
     // One no server has any more is removed.
     drop(held);
-    install::prune(&copies, &[]);
-    assert!(first.is_dir() && !second.is_dir());
+    once_let_go(|| {
+        install::prune(&copies, &[]);
+        !second.is_dir()
+    });
+    assert!(first.is_dir());
 }
