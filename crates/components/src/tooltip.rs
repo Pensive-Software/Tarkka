@@ -147,13 +147,16 @@ struct TextTooltip {
 }
 
 impl Render for TextTooltip {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let text = self.text.clone();
         let keys = self.keys.clone().map(Kbd::new);
         let content = div().flex().items_center().gap_2();
         let content = content.child(text.clone()).children(keys);
+        // It's drawn apart from the window, so it doesn't inherit the window's font, and a browser has
+        // no system font to fall back to.
         div()
             .debug_selector(|| format!("tooltip:{text}"))
+            .font_family(cx.theme().fonts.ui.clone())
             .child(Tooltip::new(content))
     }
 }
@@ -162,3 +165,6 @@ impl Render for TextTooltip {
 mod mocks;
 #[cfg(feature = "mocks")]
 pub(crate) use mocks::mocks;
+
+#[cfg(test)]
+mod tests;
