@@ -7,7 +7,6 @@ use components::{Avatar, DiffStat, FadeText, Icon, IconButton, IconName, Markdow
 use gpui::{
     App, Context, Div, IntoElement, Pixels, SharedString, Size, Task, Window, div, prelude::*,
 };
-use markdown::Document;
 use model::{KnownPullRequest, PullRequest, PullRequestSummary};
 use theme::{ActiveTheme, Dp, IconSize, Typeset, WindowTheme, dp};
 
@@ -20,7 +19,11 @@ use super::{
     measure::Measured,
     step_bar,
 };
-use crate::{age::ago, is_narrow, view_callback_with, written::Written};
+use crate::{
+    age::ago,
+    is_narrow, view_callback_with,
+    written::{Reader, Written},
+};
 
 /// How wide its text gets, as a comment does.
 const WIDEST: Dp = dp(760.);
@@ -84,16 +87,15 @@ impl Overview {
         }
     }
 
-    /// Shows everything about it, and leaves what was opened or folded that way. `issues` is what
-    /// the address of a number such as `#12` starts with.
-    pub fn show(&mut self, full: Rc<PullRequest>, issues: &str, cx: &mut Context<ReadingView>) {
+    /// Shows everything about it, and leaves what was opened or folded that way.
+    pub fn show(&mut self, full: Rc<PullRequest>, reader: &Reader, cx: &mut Context<ReadingView>) {
         if self.is_opening() {
             self.checks = ChecksList::new(&full);
         }
-        let description = Written::new(Document::comment_in(&full.description, issues));
+        let description = reader.read(&full.description);
         self.description = description.or_same(mem::take(&mut self.description));
         let was = mem::take(&mut self.conversation);
-        self.conversation = Conversation::new(&full, issues).following(was);
+        self.conversation = Conversation::new(&full, reader).following(was);
         self.known = KnownPullRequest::Read(full);
         self.measure_again();
         self._coloring = self.color(cx);
@@ -141,6 +143,14 @@ impl Overview {
     /// Call it when something over or beside the remarks changed.
     pub fn measure_again(&mut self) {
         self.around = None;
+    }
+
+    /// Call it when the image at `source` loaded, which can make what shows it taller.
+    pub fn image_settled(&mut self, source: &str) {
+        if self.description.shows(source) {
+            self.measure_again();
+        }
+        self.conversation.image_settled(source);
     }
 }
 
@@ -325,6 +335,7 @@ impl ReadingView {
             false => {
                 MarkdownText::new("description", overview.description.document.clone(), inside)
                     .look(overview.description.look.clone())
+                    .images(overview.description.images.clone())
                     .turned(overview.turned.iter().copied())
                     .on_section(Rc::new(view_callback_with(
                         cx,

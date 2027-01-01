@@ -13,6 +13,7 @@ mod focus_back;
 mod folder_dialog;
 mod fuzzy;
 mod grouped;
+mod images;
 mod languages;
 mod list_splice;
 #[cfg(feature = "mocks")]

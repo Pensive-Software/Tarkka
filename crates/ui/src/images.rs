@@ -1,0 +1,224 @@
+//! Loads the images of markdown, and keeps the ones that were on the screen last.
+
+use std::{collections::HashMap, mem, time::Duration};
+
+use components::{Found, Picture};
+use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Task};
+use model::{ForgeRepository, PullRequestLists};
+use web_time::Instant;
+
+use crate::{
+    change_after,
+    picture::{let_go, picture},
+    slow_load::SLOW,
+};
+
+/// How many pixels an image keeps on its longest side: as many as the widest text takes up at 200% zoom,
+/// on a display with twice the pixels.
+const LONGEST: u32 = 3040;
+/// How many bytes of pixels stay in memory, which is about 40 screenshots.
+const MOST_KEPT: usize = 200 * 1024 * 1024;
+/// When one has loaded, the page is drawn again and the images on it that still wait ask again. So ones
+/// that were scrolled past meanwhile aren't loaded.
+const LOADING_AT_ONCE: usize = 4;
+const TRY_AGAIN_AFTER: Duration = Duration::from_secs(60);
+/// Images drawn this close together are on the screen together.
+const TOGETHER: Duration = Duration::from_secs(1);
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(crate) struct ImageKey {
+    pub repository: ForgeRepository,
+    /// Its address in the markdown.
+    pub source: String,
+}
+
+/// An image loaded or failed to, which can change how tall it's drawn.
+pub(crate) struct Settled(pub ImageKey);
+
+#[derive(Default)]
+pub(crate) struct ImageStore(HashMap<ImageKey, Kept>);
+
+struct Kept {
+    state: State,
+    /// Stays known once the image is let go of, so nothing moves when it loads again.
+    size: Option<(u32, u32)>,
+    drawn: Instant,
+}
+
+enum State {
+    Waiting,
+    Loading {
+        slow: bool,
+        /// Whether it failed before. Then it goes on being shown as failed, rather than as large as it is
+        /// for as long as it loads.
+        again: bool,
+        _load: Task<()>,
+        _slow: Task<()>,
+    },
+    Loaded {
+        picture: Picture,
+        spun_until: Option<Instant>,
+    },
+    /// When to try again. `None` for a file that arrived but can't be shown.
+    Failed(Option<Instant>),
+}
+
+struct GlobalImages(Entity<ImageStore>);
+
+impl Global for GlobalImages {}
+
+impl EventEmitter<Settled> for ImageStore {}
+
+impl ImageStore {
+    /// The app's, made on first use.
+    pub fn global(cx: &mut App) -> Entity<Self> {
+        if let Some(images) = cx.try_global::<GlobalImages>() {
+            return images.0.clone();
+        }
+        let images = cx.new(|_| Self::default());
+        cx.set_global(GlobalImages(images.clone()));
+        images
+    }
+
+    pub fn find(&self, key: &ImageKey) -> Found {
+        let Some(kept) = self.0.get(key) else {
+            return Found::Waiting {
+                slow: false,
+                size: None,
+            };
+        };
+        match &kept.state {
+            State::Waiting => Found::Waiting {
+                slow: false,
+                size: kept.size,
+            },
+            State::Loading { again: true, .. } | State::Failed(_) => Found::Failed,
+            State::Loading { slow, .. } => Found::Waiting {
+                slow: *slow,
+                size: kept.size,
+            },
+            State::Loaded {
+                picture,
+                spun_until,
+            } => Found::Loaded {
+                picture: picture.clone(),
+                spun_until: *spun_until,
+            },
+        }
+    }
+
+    /// Call it each time the image is drawn. Loads it unless it's here, on its way or failed just now.
+    pub fn drawn(&mut self, key: ImageKey, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        let states = self.0.values().map(|kept| &kept.state);
+        let loading = states.filter(|state| matches!(state, State::Loading { .. }));
+        let is_busy = loading.count() >= LOADING_AT_ONCE;
+        let kept = self.0.entry(key.clone()).or_insert(Kept {
+            state: State::Waiting,
+            size: None,
+            drawn: now,
+        });
+        kept.drawn = now;
+        match kept.state {
+            State::Loading { .. } | State::Loaded { .. } => return,
+            State::Failed(again_at) if again_at.is_none_or(|at| now < at) => return,
+            State::Waiting | State::Failed(_) => {}
+        }
+        if is_busy {
+            return;
+        }
+        let Some(file) = PullRequestLists::image(&key.repository, &key.source, cx) else {
+            return;
+        };
+        let image = cx.background_spawn(async move {
+            let again_at = now + TRY_AGAIN_AFTER;
+            let file = file.await.ok_or(Some(again_at))?;
+            picture(&file, LONGEST).ok_or(None)
+        });
+        let whose = key.clone();
+        let load = cx.spawn(async move |this, cx| {
+            let loaded = image.await;
+            this.update(cx, |this, cx| this.settle(whose, loaded, cx))
+                .ok();
+        });
+        kept.state = State::Loading {
+            slow: false,
+            again: matches!(kept.state, State::Failed(_)),
+            _load: load,
+            _slow: change_after(
+                SLOW,
+                move |this: &mut Self| {
+                    let kept = this.0.get_mut(&key);
+                    if let Some(State::Loading { slow, .. }) = kept.map(|kept| &mut kept.state) {
+                        *slow = true;
+                    }
+                },
+                cx,
+            ),
+        };
+    }
+
+    /// `loaded` is when to try again for one that failed.
+    fn settle(
+        &mut self,
+        key: ImageKey,
+        loaded: Result<Picture, Option<Instant>>,
+        cx: &mut Context<Self>,
+    ) {
+        let now = cx.background_executor().now();
+        let spun = matches!(self.find(&key), Found::Waiting { slow: true, .. });
+        let Some(kept) = self.0.get_mut(&key) else {
+            return;
+        };
+        kept.state = match loaded {
+            Ok(picture) => {
+                kept.size = Some((picture.width, picture.height));
+                State::Loaded {
+                    picture,
+                    spun_until: spun.then_some(now),
+                }
+            }
+            Err(again_at) => State::Failed(again_at),
+        };
+        let drawn = kept.drawn;
+        self.make_room(drawn, cx);
+        cx.emit(Settled(key));
+        cx.notify();
+    }
+
+    /// Lets go of the images that went off the screen longest before `drawn`, until the others fit.
+    fn make_room(&mut self, drawn: Instant, cx: &mut App) {
+        while self.0.values().map(Kept::bytes).sum::<usize>() > MOST_KEPT {
+            let loaded = self.0.values_mut().filter(|kept| kept.bytes() > 0);
+            let Some(oldest) = loaded.min_by_key(|kept| kept.drawn) else {
+                return;
+            };
+            if oldest.drawn + TOGETHER >= drawn {
+                return;
+            }
+            if let State::Loaded { picture, .. } = mem::replace(&mut oldest.state, State::Waiting) {
+                let_go(picture.image, cx);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+impl ImageStore {
+    pub fn sources(&self) -> Vec<String> {
+        self.0.keys().map(|key| key.source.clone()).collect()
+    }
+}
+
+impl Kept {
+    /// How many its pixels take up, which is none unless it's loaded.
+    fn bytes(&self) -> usize {
+        match &self.state {
+            State::Loaded { picture, .. } => picture.image.as_bytes(0).map_or(0, <[u8]>::len),
+            _ => 0,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

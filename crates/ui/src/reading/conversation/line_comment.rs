@@ -1,8 +1,9 @@
 //! A comment on a pull request's code, as a row of its author's review that goes to where it is.
 
+use std::rc::Rc;
+
 use components::{Said, ThreadRow};
 use gpui::{AnyElement, Context, SharedString, Window, prelude::*};
-use markdown::Document;
 use model::{DiffLine, ForgeId, ReviewPlace, ReviewThread};
 
 use crate::{
@@ -11,6 +12,7 @@ use crate::{
         comments::{CommentId, Status},
     },
     view_callback,
+    written::Reader,
 };
 
 pub(super) struct LineComment {
@@ -22,13 +24,13 @@ pub(super) struct LineComment {
 
 impl LineComment {
     /// `None` for one that isn't on the forge.
-    pub fn new(thread: &ReviewThread, issues: &str) -> Option<Self> {
+    pub fn new(thread: &ReviewThread, reader: &Reader) -> Option<Self> {
         let said = thread.comments.iter().enumerate().map(|(nth, comment)| {
             let text = match nth {
-                0 => Document::comment_in(&comment.text, issues),
-                _ => Document::default(),
+                0 => reader.read(&comment.text).document,
+                _ => Rc::default(),
             };
-            Said::new(comment.author.clone(), text.into())
+            Said::new(comment.author.clone(), text)
         });
         Some(Self {
             id: thread.on_forge.as_ref()?.id.clone(),

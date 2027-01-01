@@ -9,7 +9,10 @@ use model::{ForgeId, Remark, Verdict};
 use theme::ActiveTheme;
 
 use crate::{
-    age::age_or_now, reading::thread_state::ThreadState, review_mark::mark, written::Written,
+    age::age_or_now,
+    reading::thread_state::ThreadState,
+    review_mark::mark,
+    written::{Reader, Written},
 };
 
 pub(in crate::reading) struct Entry {
@@ -25,14 +28,13 @@ pub(in crate::reading) struct Entry {
 }
 
 impl Entry {
-    /// `issues` is what the address of a number such as `#12` starts with.
-    pub fn new(remark: &Remark, issues: &str) -> Self {
+    pub fn new(remark: &Remark, reader: &Reader) -> Self {
         let folds = remark.by_bot && !remark.text.trim().is_empty();
         Self {
             id: Some(remark.id.clone()),
             author: remark.author.clone().into(),
             at: remark.at,
-            written: Written::new(Document::comment_in(&remark.text, issues)),
+            written: reader.read(&remark.text),
             state: ThreadState::new(!folds),
             folds,
             verdict: remark.verdict,

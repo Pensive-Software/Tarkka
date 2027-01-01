@@ -603,7 +603,10 @@ impl ForgeBackend for FakeForge {
         images_read.push(source.into());
         drop(images_read);
         self.refuse()?;
-        Ok(invented_picture(source, (1200, 750)))
+        Ok(match source.ends_with(".zip") {
+            true => b"PK".to_vec(),
+            false => invented_picture(source, (1200, 750)),
+        })
     }
 
     /// It doesn't have the changes themselves, so it takes comments further away too.

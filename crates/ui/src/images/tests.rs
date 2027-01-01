@@ -1,0 +1,126 @@
+use std::sync::Arc;
+
+use gpui::TestAppContext;
+use model::{ForgeProblem, Notices, fixtures::FakeForge};
+
+use super::*;
+use crate::test_support::init;
+
+fn key(at: usize) -> ImageKey {
+    ImageKey {
+        repository: ForgeRepository {
+            remote: "github.com/harbor/ferry".into(),
+            path: "harbor/ferry".into(),
+            issues: "https://github.com/harbor/ferry/issues/".into(),
+        },
+        source: format!("https://harbor.example/{at}.png"),
+    }
+}
+
+fn find(store: &Entity<ImageStore>, at: usize, cx: &mut TestAppContext) -> Found {
+    store.read_with(cx, |store, _| store.find(&key(at)))
+}
+
+fn store(forge: &Arc<FakeForge>, cx: &mut TestAppContext) -> Entity<ImageStore> {
+    init(cx);
+    let forge = forge.clone();
+    cx.update(|cx| {
+        let lists = cx.new(|_| PullRequestLists::new(Some(forge)));
+        PullRequestLists::set_global(lists, cx);
+        ImageStore::global(cx)
+    })
+}
+
+/// Draws those images as one frame does, and lets what that starts end.
+fn draw(
+    store: &Entity<ImageStore>,
+    images: impl IntoIterator<Item = usize>,
+    cx: &mut TestAppContext,
+) {
+    store.update(cx, |store, cx| {
+        for at in images {
+            store.drawn(key(at), cx);
+        }
+    });
+    cx.run_until_parked();
+}
+
+fn loaded(store: &Entity<ImageStore>, at: usize, cx: &mut TestAppContext) -> bool {
+    matches!(find(store, at, cx), Found::Loaded { .. })
+}
+
+#[gpui::test]
+fn an_image_drawn_twice_is_read_once(cx: &mut TestAppContext) {
+    let forge = Arc::new(FakeForge::default());
+    let store = store(&forge, cx);
+    draw(&store, [0, 0], cx);
+    draw(&store, [0], cx);
+    assert!(loaded(&store, 0, cx));
+    assert_eq!(forge.images_read().len(), 1);
+}
+
+#[gpui::test]
+fn only_a_few_load_at_once_and_the_others_when_they_re_drawn_again(cx: &mut TestAppContext) {
+    let forge = Arc::new(FakeForge::default());
+    let store = store(&forge, cx);
+    draw(&store, 0..LOADING_AT_ONCE + 2, cx);
+    assert_eq!(forge.images_read().len(), LOADING_AT_ONCE);
+    draw(&store, 0..LOADING_AT_ONCE + 2, cx);
+    assert!(loaded(&store, LOADING_AT_ONCE + 1, cx));
+}
+
+#[gpui::test]
+fn a_failed_image_is_tried_again_later_and_never_a_notice(cx: &mut TestAppContext) {
+    let forge = Arc::new(FakeForge::default());
+    let store = store(&forge, cx);
+    forge.fail(Some(ForgeProblem::Offline));
+    draw(&store, [0], cx);
+    forge.fail(None);
+    draw(&store, [0], cx);
+    assert_eq!(forge.images_read().len(), 1);
+
+    cx.executor().advance_clock(TRY_AGAIN_AFTER);
+    store.update(cx, |store, cx| store.drawn(key(0), cx));
+    let found = find(&store, 0, cx);
+    assert!(matches!(found, Found::Failed), "it stays as small");
+    cx.run_until_parked();
+    assert!(loaded(&store, 0, cx));
+    let notices = cx.update(|cx| Notices::global(cx).read(cx).held().len());
+    assert_eq!(notices, 0);
+}
+
+#[gpui::test]
+fn a_file_that_cant_be_shown_isnt_read_again(cx: &mut TestAppContext) {
+    let forge = Arc::new(FakeForge::default());
+    let store = store(&forge, cx);
+    let file = ImageKey {
+        source: "https://harbor.example/1.zip".into(),
+        ..key(1)
+    };
+    for _ in 0..2 {
+        store.update(cx, |store, cx| store.drawn(file.clone(), cx));
+        cx.run_until_parked();
+        cx.executor().advance_clock(TRY_AGAIN_AFTER);
+    }
+    assert_eq!(forge.images_read().len(), 1);
+}
+
+#[gpui::test]
+fn what_went_off_the_screen_first_is_let_go_of_but_keeps_its_size(cx: &mut TestAppContext) {
+    let store = store(&Arc::new(FakeForge::default()), cx);
+    draw(&store, [0], cx);
+    let Found::Loaded { picture, .. } = find(&store, 0, cx) else {
+        panic!("it loads");
+    };
+    let fit = MOST_KEPT / picture.image.as_bytes(0).unwrap().len();
+    for at in 1..=fit {
+        cx.executor().advance_clock(TOGETHER * 2);
+        // The second stays on the screen.
+        draw(&store, [1, at], cx);
+    }
+    assert!(loaded(&store, 1, cx));
+    assert!(loaded(&store, fit, cx));
+    let found = find(&store, 0, cx);
+    let own = Some((picture.width, picture.height));
+    assert!(matches!(found, Found::Waiting { size, .. } if size == own));
+}

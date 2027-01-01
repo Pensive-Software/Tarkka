@@ -14,7 +14,10 @@ use theme::{ActiveTheme, Density, Dp, Typeset, dp};
 
 use self::{entry::Entry, review::Review};
 use super::{ReadingView, geometry::Geometry, measure::Measured};
-use crate::{view_callback, view_callback_with, written::Written};
+use crate::{
+    view_callback, view_callback_with,
+    written::{Reader, Written},
+};
 
 /// The space over each card and over the line that folds some of them.
 const ABOVE: Dp = dp(8.);
@@ -43,12 +46,11 @@ enum Piece {
 }
 
 impl Conversation {
-    /// `issues` is what the address of a number such as `#12` starts with.
-    pub fn new(full: &PullRequest, issues: &str) -> Self {
+    pub fn new(full: &PullRequest, reader: &Reader) -> Self {
         let mut remarks: Vec<&Remark> = full.remarks.iter().collect();
-        let reviews = review::reviews(full, issues, &mut remarks);
+        let reviews = review::reviews(full, reader, &mut remarks);
         let others = remarks.into_iter().map(|remark| {
-            let entry = Entry::new(remark, issues);
+            let entry = Entry::new(remark, reader);
             match reviews.is_empty() {
                 true => entry,
                 false => entry.folded(),
@@ -92,6 +94,14 @@ impl Conversation {
 
     pub fn written(&mut self) -> impl Iterator<Item = &mut Written> {
         self.entries_mut().map(|entry| &mut entry.written)
+    }
+
+    pub fn image_settled(&mut self, source: &str) {
+        for entry in self.entries_mut() {
+            if entry.written.shows(source) {
+                entry.state.rewritten();
+            }
+        }
     }
 
     fn shown(&self) -> Vec<Piece> {

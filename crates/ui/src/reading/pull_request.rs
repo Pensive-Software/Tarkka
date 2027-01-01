@@ -82,7 +82,8 @@ impl ReadingView {
             number: pull.number,
         };
         let mut view = Self::still_reading(subject, projects, cx).keeps_unsent(on, cx);
-        view.comments.issues = Some(repository.issues.clone());
+        view.show_images(&repository, cx);
+        view.comments.reader.issues = Some(repository.issues.clone());
         cx.observe(&forge, |this, _, cx| {
             this.show_newer(cx);
             this.show_pending(cx);
@@ -279,13 +280,12 @@ impl ReadingView {
         if let Subject::PullRequest { title, .. } = &mut self.subject {
             *title = full.pull.title.to_string();
         }
-        let issues = self.comments.issues.as_deref().unwrap_or_default();
         if let Some(PullRequestPage {
             overview, stack, ..
         }) = &mut self.pull_request
         {
             stack.read(&full.stack);
-            overview.show(full, issues, cx);
+            overview.show(full, &self.comments.reader, cx);
         }
         cx.notify();
     }
