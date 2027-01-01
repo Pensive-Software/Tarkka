@@ -117,26 +117,20 @@ A pull request that changes the UI shows it in its description. Keep to the few 
 
 The repository is public, so only use sample data, such as what `cargo mocks` renders, never a real project or your screen.
 
-Pictures live on the `pr-assets/shared` branch, which is never merged, in a folder per pull request. Adding them takes write access. This leaves your working tree and branch alone:
-
-```bash
-pr=342 images=(before.png after.png)
-export GIT_INDEX_FILE=$(mktemp -u)
-git fetch -q origin pr-assets/shared && base=$(git rev-parse FETCH_HEAD)
-git read-tree "$base"
-for image in "${images[@]}"; do
-  git update-index --add --cacheinfo "100644,$(git hash-object -w "$image"),$pr/$(basename "$image")"
-done
-commit=$(git commit-tree "$(git write-tree)" -p "$base" -m "Images for #$pr")
-unset GIT_INDEX_FILE
-git push origin "${commit}:refs/heads/pr-assets/shared"
-echo "$commit"
-```
-
-If the push is rejected, someone else pushed first, so run it all again. Never force it, which would drop their pictures.
-
-Link by commit, so that a later picture doesn't change what a description shows:
+Link to the pictures by path in the description:
 
 ```markdown
-![Before: the first click deletes](https://raw.githubusercontent.com/Pensive-Software/Tarkka/<commit>/342/before.png)
+| Before | After |
+|---|---|
+| ![The first click deletes](./before.png) | ![The first click asks](./after.png) |
 ```
+
+Then attach each one. `gh` uploads them and replaces the paths with their links:
+
+```bash
+gh pr edit 342 --body-file description.md --attach ./before.png --attach ./after.png
+```
+
+Run it from the folder the pictures are in. It needs `gh` 2.99 or newer, and `gh pr create` takes `--attach` too. A picture the description doesn't link to goes at its end.
+
+Older descriptions link to pictures on the `pr-assets/shared` branch, so keep that branch.
