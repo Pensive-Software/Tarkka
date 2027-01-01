@@ -137,6 +137,7 @@ impl Projects {
             this.update(cx, |this, cx| {
                 // Another worktree added there later starts with nothing read.
                 this.worktrees.remove(&cached);
+                this.forget_tabs(&cached, cx);
                 end_processes_in(&cached, cx);
             })
         })

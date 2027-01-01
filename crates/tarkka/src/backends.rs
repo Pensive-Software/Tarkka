@@ -16,7 +16,7 @@ pub struct Startup {
     pub projects: Box<dyn FnOnce(&mut App) -> Projects>,
     /// Repositories to open on top of the ones `projects` already has, before those remembered.
     pub paths: Vec<PathBuf>,
-    /// Remembers the projects opened between launches. Without one, launch opens only `paths`.
+    /// Remembers the projects and tabs opened between launches. Without one, launch opens only `paths`.
     pub recent: Option<Arc<dyn RecentBackend>>,
     /// Where settings and themes are read and saved. Without one, every setting keeps its default.
     pub config: Option<Arc<dyn ConfigBackend>>,
@@ -41,7 +41,7 @@ pub fn startup() -> Startup {
         eprintln!("Couldn't find a home folder, so every setting uses its default");
     }
     let paths = std::env::args_os().skip(1).map(PathBuf::from).collect();
-    let recent = config::RecentFile::find();
+    let recent = config::RecentFiles::find();
     if recent.is_none() {
         eprintln!("Couldn't find a home folder, so Tarkka won't remember the projects opened");
     }

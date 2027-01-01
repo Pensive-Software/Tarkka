@@ -1,15 +1,16 @@
-//! A `RecentBackend` that keeps the projects in memory instead of in a file.
+//! A `RecentBackend` that keeps what it's given in memory instead of in files.
 
 use std::sync::Mutex;
 
 use anyhow::Result;
 
-use crate::{RecentBackend, RecentProject};
+use crate::{RecentBackend, RecentProject, WorktreeTabs};
 
-/// It has no folders to check, so it never leaves out a project whose root is gone.
+/// It has no folders to check, so it never leaves out a project or a worktree that's gone.
 #[derive(Debug, Default)]
 pub struct FakeRecent {
     projects: Mutex<Vec<RecentProject>>,
+    tabs: Mutex<Vec<WorktreeTabs>>,
 }
 
 impl FakeRecent {
@@ -30,6 +31,15 @@ impl RecentBackend for FakeRecent {
         let mut sorted = projects.to_vec();
         sorted.sort_by_key(|project| std::cmp::Reverse(project.opened));
         *self.projects.lock().unwrap() = sorted;
+        Ok(())
+    }
+
+    fn read_tabs(&self) -> Result<Vec<WorktreeTabs>> {
+        Ok(self.tabs.lock().unwrap().clone())
+    }
+
+    fn write_tabs(&self, tabs: &[WorktreeTabs]) -> Result<()> {
+        *self.tabs.lock().unwrap() = tabs.to_vec();
         Ok(())
     }
 }

@@ -1,8 +1,9 @@
-//! The projects Tarkka remembers between launches, and the backend that keeps them.
+//! The projects and open tabs Tarkka remembers between launches, and the backend that keeps them.
 
 use std::{fmt::Debug, path::PathBuf, time::SystemTime};
 
 use anyhow::Result;
+use serde::{Deserialize, Serialize};
 
 /// A project as remembered: its repository, the worktree last shown, and when.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -13,10 +14,59 @@ pub struct RecentProject {
     pub opened: SystemTime,
 }
 
+/// The files open in a worktree's main view.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenTabs {
+    /// Whether the user closed every tab.
+    #[serde(default)]
+    pub emptied: bool,
+    /// Whether a page of changes showed in place of the selected file.
+    #[serde(default)]
+    pub on_page: bool,
+    /// The left or top half's, or the only ones.
+    pub first: TabRow,
+    pub split: Option<TabSplit>,
+}
+
+/// A row of tabs. Each index is into `files`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TabRow {
+    /// Uncommitted ones, relative to the worktree.
+    pub files: Vec<PathBuf>,
+    /// The one used last.
+    pub selected: Option<usize>,
+    /// The one the next file opened takes the place of.
+    pub preview: Option<usize>,
+}
+
+/// The right or bottom half of a split main view.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TabSplit {
+    /// Whether it's below the other half, rather than beside it.
+    pub down: bool,
+    /// Whether it was used last.
+    pub used: bool,
+    /// How much of the main view the first half takes.
+    pub first_percent: u8,
+    pub second: TabRow,
+}
+
+/// The tabs remembered for the worktree at a path.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorktreeTabs {
+    pub worktree: PathBuf,
+    pub tabs: OpenTabs,
+}
+
 pub trait RecentBackend: Send + Sync + Debug {
     /// The projects last written, most recent first. Leaves out each one whose root is gone, and
     /// reads as empty before anything is written.
     fn read(&self) -> Result<Vec<RecentProject>>;
     /// Replaces the projects remembered with `projects`, each one's time kept to the second.
     fn write(&self, projects: &[RecentProject]) -> Result<()>;
+    /// The tabs last written, in the order written. Leaves out each worktree that's gone, and reads
+    /// as empty before anything is written.
+    fn read_tabs(&self) -> Result<Vec<WorktreeTabs>>;
+    /// Replaces the tabs remembered with `tabs`.
+    fn write_tabs(&self, tabs: &[WorktreeTabs]) -> Result<()>;
 }

@@ -9,6 +9,7 @@ mod halves;
 #[cfg(feature = "mocks")]
 pub(super) mod mocks;
 mod pages;
+mod remembered;
 mod run_logs;
 pub(super) mod split;
 mod tab_drag;
@@ -25,7 +26,7 @@ use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, Subscription, Window, div,
     prelude::*,
 };
-use model::{Changes, Document, FileKey, Load, Opened, PullRequestSummary, Source};
+use model::{Changes, Document, FileKey, Load, OpenTabs, Opened, PullRequestSummary, Source};
 
 use self::{
     close_unsaved::UnsavedClose,
@@ -99,6 +100,13 @@ pub(crate) struct MainView {
     /// Whether the user closed every tab, which leaves the main view empty until they select a
     /// file, rather than showing the uncommitted changes.
     emptied: bool,
+    /// Whether a page showed when the worktree last did, so the uncommitted changes show again if the
+    /// view opens beside the Changes panel.
+    was_on_page: bool,
+    /// Whether tabs were reopened whose files may be gone.
+    reopened_unchecked: bool,
+    /// The tabs as last remembered.
+    remembered: OpenTabs,
     /// Set once one of its steps has run here.
     sign_in: Option<Entity<SignIn>>,
     rail: Entity<PanelRail>,
@@ -133,12 +141,15 @@ impl MainView {
         let _subscriptions = [
             cx.observe(&worktree.state, |this, _, cx| this.follow_worktree(cx)),
             cx.observe(&worktree.projects, |this, _, cx| this.follow_worktree(cx)),
-            cx.observe_self(Self::report_selection),
+            cx.observe_self(|this, cx| {
+                this.report_selection(cx);
+                this.remember_tabs(cx)
+            }),
             Self::join_when_tabs_off(cx),
             Self::refocus_after_join(window, cx),
             Self::follow_failed_runs(window, cx),
         ];
-        Self {
+        let mut view = Self {
             worktree,
             focus_handle,
             halves: Halves::new(half),
@@ -147,18 +158,24 @@ impl MainView {
             tab_menu: Popover::default(),
             unsaved_close: Popover::default(),
             emptied: false,
+            was_on_page: false,
+            reopened_unchecked: false,
+            remembered: OpenTabs::default(),
             sign_in: None,
             rail,
             modes: Modes::default(),
             followed: Arc::default(),
             selected_file,
             _subscriptions,
-        }
+        };
+        view.reopen_tabs(window, cx);
+        view
     }
 
     /// Changes read after the view opened show while the Changes panel does, as if they'd been
     /// there from the start.
     fn follow_worktree(&mut self, cx: &mut Context<Self>) {
+        self.close_gone_reopened(cx);
         let changes = self.worktree.changes(cx);
         for which in self.halves.each() {
             for tab in self.halves[which].tabs.files_mut() {
@@ -205,6 +222,7 @@ impl MainView {
     /// Lets the uncommitted changes show again after the user closed every tab.
     pub(super) fn stop_being_emptied(&mut self) {
         self.emptied = false;
+        self.was_on_page = false;
     }
 
     pub(super) fn show_changes_unless_file(&mut self, cx: &mut Context<Self>) {
@@ -276,6 +294,7 @@ impl MainView {
     /// Shows the file in its tab if it has one, or in a new tab at the end of the half used last.
     pub(super) fn select(&mut self, key: FileKey, cx: &mut Context<Self>) {
         self.emptied = false;
+        self.was_on_page = false;
         let id = TabId::File(key.clone());
         let which = self.halves.use_half_with(&id);
         let mode = TABS.get_in(self.worktree.scope(), cx);
@@ -367,6 +386,10 @@ impl MainView {
         tab.opened = opened;
         tab.opening = None;
         tab.observed = observed;
+        if self.close_if_gone(&key, cx) {
+            return;
+        }
+        let tabs = &mut self.halves[which].tabs;
         if tabs.selected_file().is_some_and(|tab| tab.key == key) {
             self.show_selected(which, cx);
         }
@@ -459,8 +482,11 @@ impl MainView {
     /// Does nothing when the user closed them all or the panel isn't Changes.
     fn show_changes_if_none(&mut self, cx: &mut Context<Self>) {
         let beside_changes = self.rail.read(cx).panel() == Panel::Changes;
-        if beside_changes && self.halves.used().tabs.selected().is_none() && !self.emptied {
+        let none = self.halves.used().tabs.selected().is_none() && !self.emptied;
+        if beside_changes && (none || self.was_on_page) {
             self.open_page(&Source::Uncommitted, cx);
+            // Changes made later mustn't take the place of the file that shows.
+            self.was_on_page &= self.worktree.state.read(cx).changes().is_none();
         }
     }
 
@@ -471,6 +497,7 @@ impl MainView {
         cx: &mut Context<Self>,
     ) {
         self.emptied = false;
+        self.was_on_page = false;
         let id = TabId::Item(item.entity_id());
         let which = self.halves.use_half_with(&id);
         let tabs = &mut self.halves[which].tabs;
@@ -486,6 +513,7 @@ impl MainView {
     }
 
     fn show_selected(&mut self, which: Which, cx: &mut Context<Self>) {
+        self.read_if_unread(which, cx);
         let selected = self.halves[which].tabs.selected_file();
         let document = selected.and_then(|tab| tab.opened.document()).cloned();
         let selected = selected.and_then(|tab| self.worktree.file(&tab.key, cx));

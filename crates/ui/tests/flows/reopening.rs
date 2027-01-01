@@ -1,0 +1,174 @@
+//! The tabs a worktree had when it last showed, open again once it's shown again.
+
+use std::path::Path;
+
+use gpui::TestAppContext;
+use model::{
+    GitBackend as _, Trust,
+    fixtures::{TARKKA, TARKKA_ROOT},
+};
+
+use crate::driver::{App, Window};
+
+/// The tarkka sample's uncommitted files but the last, which no commit changed.
+const FILES: [&str; 4] = ["palette.rs", "row.rs", "scope.rs", "README.md"];
+const PALETTE: &str = "crates/components/src/palette.rs";
+
+/// The tarkka sample with the four files open, the last shown.
+fn four_open(app: &mut App) -> Window {
+    let mut window = app.open_editor(TARKKA, FILES[0]);
+    for file in &FILES[1..] {
+        window.open_in_editor(file);
+    }
+    window
+}
+
+fn rows(window: &mut Window) -> [Vec<&'static str>; 2] {
+    window.tab_rows(&FILES)
+}
+
+/// Shows another project in the window, and `meanwhile` happens before tarkka shows again.
+fn leave_and_return(window: &mut Window, meanwhile: impl FnOnce()) {
+    window.pick_in_palette("project:harbor");
+    assert!(window.shows("project:harbor"));
+    meanwhile();
+    window.pick_in_palette("project:tarkka");
+    assert!(window.shows("project:tarkka"));
+}
+
+/// Shows a linked worktree of tarkka and then its main one again, which keeps the panel.
+fn visit_linked_worktree(window: &mut Window) {
+    for branch in ["feat/palette-scopes", "feat/command-palette"] {
+        window.pick_in_palette(&format!("worktree:{branch}"));
+        assert!(window.shows(&format!("branch:{branch}")));
+    }
+}
+
+#[gpui::test]
+fn the_split_its_rows_and_the_tab_each_shows_come_back(cx: &mut TestAppContext) {
+    let mut app = App::new(cx);
+    let mut window = four_open(&mut app);
+    window.pick_in_menu("tab:scope.rs", "Split down");
+    window.pick_in_menu("tab:README.md", "Move to the other half");
+    window.click("tab:scope.rs");
+    window.click("quiet-content");
+    window.click("tab:palette.rs");
+    let before = [vec!["palette.rs", "row.rs"], vec!["scope.rs", "README.md"]];
+    assert_eq!(rows(&mut window), before);
+    let edge = window.bounds("split-edge");
+
+    leave_and_return(&mut window, || {});
+    assert_eq!(rows(&mut window), before);
+    assert!(window.shows_file("palette.rs"));
+    assert!(window.shows("tab-quiet:scope.rs"));
+    assert_eq!(window.bounds("split-edge"), edge);
+}
+
+#[gpui::test]
+fn only_the_file_that_shows_is_read_until_another_is_picked(cx: &mut TestAppContext) {
+    let mut app = App::new(cx);
+    let mut window = four_open(&mut app);
+    leave_and_return(&mut window, || {});
+    assert!(window.shows_file("README.md"));
+    assert!(app.has_open(TARKKA_ROOT, "README.md"));
+    assert!(!app.has_open(TARKKA_ROOT, PALETTE));
+    window.click("tab:palette.rs");
+    assert!(window.shows_file("palette.rs"));
+    assert!(app.has_open(TARKKA_ROOT, PALETTE));
+}
+
+#[gpui::test]
+fn a_file_gone_while_another_project_showed_closes_without_a_notice(cx: &mut TestAppContext) {
+    let mut app = App::new(cx);
+    let mut window = four_open(&mut app);
+    leave_and_return(&mut window, || {
+        app.outside_tarkka(|git| {
+            let root = Path::new(TARKKA_ROOT);
+            git.delete_file(root, Trust::Trusted, Path::new("README.md"))
+                .unwrap();
+            git.commit(root, Trust::Trusted, "Delete the readme")
+                .unwrap();
+        })
+    });
+    assert_eq!(rows(&mut window)[0], FILES[..3]);
+    assert!(window.shows_file("scope.rs"));
+    assert_eq!(window.count("toast"), 0);
+}
+
+#[gpui::test]
+fn files_gone_between_launches_are_left_out_without_a_notice(cx: &mut TestAppContext) {
+    let mut app = App::new(cx);
+    app.left_open(TARKKA_ROOT, &["gone.md", PALETTE, "README.md", "shown.md"]);
+    let mut window = app.open(TARKKA);
+    let files = ["gone.md", "palette.rs", "README.md", "shown.md"];
+    assert_eq!(window.tab_rows(&files)[0], ["palette.rs", "README.md"]);
+    assert!(window.shows_file("README.md"));
+    assert_eq!(window.count("toast"), 0);
+}
+
+#[gpui::test]
+fn of_two_windows_the_one_whose_tabs_changed_last_is_remembered(cx: &mut TestAppContext) {
+    let mut app = App::new(cx);
+    let mut first = app.open_editor(TARKKA, "palette.rs");
+    let mut second = app.open_editor(TARKKA, "row.rs");
+    // Reading the worktree again changes no tab here.
+    first.activate();
+    leave_and_return(&mut second, || {});
+    assert_eq!(rows(&mut second)[0], ["palette.rs", "row.rs"]);
+}
+
+#[gpui::test]
+fn a_worktree_whose_tabs_were_all_closed_comes_back_empty(cx: &mut TestAppContext) {
+    let mut app = App::new(cx);
+    let mut window = app.open_changes(TARKKA);
+    window.middle_click("tab:Uncommitted");
+    visit_linked_worktree(&mut window);
+    assert!(!window.shows_page_at("palette.rs"));
+}
+
+#[gpui::test]
+fn the_changes_come_back_over_the_files_when_they_showed(cx: &mut TestAppContext) {
+    let mut app = App::new(cx);
+    let mut window = app.open_changes(TARKKA);
+    window.open_in_editor("row.rs");
+    window.click("tab:Uncommitted");
+    visit_linked_worktree(&mut window);
+    assert!(window.shows_page_at("palette.rs"));
+    assert_eq!(rows(&mut window)[0], ["row.rs"]);
+}
+
+#[gpui::test]
+fn a_preview_tab_is_still_taken_by_the_next_file(cx: &mut TestAppContext) {
+    let mut app = App::new(cx);
+    let mut window = app.open_editor(TARKKA, "palette.rs");
+    app.user_settings("editor.tabs = \"preview\"\n");
+    window.open_in_editor("row.rs");
+    leave_and_return(&mut window, || {});
+    window.open_in_editor("scope.rs");
+    assert_eq!(rows(&mut window)[0], ["palette.rs", "scope.rs"]);
+}
+
+#[gpui::test]
+fn with_tabs_off_since_a_split_comes_back_as_one_file(cx: &mut TestAppContext) {
+    let mut app = App::new(cx);
+    let mut window = four_open(&mut app);
+    window.pick_in_menu("tab:scope.rs", "Split right");
+    leave_and_return(&mut window, || {
+        app.user_settings("editor.tabs = \"off\"\n");
+    });
+    assert!(!window.shows("first-half"));
+    assert!(window.shows("editor:scope.rs"));
+}
+
+#[gpui::test]
+fn a_tab_behind_another_still_asks_about_its_unsaved_edits(cx: &mut TestAppContext) {
+    let mut app = App::new(cx);
+    app.user_settings("editor.save = \"manual\"\n");
+    let mut window = app.open_editor(TARKKA, "palette.rs");
+    window.click("content");
+    window.type_text("TYPED");
+    window.open_in_editor("row.rs");
+    leave_and_return(&mut window, || {});
+    window.middle_click("tab:palette.rs");
+    assert!(window.shows("confirm-warning"));
+}

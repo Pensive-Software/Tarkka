@@ -1,40 +1,50 @@
-//! A `RecentBackend` for `recent.toml`, which lists the projects opened, in the state folder.
+//! A `RecentBackend` for two files in the state folder: `recent.toml`, which lists the projects
+//! opened, and `tabs.toml`, which lists the tabs open in each worktree. They're apart so a mistake in
+//! one doesn't lose the other.
 
 use std::{
     fs, io,
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
 
 use anyhow::Result;
 use disk::replace_file;
 use etcetera::BaseStrategy;
-use model::{RecentBackend, RecentProject};
-use serde::{Deserialize, Serialize};
+use model::{RecentBackend, RecentProject, WorktreeTabs};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::FOLDER;
 
 #[derive(Debug)]
-pub struct RecentFile {
-    path: PathBuf,
+pub struct RecentFiles {
+    folder: PathBuf,
 }
 
-impl RecentFile {
+impl RecentFiles {
     /// In `~/.local/state/tarkka` on Linux and macOS, and `%APPDATA%\Tarkka` on Windows, which
     /// has no state folder. `None` when there's no home folder.
     pub fn find() -> Option<Self> {
         let base = etcetera::choose_base_strategy().ok()?;
         let folder = base.state_dir().unwrap_or_else(|| base.data_dir());
-        Some(Self::new(folder.join(FOLDER).join("recent.toml")))
+        Some(Self::new(folder.join(FOLDER)))
     }
 
-    pub fn new(path: PathBuf) -> Self {
-        Self { path }
+    pub fn new(folder: PathBuf) -> Self {
+        Self { folder }
+    }
+
+    fn projects_path(&self) -> PathBuf {
+        self.folder.join("recent.toml")
+    }
+
+    fn tabs_path(&self) -> PathBuf {
+        self.folder.join("tabs.toml")
     }
 }
 
 #[derive(Default, Serialize, Deserialize)]
-struct File {
+struct ProjectsFile {
     #[serde(default, rename = "project")]
     projects: Vec<Entry>,
 }
@@ -47,13 +57,23 @@ struct Entry {
     opened: u64,
 }
 
-impl RecentBackend for RecentFile {
+#[derive(Default, Serialize, Deserialize)]
+struct TabsFile {
+    #[serde(default, rename = "worktree")]
+    worktrees: Vec<WorktreeTabs>,
+}
+
+/// Empty when there's no file at `path`.
+fn read_toml<T: Default + DeserializeOwned>(path: &Path) -> Result<T> {
+    match fs::read_to_string(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(T::default()),
+        text => Ok(toml::from_str(&text?)?),
+    }
+}
+
+impl RecentBackend for RecentFiles {
     fn read(&self) -> Result<Vec<RecentProject>> {
-        let text = match fs::read_to_string(&self.path) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-            text => text?,
-        };
-        let file: File = toml::from_str(&text)?;
+        let file: ProjectsFile = read_toml(&self.projects_path())?;
         let mut projects: Vec<_> = file
             .projects
             .into_iter()
@@ -81,7 +101,20 @@ impl RecentBackend for RecentFile {
                     .as_secs(),
             })
             .collect();
-        replace_file(&self.path, &toml::to_string(&File { projects })?)
+        let text = toml::to_string(&ProjectsFile { projects })?;
+        replace_file(&self.projects_path(), &text)
+    }
+
+    fn read_tabs(&self) -> Result<Vec<WorktreeTabs>> {
+        let mut file: TabsFile = read_toml(&self.tabs_path())?;
+        file.worktrees.retain(|it| it.worktree.is_dir());
+        Ok(file.worktrees)
+    }
+
+    fn write_tabs(&self, tabs: &[WorktreeTabs]) -> Result<()> {
+        let worktrees = tabs.to_vec();
+        let text = toml::to_string(&TabsFile { worktrees })?;
+        replace_file(&self.tabs_path(), &text)
     }
 }
 

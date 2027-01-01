@@ -324,6 +324,11 @@ impl Document {
             .map_or("", |range| &self.base.text[range])
     }
 
+    /// Whether either side has the file.
+    pub fn exists(&self) -> bool {
+        self.base_file.present || self.new_file.present
+    }
+
     pub fn is_dirty(&self) -> bool {
         self.revision != self.saved_revision
     }

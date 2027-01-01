@@ -1,5 +1,5 @@
-//! The backends for Tarkka's folders on disk: the config folder, and the list of projects
-//! opened in the state folder.
+//! The backends for Tarkka's folders on disk: the config folder, and the projects and
+//! tabs opened in the state folder.
 
 mod recent;
 
@@ -14,7 +14,7 @@ use disk::{link_target, replace_file, toml_files};
 use etcetera::BaseStrategy;
 use model::{ConfigBackend, TomlFile};
 use notify::{RecursiveMode, Watcher};
-pub use recent::RecentFile;
+pub use recent::RecentFiles;
 
 const FOLDER: &str = if cfg!(windows) { "Tarkka" } else { "tarkka" };
 

@@ -19,6 +19,7 @@ mod removal;
 mod revert;
 mod saves;
 mod shared;
+mod tabs;
 mod trust;
 mod unsent_comments;
 mod writes;
@@ -300,6 +301,7 @@ pub struct Projects {
     open: Claims<PathBuf>,
     /// The projects remembered for the next launch, once [`Self::launch`] gives a backend.
     recent: Option<recent::Recent>,
+    tabs: tabs::RememberedTabs,
     git_check: git_check::GitCheck,
     unsent: Vec<UnsentPage>,
 }
@@ -353,6 +355,7 @@ impl Projects {
             shown: Claims::default(),
             open: Claims::default(),
             recent: None,
+            tabs: tabs::RememberedTabs::default(),
             git_check: git_check::GitCheck::default(),
             unsent: Vec::new(),
         }

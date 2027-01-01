@@ -85,6 +85,7 @@ impl Projects {
     ) -> Task<Option<(ProjectId, PathBuf)>> {
         let read = backend.map(|backend| {
             let backend = Backend::new(backend, Origin::Config);
+            let tabs = self.read_tabs(backend.clone(), cx);
             let read = backend.call(
                 "Couldn't read the projects opened before",
                 |backend| backend.read(),
@@ -95,13 +96,16 @@ impl Projects {
                 projects: Vec::new(),
                 writes: Queue::default(),
             });
-            read
+            (read, tabs)
         });
         let looking = self.check_git(cx);
         let (shown, first) = oneshot::channel();
         cx.spawn(async move |this, cx| {
             let remembered = match read {
-                Some(read) => read.await.unwrap_or_default(),
+                Some((read, tabs)) => {
+                    tabs.await;
+                    read.await.unwrap_or_default()
+                }
                 None => Vec::new(),
             };
             looking.await;

@@ -100,6 +100,8 @@ pub(in crate::project) struct FileTab {
     pub preview: bool,
     /// Where the editor was in the file when another tab showed, to show it there again.
     pub place: Option<Box<Place>>,
+    /// Whether the tab is from when the worktree last showed, so its file may be gone.
+    pub reopened: bool,
 }
 
 pub(in crate::project) struct ItemTab {
@@ -147,7 +149,13 @@ impl FileTab {
             changed,
             preview,
             place: None,
+            reopened: false,
         }
+    }
+
+    /// Whether nothing has asked for the file yet, as in a reopened tab that hasn't shown.
+    pub fn unread(&self) -> bool {
+        matches!(self.opened, Load::Loading) && self.opening.is_none()
     }
 
     pub fn unsaved(&self, cx: &App) -> bool {
@@ -225,6 +233,11 @@ impl Tabs {
             Tab::File(file) => Some(file),
             Tab::Item(_) => None,
         }
+    }
+
+    /// The one selected last comes first.
+    pub fn recent(&self) -> impl Iterator<Item = &TabId> {
+        self.recent.iter().rev()
     }
 
     pub fn position(&self, id: &TabId) -> Option<usize> {

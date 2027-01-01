@@ -1,14 +1,14 @@
-//! The recent contract: what every `RecentBackend` must do with the projects it remembers.
+//! The recent contract: what every `RecentBackend` must do with what it remembers.
 
 use std::{
     path::Path,
     time::{Duration, SystemTime},
 };
 
-use crate::{RecentBackend, RecentProject};
+use crate::{OpenTabs, RecentBackend, RecentProject, TabRow, TabSplit, WorktreeTabs};
 
 /// A check of the recent contract, run on a backend with nothing written to it yet, remembering
-/// projects at two roots. The roots must exist, since a project whose root is gone reads as
+/// projects at two roots. The roots must exist, since a project or worktree that's gone reads as
 /// forgotten.
 pub type Check = fn(&dyn RecentBackend, [&Path; 2]);
 
@@ -25,6 +25,7 @@ macro_rules! recent_contract {
             self::{
                 nothing_written_reads_as_empty,
                 each_write_replaces_the_projects_newest_first,
+                each_write_replaces_the_tabs,
             },
         }
     };
@@ -35,6 +36,7 @@ pub const CHECKS: &[(&str, Check)] = crate::recent_contract!(@checks contract_ta
 
 fn nothing_written_reads_as_empty(backend: &dyn RecentBackend, _: [&Path; 2]) {
     assert_eq!(backend.read().unwrap(), []);
+    assert_eq!(backend.read_tabs().unwrap(), []);
 }
 
 fn each_write_replaces_the_projects_newest_first(backend: &dyn RecentBackend, roots: [&Path; 2]) {
@@ -48,4 +50,42 @@ fn each_write_replaces_the_projects_newest_first(backend: &dyn RecentBackend, ro
     assert_eq!(backend.read().unwrap(), [newer.clone(), older]);
     backend.write(std::slice::from_ref(&newer)).unwrap();
     assert_eq!(backend.read().unwrap(), [newer]);
+}
+
+fn each_write_replaces_the_tabs(backend: &dyn RecentBackend, roots: [&Path; 2]) {
+    let split = WorktreeTabs {
+        worktree: roots[0].into(),
+        tabs: OpenTabs {
+            on_page: true,
+            first: TabRow {
+                files: vec!["src/main.rs".into(), "README.md".into()],
+                selected: Some(1),
+                preview: Some(0),
+            },
+            split: Some(TabSplit {
+                down: true,
+                used: true,
+                first_percent: 30,
+                second: TabRow {
+                    files: vec!["Cargo.toml".into()],
+                    selected: Some(0),
+                    preview: None,
+                },
+            }),
+            ..OpenTabs::default()
+        },
+    };
+    let emptied = WorktreeTabs {
+        worktree: roots[1].into(),
+        tabs: OpenTabs {
+            emptied: true,
+            ..OpenTabs::default()
+        },
+    };
+    backend
+        .write_tabs(&[split.clone(), emptied.clone()])
+        .unwrap();
+    assert_eq!(backend.read_tabs().unwrap(), [split, emptied.clone()]);
+    backend.write_tabs(std::slice::from_ref(&emptied)).unwrap();
+    assert_eq!(backend.read_tabs().unwrap(), [emptied]);
 }

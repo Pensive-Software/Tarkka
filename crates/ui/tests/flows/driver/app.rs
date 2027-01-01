@@ -10,9 +10,9 @@ use std::{
 
 use gpui::{AppContext as _, Entity, Global, TestAppContext, VisualTestContext};
 use model::{
-    Changes, Desktop, Earlier, FileChange, FileKey, FileManager, GitBackend as _, ProjectId,
-    Projects, PullRequestLists, Repository, Runs, ServerItem, Source, Terminals, Trust,
-    TrustedRepositories, Updates, Version,
+    Changes, Desktop, Earlier, FileChange, FileKey, FileManager, GitBackend as _, OpenTabs,
+    ProjectId, Projects, PullRequestLists, Repository, Runs, ServerItem, Source, TabRow, Terminals,
+    Trust, TrustedRepositories, Updates, Version,
     fixtures::{self, FakeForge, FakeGit, FakeLanguageServers, FakePty, FakeUpdates},
 };
 use ui::Tarkka;
@@ -175,6 +175,18 @@ impl App {
         })
     }
 
+    /// Whether the uncommitted file at `path` in `worktree` is read and open.
+    pub fn has_open(&mut self, worktree: &str, path: &str) -> bool {
+        let key = FileKey {
+            source: Source::Uncommitted,
+            path: path.into(),
+        };
+        self.projects.update(&mut self.cx, |projects, cx| {
+            let state = projects.worktree(Path::new(worktree), cx);
+            state.read(cx).document(&key).is_some()
+        })
+    }
+
     /// Reads `source` as the user's settings file.
     pub fn user_settings(&mut self, source: &str) {
         self.load_settings(|cx| settings::Settings::load(source, cx));
@@ -207,6 +219,21 @@ impl App {
         });
         let (project, _) = opening.await.expect("the repository opens");
         project
+    }
+
+    /// Has `files` open in `worktree`, the last one shown, as the launch before left them.
+    pub fn left_open(&mut self, worktree: &str, files: &[&str]) {
+        let tabs = OpenTabs {
+            first: TabRow {
+                files: files.iter().map(PathBuf::from).collect(),
+                selected: Some(files.len() - 1),
+                preview: None,
+            },
+            ..OpenTabs::default()
+        };
+        self.projects.update(&mut self.cx, |projects, cx| {
+            projects.remember_tabs(Path::new(worktree), tabs, cx)
+        });
     }
 
     /// A window on `project`, laid out and idle.

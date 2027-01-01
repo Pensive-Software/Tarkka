@@ -116,7 +116,7 @@ pub use pull_request::{
     StateChange, Verdict,
 };
 pub use pull_request_list::{PullRequestList, PullRequestLists, Unread};
-pub use recent::{RecentBackend, RecentProject};
+pub use recent::{OpenTabs, RecentBackend, RecentProject, TabRow, TabSplit, WorktreeTabs};
 pub use review::{
     CommentOnForge, DiffLine, Remark, ReviewComment, ReviewPlace, ReviewThread, ThreadOnForge,
 };

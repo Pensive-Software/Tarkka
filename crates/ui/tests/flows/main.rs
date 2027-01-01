@@ -26,6 +26,7 @@ mod quitting;
 mod reading;
 mod rebase_screen;
 mod removal;
+mod reopening;
 mod reverting;
 mod runs;
 mod server_items;
