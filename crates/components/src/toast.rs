@@ -11,8 +11,8 @@ use theme::{ActiveTheme, Dp, HAIRLINE, IconSize, Shadow, Typeset, dp};
 use web_time::Instant;
 
 use crate::{
-    Animate, Button, ButtonStyle, Callback, CopyButton, Fix, IconButton, IconName, Tag, Tone,
-    callback, child_id, error_text::ErrorText,
+    Animate, Button, ButtonStyle, Callback, CopyButton, Fix, IconButton, IconName, Spinner, Tag,
+    Tone, callback, child_id, error_text::ErrorText, outcome::outline,
 };
 
 /// Wide enough for a path in its detail before it wraps.
@@ -22,6 +22,7 @@ const WIDTH: Dp = dp(340.);
 pub struct Toast {
     id: ElementId,
     tone: Tone,
+    working: bool,
     title: SharedString,
     tag: Option<Tag>,
     detail: Option<AnyElement>,
@@ -38,6 +39,7 @@ impl Toast {
         Self {
             id: id.into(),
             tone,
+            working: false,
             title: title.into(),
             tag: None,
             detail: None,
@@ -48,6 +50,13 @@ impl Toast {
             on_close: None,
             on_hover: None,
         }
+    }
+
+    /// Spins in place of the tone's icon, and can't be closed. The outline eases into the tone that
+    /// comes after.
+    pub fn working(mut self, working: bool) -> Self {
+        self.working = working;
+        self
     }
 
     /// Follows the title, such as where a failure came from.
@@ -119,7 +128,7 @@ impl Toast {
 }
 
 impl RenderOnce for Toast {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
         let colors = &theme.colors;
         let density = cx.density();
@@ -153,19 +162,30 @@ impl RenderOnce for Toast {
                 CopyButton::new("copy", text)
                     .look(|button| button.size(dp(20.)).color(|colors| colors.text_faint))
             }))
-            .child(
-                div().debug_selector(|| "toast-close".into()).child(
-                    IconButton::new("close", IconName::X)
-                        .size(dp(20.))
-                        .on_raised()
-                        .color(|colors| colors.text_faint)
-                        .when_some(self.on_close, |button, handler| {
-                            button.on_click(move |window, cx| handler((), window, cx))
-                        }),
-                ),
-            );
-        div()
-            .id(self.id)
+            .when(!self.working, |buttons| {
+                buttons.child(
+                    div().debug_selector(|| "toast-close".into()).child(
+                        IconButton::new("close", IconName::X)
+                            .size(dp(20.))
+                            .on_raised()
+                            .color(|colors| colors.text_faint)
+                            .when_some(self.on_close, |button, handler| {
+                                button.on_click(move |window, cx| handler((), window, cx))
+                            }),
+                    ),
+                )
+            });
+        let icon = match self.working {
+            true => Some(
+                Spinner::new("working")
+                    .size(IconSize::Large)
+                    .into_any_element(),
+            ),
+            false => (self.tone.icon(IconSize::Large, colors)).map(IntoElement::into_any_element),
+        };
+        let rest = colors.border;
+        let toast = div()
+            .id(self.id.clone())
             .debug_selector(|| "toast".into())
             .block_mouse_except_scroll()
             .relative()
@@ -178,14 +198,9 @@ impl RenderOnce for Toast {
             .overflow_hidden()
             .rounded(density.radius_lg)
             .border_1()
-            .border_color(self.tone.outline(colors))
             .bg(colors.surface_raised)
             .shadow(Shadow::Medium.layers(cx))
-            .children(
-                self.tone
-                    .icon(IconSize::Large, colors)
-                    .map(|icon| div().mt_0p5().child(icon)),
-            )
+            .children(icon.map(|icon| div().mt_0p5().child(icon)))
             .child(
                 div()
                     .flex()
@@ -228,7 +243,8 @@ impl RenderOnce for Toast {
             .children(line)
             .when_some(self.on_hover, |toast, handler| {
                 toast.on_hover(move |hovered, window, cx| handler(*hovered, window, cx))
-            })
+            });
+        outline(toast, &self.id, Some(rest), self.tone, window, cx)
     }
 }
 

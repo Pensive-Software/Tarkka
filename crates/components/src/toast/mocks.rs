@@ -45,6 +45,14 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                                 .into_any_element(),
                         ),
                         (
+                            "Working",
+                            Toast::new("working", Tone::Neutral, "Pushing")
+                                .working(true)
+                                .tag(Tag::new("Git"))
+                                .note("2 commits to origin/feat/command-palette")
+                                .into_any_element(),
+                        ),
+                        (
                             "Success",
                             Toast::new("success", Tone::Success, "Cloned harbor")
                                 .tag(Tag::new("Git"))
@@ -55,6 +63,6 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                 )
                 .into_any_element()
         })
-        .size(960., 360.),
+        .size(960., 480.),
     ]
 }

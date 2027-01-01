@@ -105,6 +105,7 @@ impl Projects {
         };
         let done = self.run(
             operation,
+            None,
             |this, failure, cx| {
                 let write = this.write(
                     &from,
@@ -163,6 +164,7 @@ impl Projects {
         };
         self.run(
             operation,
+            None,
             |this, failure, cx| {
                 let write =
                     this.write(&from, failure, Touches::Git, cx, move |git, from, trust| {

@@ -12,6 +12,7 @@ use crate::{age::age, view_callback, view_callback_with};
 
 pub(crate) fn tone(severity: Severity) -> Tone {
     match severity {
+        Severity::Working => Tone::Neutral,
         Severity::Success => Tone::Success,
         Severity::Warning => Tone::Warning,
         Severity::Error => Tone::Error,
@@ -66,17 +67,22 @@ pub(crate) fn declare_settings(cx: &mut App) {
     Settings::declare(Page::new(&CATEGORY, "Toasts"), settings, cx);
 }
 
-/// A toast on screen. It drains unless the pointer holds it.
+/// A toast on screen. It drains unless the pointer holds it, or the work it's about isn't over.
 struct Shown {
     id: u64,
     notice: Notice,
     countdown: Countdown,
+    hovered: bool,
 }
 
 impl Shown {
+    fn is_working(&self) -> bool {
+        self.notice.severity == Severity::Working
+    }
+
     /// All but a success fold into the badge, so those show the time left until they do.
     fn shows_timer(&self) -> bool {
-        self.notice.severity != Severity::Success
+        self.notice.severity > Severity::Success
     }
 }
 
@@ -129,21 +135,25 @@ impl NoticeOverlay {
         cx.notify();
     }
 
-    /// Adds the toasts that aren't on screen yet, and drops the ones the model folded.
+    /// Adds the toasts that aren't on screen yet, turns the ones whose work is over, and drops the ones
+    /// the model folded.
     fn sync(&mut self, window: &Window, cx: &mut Context<Self>) {
         let waiting = self.notices.read(cx).toasts().to_vec();
         self.toasts
             .retain(|shown| waiting.iter().any(|(id, _)| *id == shown.id));
         let total = Duration::from_secs(TOAST_SECONDS.get(window, cx).into());
         for (id, notice) in waiting {
-            if !self.toasts.iter().any(|shown| shown.id == id) {
-                self.toasts.push(Shown {
+            match self.toasts.iter_mut().find(|shown| shown.id == id) {
+                Some(shown) if shown.notice == notice => continue,
+                Some(shown) => shown.notice = notice,
+                None => self.toasts.push(Shown {
                     id,
                     notice,
                     countdown: Countdown::new(total),
-                });
-                self.drain(id, cx);
+                    hovered: false,
+                }),
             }
+            self.drain(id, cx);
         }
         let (errors, warnings) = self.notices.read(cx).counts();
         if errors + warnings == 0 {
@@ -156,6 +166,12 @@ impl NoticeOverlay {
         let Some(shown) = self.toasts.iter_mut().find(|shown| shown.id == id) else {
             return;
         };
+        if shown.is_working() {
+            return;
+        }
+        if shown.hovered {
+            return self.notices.update(cx, |notices, _| notices.pause(id));
+        }
         (shown.countdown).run(cx, move |this, cx| {
             this.notices
                 .update(cx, |notices, cx| notices.expire(id, cx))
@@ -167,6 +183,10 @@ impl NoticeOverlay {
         let Some(shown) = self.toasts.iter_mut().find(|shown| shown.id == id) else {
             return;
         };
+        shown.hovered = hovered;
+        if shown.is_working() {
+            return;
+        }
         // Held means not draining, so a repeated hover event changes nothing.
         match (hovered, shown.countdown.held()) {
             (true, false) => {
@@ -192,6 +212,7 @@ impl NoticeOverlay {
             desktop.shown_in(&notice.title),
         )
         .tag(tag(notice.origin))
+        .working(shown.is_working())
         .on_close(view_callback(cx, move |this: &mut Self, _, cx| {
             this.notices.update(cx, |notices, cx| notices.fold(id, cx))
         }))
@@ -200,7 +221,7 @@ impl NoticeOverlay {
             move |this: &mut Self, hovered, _, cx| this.hover(id, hovered, cx),
         ));
         let toast = match &notice.detail {
-            Some(detail) if notice.severity == Severity::Success => {
+            Some(detail) if notice.severity <= Severity::Success => {
                 toast.note(desktop.shown_in(&detail.text))
             }
             Some(detail) => toast

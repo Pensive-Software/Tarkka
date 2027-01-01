@@ -6,9 +6,10 @@ use gpui::SharedString;
 
 use crate::GitProblem;
 
-/// From good news to a failure.
+/// From work that isn't over, through good news, to a failure.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Severity {
+    Working,
     Success,
     Warning,
     Error,
@@ -159,6 +160,14 @@ impl Notice {
                 Some(problem) => problem.explained(),
                 None => format!("{error:#}").into(),
             }),
+        }
+    }
+
+    /// Work under way in `origin`, such as "Pushing".
+    pub fn working(title: impl Into<SharedString>, origin: Origin) -> Self {
+        Self {
+            severity: Severity::Working,
+            ..Self::done(title, origin)
         }
     }
 

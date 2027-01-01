@@ -28,6 +28,7 @@ mod merging;
 mod notice;
 mod notices;
 mod package_file;
+mod progress;
 mod project_file;
 mod projects;
 mod pty;

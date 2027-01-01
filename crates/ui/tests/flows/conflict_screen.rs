@@ -1046,7 +1046,9 @@ fn an_abort_drops_answers_that_werent_saved_in_an_open_file_too(cx: &mut TestApp
     window.deactivate();
     window.activate();
     assert_eq!(app.file(DOTFILES_ROOT, ".gitconfig"), before);
-    assert!(!window.shows("toast"));
+    assert!(window.shows("toast:Aborted the merge"));
+    window.click("toast-close");
+    assert!(!window.shows("toast"), "the file couldn't be saved");
 }
 
 /// The mock people are shown, from the pull to the merge commit.

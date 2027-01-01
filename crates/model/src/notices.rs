@@ -87,14 +87,28 @@ impl Notices {
         self.add(notice, false, cx);
     }
 
-    fn add(&mut self, notice: Notice, toast: bool, cx: &mut Context<Self>) {
+    /// Toasts that work is under way, until [`Self::turn`] or [`Self::fold`] gets the id this returns.
+    pub fn start(&mut self, notice: Notice, cx: &mut Context<Self>) -> u64 {
+        self.add(notice, true, cx)
+    }
+
+    /// Reports `notice` in place of the toast `started`.
+    pub fn turn(&mut self, started: u64, notice: Notice, cx: &mut Context<Self>) {
+        self.add(notice.clone(), false, cx);
+        let mut toasts = self.toasts.iter_mut();
+        if let Some((_, toast)) = toasts.find(|(id, _)| *id == started) {
+            *toast = notice;
+        }
+    }
+
+    fn add(&mut self, notice: Notice, toast: bool, cx: &mut Context<Self>) -> u64 {
         let id = self.next_id;
         self.next_id += 1;
         let at = self.now();
         if notice.severity == Severity::Error {
             self.errors_reported += 1;
         }
-        if notice.severity != Severity::Success {
+        if notice.severity > Severity::Success {
             match self.held.iter_mut().find(|held| held.notice == notice) {
                 Some(held) => {
                     held.count += 1;
@@ -112,6 +126,7 @@ impl Notices {
             self.toasts.push((id, notice));
         }
         cx.notify();
+        id
     }
 
     pub fn now(&self) -> SystemTime {

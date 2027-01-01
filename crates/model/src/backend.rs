@@ -6,7 +6,7 @@ use std::{fmt::Debug, hash::Hash, sync::Arc};
 use anyhow::{Error, Result};
 use gpui::{App, SharedString, Task};
 
-use crate::{Claims, Notice, Notices, Origin};
+use crate::{Claims, Notice, Notices, Origin, progress::Progress};
 
 /// A model holds this instead of the backend itself, so no call can skip the report.
 #[derive(Debug)]
@@ -106,19 +106,21 @@ impl<B: ?Sized + Send + Sync + 'static> Backend<B> {
         let origin = self.origin;
         cx.spawn(async move |cx| {
             let result = running.await;
+            let claimed = failure.claimed();
+            if claimed {
+                cx.update(|cx| failure.progress.end(None, cx));
+            }
             if let Err(error) = &result
                 && !failure.is_known(error)
             {
-                let claimed = failure.claimed();
                 let notice = Notice::failed(failure.title, origin, error);
                 cx.update(|cx| {
-                    Notices::global(cx).update(cx, |notices, cx| {
-                        match (failure.replaces, claimed) {
-                            (true, _) => notices.replace_shown(notice, cx),
-                            (false, true) => notices.report_shown(notice, cx),
-                            (false, false) => notices.report(notice, cx),
-                        }
-                    })
+                    let notices = Notices::global(cx);
+                    match (failure.replaces, claimed) {
+                        (true, _) => notices.update(cx, |it, cx| it.replace_shown(notice, cx)),
+                        (false, true) => notices.update(cx, |it, cx| it.report_shown(notice, cx)),
+                        (false, false) => failure.progress.end(Some(notice), cx),
+                    }
                 });
             }
             result
@@ -139,6 +141,8 @@ pub struct Failure {
     replaces: bool,
     /// Whether the person was told of an error before, asked when the call fails.
     known: Option<IsKnown>,
+    /// What says that the work is under way, which a toast of the failure takes the place of.
+    progress: Progress,
 }
 
 impl Failure {
@@ -155,6 +159,7 @@ impl Failure {
             claimed: Some(Box::new(move || claims.claimed(&key))),
             replaces: false,
             known: None,
+            progress: Progress::default(),
         }
     }
 
@@ -166,6 +171,7 @@ impl Failure {
             claimed: None,
             replaces: true,
             known: None,
+            progress: Progress::default(),
         }
     }
 
@@ -176,6 +182,10 @@ impl Failure {
             known: Some(Box::new(known)),
             ..self
         }
+    }
+
+    pub(crate) fn in_place_of(self, progress: Progress) -> Self {
+        Self { progress, ..self }
     }
 
     fn is_known(&self, error: &Error) -> bool {
@@ -206,6 +216,7 @@ impl From<SharedString> for Failure {
             claimed: None,
             replaces: false,
             known: None,
+            progress: Progress::default(),
         }
     }
 }

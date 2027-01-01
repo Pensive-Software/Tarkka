@@ -9,9 +9,12 @@ use std::{
 
 use anyhow::Result;
 use futures::{FutureExt as _, channel::oneshot};
-use gpui::{AsyncApp, Context, SharedString, Task, WeakEntity};
+use gpui::{App, AsyncApp, Context, SharedString, Task, WeakEntity};
 
-use super::{GitWork, Operation, ProjectId, Projects, Trust, WorktreeState, operations::Says};
+use super::{
+    GitWork, Operation, ProjectId, Projects, Trust, WorktreeState,
+    operations::{Described, Says},
+};
 use crate::{
     Changes, Checkout, ConflictSide, Document, Failure, FileChange, GitBackend, Load, Merged,
     Notice, Notices, Origin, Prompts, Reconcile, Severity, Version, list_order,
@@ -312,7 +315,7 @@ impl Projects {
         self.save_then_work(
             |()| Says::Done,
             worktree,
-            GitWork::Commit,
+            GitWork::Commit.about(message.lines().next().map(str::to_owned)),
             unsaved,
             cx,
             move |git, worktree, trust| git.commit(worktree, trust, &message),
@@ -355,6 +358,19 @@ impl Projects {
     #[cfg(any(test, feature = "fixtures"))]
     pub(crate) fn insert_fetched(&mut self, project: ProjectId, at: SystemTime) {
         self.project_state_mut(project).fetch_finished = Some(at);
+    }
+
+    /// Keeps the writes made from now on waiting until what it gives is dropped.
+    #[cfg(any(test, feature = "fixtures"))]
+    pub fn hold_writes(&mut self, cx: &mut Context<Self>) -> oneshot::Sender<()> {
+        let (hold, held) = oneshot::channel();
+        self.writes.push(
+            async move |_, _| {
+                held.await.ok();
+            },
+            cx,
+        );
+        hold
     }
 
     /// [`Self::fetch`] that the user didn't ask for, skipped in a repository that isn't trusted,
@@ -430,7 +446,8 @@ impl Projects {
 
     /// Moves `worktree`'s branch up to its upstream, refusing to merge or rebase.
     pub fn pull(&mut self, worktree: &Path, cx: &mut Context<Self>) -> Task<Result<()>> {
-        self.write_work(worktree, GitWork::Pull, cx, |git, worktree, trust| {
+        let work = GitWork::Pull.about(self.pulled_from(worktree, cx));
+        self.write_work(worktree, work, cx, |git, worktree, trust| {
             git.pull(worktree, trust)
         })
     }
@@ -447,7 +464,7 @@ impl Projects {
         self.write_work_saying(
             merge_says,
             worktree,
-            GitWork::Pull,
+            GitWork::Pull.about(self.pulled_from(worktree, cx)),
             cx,
             move |git, at, trust| git.pull_with(at, trust, how),
         )
@@ -484,9 +501,16 @@ impl Projects {
 
     /// Sends `worktree`'s commits to its upstream, setting one up when there's none.
     pub fn push(&mut self, worktree: &Path, cx: &mut Context<Self>) -> Task<Result<()>> {
-        self.write_work(worktree, GitWork::Push, cx, |git, worktree, trust| {
+        let pushed = self.changes(worktree, cx).and_then(|it| pushed(it));
+        let work = GitWork::Push.about(pushed);
+        self.write_work(worktree, work, cx, |git, worktree, trust| {
             git.push(worktree, trust)
         })
+    }
+
+    fn pulled_from(&self, worktree: &Path, cx: &App) -> Option<String> {
+        let upstream = self.changes(worktree, cx)?.upstream.as_ref()?;
+        Some(format!("From {}", upstream.remote))
     }
 
     /// Checks out a branch in `worktree`, then reads the project's branches and themes again. Git
@@ -556,12 +580,27 @@ impl Projects {
         branch: SharedString,
         cx: &mut Context<Self>,
     ) -> Task<Result<Merged>> {
-        self.write(
-            worktree,
-            "Couldn't merge".into(),
-            Touches::Files,
+        let project = self.project_at(worktree);
+        let into = project.and_then(|project| self.branch(project, worktree));
+        let about = into.map(|into| format!("Into {into}").into());
+        let operation = Operation::Merge {
+            worktree: worktree.to_path_buf(),
+            branch: branch.clone(),
+        };
+        self.run(
+            operation,
+            about,
+            |this, failure, cx| {
+                this.write(
+                    worktree,
+                    failure,
+                    Touches::Files,
+                    cx,
+                    move |git, worktree, trust| git.merge(worktree, trust, &branch),
+                )
+            },
+            merge_says,
             cx,
-            move |git, worktree, trust| git.merge(worktree, trust, &branch),
         )
     }
 
@@ -594,7 +633,7 @@ impl Projects {
         self.save_then_work(
             |()| Says::Done,
             worktree,
-            GitWork::Stash,
+            GitWork::Stash.about(Some(message.clone())),
             unsaved,
             cx,
             move |git, worktree, trust| {
@@ -612,12 +651,16 @@ impl Projects {
         sha: SharedString,
         cx: &mut Context<Self>,
     ) -> Task<Result<()>> {
-        self.write_work(
-            worktree,
-            GitWork::DropStash,
-            cx,
-            move |git, worktree, trust| git.drop_stash(worktree, trust, &sha),
-        )
+        let work = GitWork::DropStash.about(self.stash_named(worktree, &sha, cx));
+        self.write_work(worktree, work, cx, move |git, worktree, trust| {
+            git.drop_stash(worktree, trust, &sha)
+        })
+    }
+
+    pub(super) fn stash_named(&self, worktree: &Path, sha: &str, cx: &App) -> Option<SharedString> {
+        let mut stashes = self.changes(worktree, cx)?.stashes.iter();
+        let stash = stashes.find(|stash| stash.sha == sha)?;
+        Some(stash.message.clone())
     }
 
     /// [`Self::write`] as `work`, which runs once at a time in `worktree` and reports how it
@@ -626,7 +669,7 @@ impl Projects {
     fn write_work<T: Send + 'static>(
         &mut self,
         worktree: &Path,
-        work: GitWork,
+        work: impl Into<Described>,
         cx: &mut Context<Self>,
         git_work: impl FnOnce(&dyn GitBackend, &Path, Trust) -> Result<T> + Send + 'static,
     ) -> Task<Result<T>> {
@@ -639,15 +682,17 @@ impl Projects {
         &mut self,
         says: impl FnOnce(&T) -> Says + 'static,
         worktree: &Path,
-        work: GitWork,
+        work: impl Into<Described>,
         cx: &mut Context<Self>,
         git_work: impl FnOnce(&dyn GitBackend, &Path, Trust) -> Result<T> + Send + 'static,
     ) -> Task<Result<T>> {
+        let Described { work, about } = work.into();
         let project = self.project_at(worktree).filter(|_| work.reaches_remote());
         let state = project.and_then(|project| self.project_states.get(&project));
         let fetching = state.and_then(|state| state.fetching.clone());
         self.run(
             Operation::git(worktree, work),
+            about,
             |this, failure, cx| {
                 let fetched = async move |_: &WeakEntity<Self>, _: &mut AsyncApp| {
                     if let Some(fetching) = fetching {
@@ -668,13 +713,15 @@ impl Projects {
         &mut self,
         says: impl FnOnce(&T) -> Says + 'static,
         worktree: &Path,
-        work: GitWork,
+        work: impl Into<Described>,
         unsaved: Vec<PathBuf>,
         cx: &mut Context<Self>,
         git_work: impl FnOnce(&dyn GitBackend, &Path, Trust) -> Result<T> + Send + 'static,
     ) -> Task<Result<T>> {
+        let Described { work, about } = work.into();
         self.run(
             Operation::git(worktree, work),
+            about,
             |this, failure, cx| {
                 let saved = this.save_as_staged(worktree, unsaved, cx);
                 this.write_after(saved, worktree, failure, work.touches(), cx, git_work)
@@ -777,6 +824,19 @@ impl Projects {
             self.read_repository(project, cx).detach();
         }
     }
+}
+
+/// Such as "2 commits to origin/main". The remote isn't known before the first push sets one up.
+fn pushed(changes: &Changes) -> Option<String> {
+    let commits = match changes.ahead_of_upstream() {
+        0 => return None,
+        1 => "1 commit".to_owned(),
+        count => format!("{count} commits"),
+    };
+    Some(match &changes.upstream {
+        Some(upstream) => format!("{commits} to {}", upstream.remote),
+        None => commits,
+    })
 }
 
 fn merge_says(merged: &Merged) -> Says {

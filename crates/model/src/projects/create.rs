@@ -31,7 +31,7 @@ impl Projects {
                 .call(failure, move |git| git.clone_repository(&url, &target), cx);
             this.open_made(made, path, false, cx)
         };
-        self.run(operation, start, |_| Says::Done, cx)
+        self.run(operation, None, start, |_| Says::Done, cx)
     }
 
     /// Makes an empty repository at `path` and opens it, trusted, since the user just made it. A
@@ -46,7 +46,7 @@ impl Projects {
             let made = this.git.call(failure, move |git| git.init(&target), cx);
             this.open_made(made, path, true, cx)
         };
-        self.run(operation, start, |_| Says::Done, cx)
+        self.run(operation, None, start, |_| Says::Done, cx)
     }
 
     /// Opens the repository at `path` once `made` has made it, and trusts it if `trusted`, or

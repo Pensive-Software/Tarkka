@@ -1,14 +1,20 @@
 //! Git work that `Projects` runs for the views, which they watch rather than own: what's running,
 //! one of each at a time, and how each one went, for every window to show.
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use anyhow::{Result, anyhow};
 use futures::channel::oneshot;
 use gpui::{Context, EventEmitter, SharedString, Task};
 
 use super::{Projects, writes::Touches};
-use crate::{Claim, Failure, Notice, Notices, Origin};
+use crate::{Claim, Detail, Failure, Notice, Notices, Origin, progress::Progress};
+
+/// How long work runs before a toast says that it does, so that what's quick only says how it went.
+const SLOW: Duration = Duration::from_millis(300);
 
 /// Git work a control in a worktree starts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -125,6 +131,39 @@ impl GitWork {
             GitWork::Revert => "Reverted",
         }
     }
+
+    /// [`Self::done`] for where no button says what it was done to.
+    fn done_to(self) -> &'static str {
+        match self {
+            GitWork::PopStash => "Popped the stash",
+            GitWork::ApplyStash => "Applied the stash",
+            GitWork::DropStash => "Dropped the stash",
+            GitWork::AbortMerge => "Aborted the merge",
+            GitWork::AbortRebase => "Aborted the rebase",
+            GitWork::AbortRevert => "Aborted the revert",
+            _ => self.done(),
+        }
+    }
+
+    /// The work with the line under its title, such as "2 commits to origin/main".
+    pub(super) fn about(self, about: Option<impl Into<SharedString>>) -> Described {
+        Described {
+            work: self,
+            about: about.map(Into::into),
+        }
+    }
+}
+
+/// Git work, and what its toast says under the title.
+pub(super) struct Described {
+    pub work: GitWork,
+    pub about: Option<SharedString>,
+}
+
+impl From<GitWork> for Described {
+    fn from(work: GitWork) -> Self {
+        Self { work, about: None }
+    }
 }
 
 /// Work that runs to the end whatever happens to the window that started it.
@@ -136,6 +175,11 @@ pub enum Operation {
     Create { path: PathBuf },
     /// `work` in the worktree at `worktree`. Each runs once at a time in each worktree.
     Git { worktree: PathBuf, work: GitWork },
+    /// Merging `branch` into the one checked out in `worktree`.
+    Merge {
+        worktree: PathBuf,
+        branch: SharedString,
+    },
     /// Deleting the linked worktree at `folder`.
     RemoveWorktree { folder: PathBuf },
     /// Deleting the branch `branch` of the repository at `root`.
@@ -155,6 +199,7 @@ impl Operation {
             Operation::Clone { path, .. } => format!("Cloned {}", folder_name(path)).into(),
             Operation::Create { path } => format!("Created {}", folder_name(path)).into(),
             Operation::Git { work, .. } => work.done().into(),
+            Operation::Merge { branch, .. } => format!("Merged {branch}").into(),
             Operation::RemoveWorktree { .. } => "Worktree deleted".into(),
             Operation::DeleteBranch { .. } => "Branch deleted".into(),
         };
@@ -171,10 +216,40 @@ impl Operation {
             Operation::Clone { url, .. } => format!("Couldn't clone {url}").into(),
             Operation::Create { path } => format!("Couldn't create {}", path.display()).into(),
             Operation::Git { work, .. } => work.failed().into(),
+            Operation::Merge { .. } => "Couldn't merge".into(),
             Operation::RemoveWorktree { .. } => "Couldn't delete worktree".into(),
             Operation::DeleteBranch { .. } => "Couldn't delete branch".into(),
         }
     }
+}
+
+impl Operation {
+    /// What its toast says while it runs and once it's done, over `about`. `None` for one that's shown
+    /// wherever the person is, or where they asked for it.
+    fn toasts(&self, about: Option<SharedString>) -> Option<(Notice, Notice)> {
+        let (doing, done) = match self {
+            Operation::Git { work, .. } => (capitalized(work.doing()), work.done_to().into()),
+            Operation::Merge { branch, .. } => {
+                (format!("Merging {branch}"), format!("Merged {branch}"))
+            }
+            _ => return None,
+        };
+        let detail = about.map(Detail::from);
+        let doing = Notice {
+            detail: detail.clone(),
+            ..Notice::working(doing, Origin::Git)
+        };
+        let done = Notice {
+            detail,
+            ..Notice::done(done, Origin::Git)
+        };
+        Some((doing, done))
+    }
+}
+
+fn capitalized(words: &str) -> String {
+    let (first, rest) = words.split_at(1);
+    first.to_uppercase() + rest
 }
 
 /// The last part of `path`, such as zed for ~/Projects/zed.
@@ -226,10 +301,12 @@ impl Projects {
     /// Starts `operation` with `start`, which gets how to report a failure, unless it's already
     /// running, or it's a clone and another is. A refused start fails without a report, since the
     /// operation already running reports how it went. Once it ends, [`Finished`] carries what
-    /// `says` gives for the result, or else the failure.
+    /// `says` gives for the result, or else the failure. Unless a control shows it, a toast says so
+    /// too, with `about` under its title.
     pub(super) fn run<T: Send + 'static>(
         &mut self,
         operation: Operation,
+        about: Option<SharedString>,
         start: impl FnOnce(&mut Self, Failure, &mut Context<Self>) -> Task<Result<T>>,
         says: impl FnOnce(&T) -> Says + 'static,
         cx: &mut Context<Self>,
@@ -239,14 +316,19 @@ impl Projects {
         }
         self.running.insert(operation.clone());
         cx.notify();
-        let failure = self.failure(&operation);
+        let progress = Progress::default();
+        let (doing, done) = operation.toasts(about).unzip();
+        let slow = doing.map(|doing| self.toast_once_slow(&operation, doing, &progress, cx));
+        let failure = self.failure(&operation).in_place_of(progress.clone());
         let work = start(self, failure, cx);
-        let (done, result) = oneshot::channel();
+        let (ended, result) = oneshot::channel();
         cx.spawn(async move |this, cx| {
             let result = work.await;
+            drop(slow);
             let says = result.as_ref().map(says);
             this.update(cx, |this, cx| {
                 this.running.remove(&operation);
+                progress.end(done.filter(|_| matches!(says, Ok(Says::Done))), cx);
                 let notice = match says {
                     Ok(Says::Done) => Some(operation.done()),
                     Ok(Says::Nothing) => None,
@@ -260,10 +342,39 @@ impl Projects {
                 cx.notify();
             })
             .ok();
-            done.send(result).ok();
+            ended.send(result).ok();
         })
         .detach();
         cx.background_executor().spawn(async move { result.await? })
+    }
+
+    fn toast_once_slow(
+        &self,
+        operation: &Operation,
+        doing: Notice,
+        progress: &Progress,
+        cx: &mut Context<Self>,
+    ) -> Task<()> {
+        let (operation, progress) = (operation.clone(), progress.clone());
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SLOW).await;
+            this.update(cx, |this, cx| {
+                if !this.is_claimed(&operation) {
+                    progress.start(doing, cx);
+                }
+            })
+            .ok();
+        })
+    }
+
+    /// Whether a control on screen shows how `operation` goes.
+    fn is_claimed(&self, operation: &Operation) -> bool {
+        match operation {
+            Operation::Git { worktree, work } => {
+                self.git_claims.claimed(&(worktree.clone(), *work))
+            }
+            _ => false,
+        }
     }
 
     /// A claim on how every clone went, for a title bar, which shows each one.
@@ -295,8 +406,10 @@ impl Projects {
             Operation::Git { worktree, work } => {
                 Failure::unless_claimed(title, &self.git_claims, (worktree.clone(), *work))
             }
-            // No control shows how a delete went, so a refused one toasts.
-            Operation::RemoveWorktree { .. } | Operation::DeleteBranch { .. } => title.into(),
+            // No control shows how a merge or a delete went, so a refused one toasts.
+            Operation::Merge { .. }
+            | Operation::RemoveWorktree { .. }
+            | Operation::DeleteBranch { .. } => title.into(),
         }
     }
 
@@ -311,6 +424,7 @@ impl Projects {
                 work.doing(),
                 worktree.display()
             )),
+            Operation::Merge { branch, .. } => Some(format!("Already merging {branch}")),
             Operation::RemoveWorktree { folder } => {
                 Some(format!("Already deleting {}", folder.display()))
             }

@@ -72,6 +72,28 @@ fn a_toast_under_the_pointer_in_one_window_stays_in_every_window(cx: &mut TestAp
 }
 
 #[gpui::test]
+fn a_toast_under_the_pointer_as_its_work_ends_stays_until_the_pointer_leaves(
+    cx: &mut TestAppContext,
+) {
+    let (overlay, _) = overlay(cx);
+    let notices = cx.update(Notices::global);
+    let pushing = Notice::working("Pushing", Origin::Git);
+    let id = notices.update(cx, |notices, cx| notices.start(pushing, cx));
+    cx.run_until_parked();
+    overlay.update(cx, |overlay, cx| overlay.hover(id, true, cx));
+    let pushed = Notice::done("Pushed", Origin::Git);
+    notices.update(cx, |notices, cx| notices.turn(id, pushed, cx));
+    cx.executor().advance_clock(Duration::from_secs(10));
+    cx.run_until_parked();
+    overlay.read_with(cx, |overlay, _| assert_eq!(overlay.toasts.len(), 1));
+
+    overlay.update(cx, |overlay, cx| overlay.hover(id, false, cx));
+    cx.executor().advance_clock(Duration::from_secs(3));
+    cx.run_until_parked();
+    overlay.read_with(cx, |overlay, _| assert!(overlay.toasts.is_empty()));
+}
+
+#[gpui::test]
 fn closing_a_window_lets_go_of_the_toast_it_held(cx: &mut TestAppContext) {
     let (closing, window) = overlay(cx);
     let (staying, _) = overlay(cx);

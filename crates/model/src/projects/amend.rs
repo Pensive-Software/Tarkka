@@ -55,7 +55,7 @@ impl Projects {
         let amend = self.save_then_work(
             |_| Says::Done,
             worktree,
-            GitWork::Commit,
+            GitWork::Commit.about(message.lines().next().map(str::to_owned)),
             unsaved,
             cx,
             move |git, worktree, trust| git.amend(worktree, trust, &message),

@@ -45,6 +45,7 @@ impl Projects {
             Restore::Pop => GitWork::PopStash,
             Restore::Apply => GitWork::ApplyStash,
         };
+        let work = work.about(self.stash_named(worktree, &sha, cx));
         let unfinished = self.changes(worktree, cx).and_then(|it| it.unfinished());
         let says = move |restored: &Restored| match restored {
             Restored::Clean => Says::Done,

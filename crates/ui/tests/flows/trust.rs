@@ -146,6 +146,7 @@ const CHANGES: [(&str, Ask, Did); 8] = [
 /// The untrusted tarkka window with its Changes panel showing, after Not now.
 fn not_now(cx: &mut TestAppContext) -> (App, Window) {
     let (app, mut window) = untrusted(cx);
+    window.activate();
     window.press(Key::Dismiss);
     window.click("rail:Changes");
     (app, window)

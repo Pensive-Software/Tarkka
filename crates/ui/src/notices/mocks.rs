@@ -100,11 +100,22 @@ fn merged(window: &mut Window, cx: &mut App) -> AnyView {
     mock_window::tarkka(Some(TARKKA), window, cx).into()
 }
 
+/// A push from the palette that takes a while.
+fn pushing(window: &mut Window, cx: &mut App) -> AnyView {
+    let notice = Notice {
+        detail: Some("2 commits to origin/feat/command-palette".into()),
+        ..Notice::working("Pushing", Origin::Git)
+    };
+    Notices::global(cx).update(cx, |notices, cx| notices.start(notice, cx));
+    mock_window::tarkka(Some(TARKKA), window, cx).into()
+}
+
 pub(crate) fn mocks() -> Vec<mock::Mock> {
     vec![
         mock_window::mock("notices", "toasting", |w, cx| window(false, w, cx)),
         mock_window::mock("notices", "list_open", |w, cx| window(true, w, cx)),
         mock_window::mock("notices", "git_too_old", git_too_old),
         mock_window::mock("notices", "merged", merged),
+        mock_window::mock("notices", "pushing", pushing),
     ]
 }

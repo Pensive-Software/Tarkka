@@ -300,6 +300,15 @@ impl App {
         self.cx.run_until_parked();
     }
 
+    /// Does `act` while Git is busy, with time passing as it does.
+    pub fn while_git_is_slow(&mut self, act: impl FnOnce()) {
+        let projects = self.projects.clone();
+        let hold = projects.update(&mut self.cx, |projects, cx| projects.hold_writes(cx));
+        act();
+        drop(hold);
+        self.cx.run_until_parked();
+    }
+
     /// Ends the app without closing a window first, as Quit in the macOS Dock does.
     pub fn quit_from_outside(&mut self) {
         self.cx.update(|cx| cx.shutdown());
