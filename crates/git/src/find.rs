@@ -4,7 +4,7 @@
 use std::{
     collections::HashSet,
     env,
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
     path::{Path, PathBuf},
     sync::{Mutex, PoisonError},
     time::{Duration, Instant},
@@ -88,6 +88,18 @@ fn candidates(path: &OsStr) -> Vec<PathBuf> {
         .map(|folder| git_in(&folder))
         .filter(|candidate| seen.insert(candidate.clone()))
         .collect()
+}
+
+/// `path`, then the install folders it lacks. Git's hooks and filters look for programs there, such
+/// as `npx` and `git-lfs`.
+pub(crate) fn with_install_folders(path: &OsStr) -> OsString {
+    let mut folders: Vec<_> = env::split_paths(path).collect();
+    for folder in install_folders() {
+        if !folders.contains(&folder) {
+            folders.push(folder);
+        }
+    }
+    env::join_paths(folders).unwrap_or_else(|_| path.to_owned())
 }
 
 fn git_in(folder: &Path) -> PathBuf {

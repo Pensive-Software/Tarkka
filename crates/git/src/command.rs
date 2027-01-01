@@ -3,6 +3,7 @@
 //! names.
 
 use std::{
+    env,
     error::Error,
     ffi::{OsStr, OsString},
     fmt,
@@ -16,7 +17,7 @@ use std::{
 use anyhow::{Context as _, Result, bail};
 use model::{GitBackend as _, Prompts, Trust};
 
-use crate::{GitCli, parse, repo_config};
+use crate::{GitCli, find, parse, repo_config};
 
 /// The variables that point Git at one repository, as `git rev-parse --local-env-vars` lists
 /// them. Inherited from a Git hook or a shell, they would override `-C`.
@@ -159,6 +160,11 @@ impl<'a> Runner<'a> {
     pub(crate) fn command(&self) -> Result<Command> {
         let mut command = clean(&self.cli.finder.git()?.path);
         command.arg("-C").arg(self.dir);
+        if cfg!(target_os = "macos")
+            && let Some(path) = env::var_os("PATH")
+        {
+            command.env("PATH", find::with_install_folders(&path));
+        }
         if self.prompts == Prompts::Never {
             // An empty askpass makes Git skip `core.askPass` and `SSH_ASKPASS` both.
             command

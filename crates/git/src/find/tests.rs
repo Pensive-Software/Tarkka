@@ -152,3 +152,20 @@ fn a_problem_stands_until_git_is_looked_for_again() {
     symlink(&path, git_in(&later)).unwrap();
     assert!(impatient.git().is_ok());
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn what_git_runs_gets_the_install_folders_after_our_path() {
+    let folder = tempfile::tempdir().unwrap();
+    let cli = GitCli::from_env();
+    let git = cli.at(folder.path(), Trust::Trusted).unwrap();
+    let print_path = ["-c", "alias.path=!printf %s \"$PATH\"", "path"];
+    let printed = String::from_utf8(git.git(&print_path).unwrap()).unwrap();
+    let given: Vec<_> = env::split_paths(&printed).collect();
+    let ours: Vec<_> = env::split_paths(&env::var_os("PATH").unwrap()).collect();
+    let last_of_ours = given.iter().rposition(|it| ours.contains(it)).unwrap();
+    for folder in install_folders() {
+        let added = given[last_of_ours..].contains(&folder);
+        assert!(added || ours.contains(&folder), "{printed}");
+    }
+}
