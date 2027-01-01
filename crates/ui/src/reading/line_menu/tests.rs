@@ -3,7 +3,7 @@ use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, po
 use super::*;
 use crate::{
     reading::tests::{number, page, settle, wheel, written},
-    test_support::{click, px},
+    test_support::{click, px, secondary},
 };
 
 fn right_click(line: DiffLine, view: &Entity<ReadingView>, cx: &mut VisualTestContext) {
@@ -21,6 +21,15 @@ fn pick(item: &'static str, cx: &mut VisualTestContext) {
 
 fn copied(cx: &mut VisualTestContext) -> String {
     pick("menu-item:Copy", cx);
+    clipboard(cx)
+}
+
+fn copied_by_key(cx: &mut VisualTestContext) -> String {
+    cx.simulate_keystrokes(&secondary("c"));
+    clipboard(cx)
+}
+
+fn clipboard(cx: &mut VisualTestContext) -> String {
     (cx.read_from_clipboard().and_then(|item| item.text())).unwrap()
 }
 
@@ -55,6 +64,37 @@ fn the_menu_is_on_the_lines_picked_or_else_the_one_right_clicked(cx: &mut TestAp
     pick("menu-item:Comment", cx);
     let moved = written(&view, cx).unwrap();
     assert_eq!((moved.0.as_str(), Some(moved.1)), ("Why?", on(4)));
+}
+
+#[gpui::test]
+fn the_copy_key_takes_the_picked_lines_unless_a_field_or_the_comments_have_the_keyboard(
+    cx: &mut TestAppContext,
+) {
+    let (view, cx) = page(1400., cx);
+    let at = number(0, DiffLine::New(0), &view, cx);
+    cx.simulate_click(at, Modifiers::shift());
+    settle(cx);
+    assert_eq!(copied_by_key(cx), "[package]");
+
+    cx.simulate_keystrokes("c");
+    cx.simulate_input("Why?");
+    cx.simulate_keystrokes(&secondary("a"));
+    assert_eq!(copied_by_key(cx), "Why?");
+
+    view.update_in(cx, |view, window, cx| {
+        window.focus(&view.find.focus_handle(cx), cx)
+    });
+    assert_eq!(copied_by_key(cx), "Why?", "nothing is selected");
+    cx.simulate_input("ferry");
+    cx.simulate_keystrokes(&secondary("a"));
+    assert_eq!(copied_by_key(cx), "ferry");
+
+    view.update_in(cx, |view, window, cx| {
+        window.focus(&view.focus_handle, cx);
+        view.toggle_comments(window, cx);
+    });
+    settle(cx);
+    assert_eq!(copied_by_key(cx), "ferry", "the comments cover the lines");
 }
 
 #[gpui::test]

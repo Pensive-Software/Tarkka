@@ -101,6 +101,7 @@ use crate::{
     blame::OpenBlamed,
     key_binding,
     popover::Popover,
+    text_editing::Copy,
     text_input::{Changed, TextInput},
 };
 
@@ -149,7 +150,9 @@ const FINDING: &str = "ReadingFind";
 const WRITING: &str = "ReadingWriting";
 
 pub(crate) fn bind_keys(cx: &mut App) {
-    let page = Some("Reading && !TextInput && !Menu");
+    let page = "Reading && !TextInput && !Menu";
+    let lines = format!("{page} && !{MERGING}");
+    let page = Some(page);
     cx.bind_keys([
         key_binding("space", StepForward, page, cx),
         key_binding("shift-space", StepBack, page, cx),
@@ -168,6 +171,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
         key_binding("home", GoToTop, page, cx),
         key_binding("end", GoToEnd, page, cx),
         key_binding("c", WriteComment, page, cx),
+        key_binding("secondary-c", Copy, Some(&lines), cx),
         key_binding("x", ToggleIncluded, page, cx),
         key_binding("a", WriteReply, page, cx),
         key_binding("e", ToggleResolved, page, cx),
@@ -498,6 +502,7 @@ impl Render for ReadingView {
             .on_action(cx.listener(Self::go_to_top))
             .on_action(cx.listener(Self::go_to_end))
             .on_action(cx.listener(Self::write_comment))
+            .on_action(cx.listener(Self::copy_picked))
             .on_action(cx.listener(Self::toggle_included))
             .on_action(cx.listener(Self::reply_to_chosen))
             .on_action(cx.listener(Self::toggle_resolved))

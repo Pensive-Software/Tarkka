@@ -71,6 +71,19 @@ fn each_method_keeps_its_own_message(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_copy_key_leaves_the_lines_behind_the_form_alone(cx: &mut TestAppContext) {
+    let mut page = Shown::new(cx);
+    page.press("space");
+    page.press("m");
+    page.click("segment:Rebase");
+    page.press(&secondary("c"));
+    assert!(page.cx.read_from_clipboard().is_none());
+    page.press("escape");
+    page.press(&secondary("c"));
+    assert!(page.cx.read_from_clipboard().is_some(), "a line is picked");
+}
+
+#[gpui::test]
 fn it_starts_with_the_way_you_merged_last(cx: &mut TestAppContext) {
     let mut page = Shown::with(pull_requests::stack, cx);
     let full = page.read_there();

@@ -17,6 +17,7 @@ use crate::{
     editor::Row,
     popover::{self, Popover, PopoverHost},
     shortcut::shortcut,
+    text_editing::Copy,
 };
 
 /// It's on the lines that are picked.
@@ -41,9 +42,10 @@ impl PopoverHost<LineMenu> for ReadingView {
 impl ReadingView {
     fn line_menu_items(&self, cx: &App) -> Vec<(MenuAction, Item)> {
         let comment = MenuAction::new(IconName::MessageSquare, "Comment");
+        let copy = MenuAction::new(IconName::Copy, "Copy");
         let mut items = vec![
             (comment.keys(shortcut(&WriteComment, cx)), Item::Comment),
-            (MenuAction::new(IconName::Copy, "Copy"), Item::Copy),
+            (copy.keys(shortcut(&Copy, cx)), Item::Copy),
         ];
         if let Some(blame) = &self.blame {
             items.push((blame_action(blame.scope, cx), Item::Blame));
@@ -91,17 +93,22 @@ impl ReadingView {
                 Some(pick) => self.move_writing(Target::Lines(pick), window, cx),
                 None => self.write_comment(&WriteComment, window, cx),
             },
-            Some(Item::Copy) => {
-                if let Some(text) = self.pick.and_then(|pick| self.picked_text(pick)) {
-                    cx.write_to_clipboard(ClipboardItem::new_string(text));
-                }
-            }
+            Some(Item::Copy) => self.copy_picked(&Copy, window, cx),
             Some(Item::Blame) => {
                 if let Some(blame) = &self.blame {
                     toggle_blame(blame.scope, cx);
                 }
             }
             None => {}
+        }
+    }
+
+    pub(super) fn copy_picked(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
+        if self.comment_list.is_open() {
+            return;
+        }
+        if let Some(text) = self.pick.and_then(|pick| self.picked_text(pick)) {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
         }
     }
 

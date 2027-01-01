@@ -11,7 +11,7 @@ use super::{
     StepBack, StepForward, ToggleIncluded, ToggleResolved, UndoDrop, WriteComment, WriteReply,
     WriteReview, comments::Comment, steps::Next,
 };
-use crate::{grouped::grouped, shortcut::shortcut, view_callback};
+use crate::{grouped::grouped, shortcut::shortcut, text_editing::Copy, view_callback};
 
 const BAR_MARGIN: Dp = dp(12.);
 
@@ -149,6 +149,7 @@ impl ReadingView {
                 (true, "Pick a line", &[&PickUp, &PickDown]),
                 (true, "Pick several lines", &[&PickMoreUp, &PickMoreDown]),
                 (true, "Comment on them", &[&WriteComment]),
+                (true, "Copy them", &[&Copy]),
                 (reviews, "Submit your review", &[&WriteReview]),
                 (merges, "Merge it", &[&OpenMerge]),
                 (stacked, "Go up its stack, or down", &[&StackUp, &StackDown]),
