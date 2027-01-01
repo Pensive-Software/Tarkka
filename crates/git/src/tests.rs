@@ -633,6 +633,106 @@ fn a_merge_a_hook_refuses_fails_with_what_the_hook_said() {
     );
 }
 
+#[cfg(unix)]
+fn write_program(path: &Path, script: &str) {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, format!("#!/bin/sh\n{script}\n")).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// A backend for each shell, whose startup file for interactive ones is `startup`, and its home.
+#[cfg(unix)]
+fn backends_with_shell(startup: &str) -> Vec<(tempfile::TempDir, GitCli)> {
+    let shells = shell_path::tests::shells_with(startup).into_iter();
+    let backends = shells.map(|(home, argv)| {
+        let read = move || shell_path::read(&argv, Duration::from_secs(30));
+        let cli = GitCli {
+            shell_path: LazyLock::new(Box::new(read)),
+            ..GitCli::from_env()
+        };
+        (home, cli)
+    });
+    backends.collect()
+}
+
+/// The startup file drops every other folder, as one with a mistake can, so `cat` is only on
+/// Tarkka's own `PATH`.
+#[cfg(unix)]
+#[test]
+fn a_hook_finds_programs_in_the_shells_folders_and_then_in_tarkkas() {
+    for (home, cli) in backends_with_shell("PATH=~/tools") {
+        write_program(&home.path().join("tools/ls"), "echo from the shell");
+        let repo = Repo::new();
+        let hook = repo.path().join(".git/hooks/pre-commit");
+        write_program(&hook, r#"[ "$(ls)" = "from the shell" ] && cat </dev/null"#);
+        repo.write("a.rs", "a\n");
+        repo.run(&["add", "a.rs"]);
+
+        let commit = |cli: &GitCli| cli.commit(&repo.path(), Trust::Trusted, "first");
+        assert!(commit(&GitCli::from_env()).is_err());
+        commit(&cli).unwrap();
+    }
+}
+
+/// An unset variable in a startup file leaves an empty folder, which means the current one.
+#[cfg(unix)]
+#[test]
+fn git_runs_no_program_from_the_worktree_when_the_shells_path_has_relative_folders() {
+    for (_home, cli) in backends_with_shell("PATH=$NOT_SET:.:bin:$PATH") {
+        let repo = Repo::new();
+        for planted in ["ssh", "bin/ssh"] {
+            write_program(&repo.path().join(planted), "touch ../planted");
+        }
+        // Nothing listens there, so the real SSH fails at once.
+        repo.run(&["remote", "add", "origin", "ssh://127.0.0.1:1/repo"]);
+        cli.fetch(&repo.path(), Trust::Trusted, Prompts::Never)
+            .unwrap_err();
+        assert!(!repo.ran("planted"));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn reads_find_a_filter_on_the_shells_path_once_a_write_has_read_it() {
+    for (home, cli) in backends_with_shell("PATH=~/tools:$PATH") {
+        write_program(&home.path().join("tools/only-in-the-shell"), "cat");
+        let repo = Repo::new();
+        repo.write("a.bin", "a\n");
+        repo.commit_all("first");
+        repo.write(".gitattributes", "*.bin filter=large\n");
+        repo.run(&["config", "filter.large.clean", "only-in-the-shell"]);
+        repo.run(&["config", "filter.large.required", "true"]);
+        repo.write("a.bin", "changed\n");
+
+        let read = || cli.changes(&repo.path(), Trust::Trusted, Earlier::up_to(0), None);
+        assert!(read().is_err());
+        cli.writing(&repo.path(), Trust::Trusted).unwrap();
+        read().unwrap();
+
+        let path = repo.path();
+        let restricted = cli.at(&path, Trust::Restricted).unwrap().command().unwrap();
+        let given = restricted.get_envs().find(|(name, _)| *name == "PATH");
+        let given = given.and_then(|(_, path)| path).unwrap();
+        assert!(!std::env::split_paths(given).any(|it| it == home.path().join("tools")));
+    }
+}
+
+#[test]
+fn opening_a_repository_and_reading_its_changes_never_wait_for_the_users_shell() {
+    let repo = Repo::new();
+    repo.commit(1_000_000_000);
+    let cli = GitCli {
+        shell_path: LazyLock::new(Box::new(|| panic!("it waited"))),
+        ..GitCli::from_env()
+    };
+    cli.repository(&repo.path(), Trust::Trusted).unwrap();
+    let earlier = Earlier::up_to(1);
+    cli.changes(&repo.path(), Trust::Trusted, earlier, None)
+        .unwrap();
+}
+
 /// `git credential fill` asks for a username as a fetch from a remote that wants one does.
 #[cfg(unix)]
 #[test]

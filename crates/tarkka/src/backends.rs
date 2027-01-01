@@ -43,7 +43,7 @@ pub fn startup() -> Startup {
     if recent.is_none() {
         eprintln!("Couldn't find a home folder, so Tarkka won't remember the projects opened");
     }
-    let git = Arc::new(git::GitCli::from_env());
+    let git = Arc::new(git::GitCli::from_env().with_shell_path());
     let language_servers = Arc::new(lsp::LanguageServers::default());
     Startup {
         projects: Box::new(move |_| Projects::new(git)),

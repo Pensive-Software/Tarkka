@@ -1,17 +1,21 @@
 //! Finds the Git a [`GitCli`] runs: the first on the `PATH`, or in a folder Git usually installs
 //! to, that's new enough for every command in this crate.
 
+#[cfg(unix)]
+use std::io::{self, IsTerminal as _};
 use std::{
     collections::HashSet,
     env,
     ffi::{OsStr, OsString},
     path::{Path, PathBuf},
-    sync::{Mutex, PoisonError},
+    sync::{LazyLock, Mutex, PoisonError},
     time::{Duration, Instant},
 };
 
 use model::{GitProblem, GitVersion};
 
+#[cfg(unix)]
+use crate::shell_path;
 use crate::{GitCli, command};
 
 /// How long a problem stands before Tarkka looks for Git again. Opening a repository runs about
@@ -32,7 +36,21 @@ impl GitCli {
     pub(crate) fn looking_in(candidates: Vec<PathBuf>) -> Self {
         Self {
             finder: Finder::new(candidates),
+            shell_path: LazyLock::new(Box::new(|| None)),
         }
+    }
+
+    /// Gives Git the `PATH` of the user's shell too, so hooks find what they would in a terminal.
+    /// Opened from a terminal, Tarkka has that `PATH` already, and on Windows every app does.
+    pub fn with_shell_path(self) -> Self {
+        #[cfg(unix)]
+        if !io::stdin().is_terminal() {
+            return Self {
+                shell_path: LazyLock::new(Box::new(shell_path::of_users_shell)),
+                ..self
+            };
+        }
+        self
     }
 }
 
@@ -90,16 +108,15 @@ fn candidates(path: &OsStr) -> Vec<PathBuf> {
         .collect()
 }
 
-/// `path`, then the install folders it lacks. Git's hooks and filters look for programs there, such
-/// as `npx` and `git-lfs`.
-pub(crate) fn with_install_folders(path: &OsStr) -> OsString {
-    let mut folders: Vec<_> = env::split_paths(path).collect();
-    for folder in install_folders() {
-        if !folders.contains(&folder) {
-            folders.push(folder);
-        }
-    }
-    env::join_paths(folders).unwrap_or_else(|_| path.to_owned())
+/// The `PATH` for Git and for the hooks and filters it runs, such as `npx` and `git-lfs`: the folders
+/// of the user's shell, then of `ours`, then the install folders. A relative or empty one is
+/// skipped. Git runs in the worktree, so it would run a program that someone's branch put there.
+pub(crate) fn search_path(shell: Option<&OsStr>, ours: &OsStr) -> OsString {
+    let mut seen = HashSet::new();
+    let listed = shell.into_iter().chain([ours]).flat_map(env::split_paths);
+    let folders = (listed.chain(install_folders()))
+        .filter(|folder| folder.is_absolute() && seen.insert(folder.clone()));
+    env::join_paths(folders).unwrap_or_else(|_| ours.to_owned())
 }
 
 fn git_in(folder: &Path) -> PathBuf {

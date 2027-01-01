@@ -10,6 +10,7 @@ use std::{
     io::{self, Read, Write as _},
     path::{Path, PathBuf},
     process::{Child, Command, Output, Stdio},
+    sync::LazyLock,
     thread,
     time::{Duration, Instant},
 };
@@ -73,6 +74,10 @@ impl GitCli {
             trust,
             prompts: Prompts::Allowed,
             limit: None,
+            shell_path: match trust {
+                Trust::Trusted => LazyLock::get(&self.shell_path).and_then(Option::as_deref),
+                Trust::Restricted => None,
+            },
             overrides: Vec::new(),
         };
         if trust == Trust::Restricted {
@@ -83,9 +88,11 @@ impl GitCli {
     }
 
     /// Fails in a restricted repository. Only commands that change a repository run its hooks, and
-    /// nothing in the overrides switches those off.
+    /// nothing in the overrides switches those off. The first call waits for the `PATH` of the
+    /// user's shell, where hooks expect to find programs.
     pub(crate) fn writing<'a>(&'a self, dir: &'a Path, trust: Trust) -> Result<Runner<'a>> {
         trust.allow_write()?;
+        LazyLock::force(&self.shell_path);
         self.at(dir, trust)
     }
 }
@@ -96,6 +103,8 @@ pub(crate) struct Runner<'a> {
     trust: Trust,
     prompts: Prompts,
     limit: Option<Duration>,
+    /// Missing until a first write has waited for it, which a read never does.
+    shell_path: Option<&'a OsStr>,
     overrides: Vec<(OsString, &'static str)>,
 }
 
@@ -160,10 +169,10 @@ impl<'a> Runner<'a> {
     pub(crate) fn command(&self) -> Result<Command> {
         let mut command = clean(&self.cli.finder.git()?.path);
         command.arg("-C").arg(self.dir);
-        if cfg!(target_os = "macos")
-            && let Some(path) = env::var_os("PATH")
+        if !cfg!(windows)
+            && let Some(ours) = env::var_os("PATH")
         {
-            command.env("PATH", find::with_install_folders(&path));
+            command.env("PATH", find::search_path(self.shell_path, &ours));
         }
         if self.prompts == Prompts::Never {
             // An empty askpass makes Git skip `core.askPass` and `SSH_ASKPASS` both.

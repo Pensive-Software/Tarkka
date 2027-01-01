@@ -18,7 +18,7 @@ pub(crate) fn clone(cli: &GitCli, url: &str, path: &Path) -> Result<()> {
         .parent()
         .with_context(|| format!("{} has no folder to clone into", path.display()))?;
     let made = make_folders(parent)?;
-    let cloned = cli.at(parent, Trust::Trusted).and_then(|git| {
+    let cloned = cli.writing(parent, Trust::Trusted).and_then(|git| {
         git.git(&[
             "clone".as_ref(),
             "--quiet".as_ref(),

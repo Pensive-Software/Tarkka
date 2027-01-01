@@ -3396,6 +3396,7 @@ dependencies = [
  "disk",
  "getrandom 0.4.3",
  "model",
+ "rustix",
  "tempfile",
 ]
 

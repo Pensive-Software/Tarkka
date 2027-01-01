@@ -18,14 +18,18 @@ mod removal;
 mod repo_config;
 mod revert;
 mod settling;
+#[cfg(unix)]
+mod shell_path;
 mod staging;
 mod stash;
 mod versions;
 
 use std::{
     collections::{HashMap, HashSet},
+    ffi::OsString,
     fs,
     path::{Path, PathBuf},
+    sync::LazyLock,
     time::SystemTime,
 };
 
@@ -89,10 +93,14 @@ fn random_hex() -> Result<String> {
 
 use crate::{command::Runner, find::Finder, parse::ListedWorktree};
 
+type ShellPath = LazyLock<Option<OsString>, Box<dyn FnOnce() -> Option<OsString> + Send>>;
+
 /// Runs the `git` command line, with the Git it finds on first use.
 #[derive(Debug)]
 pub struct GitCli {
     finder: Finder,
+    /// The `PATH` of the user's shell, read when it's first needed.
+    shell_path: ShellPath,
 }
 
 impl GitBackend for GitCli {
