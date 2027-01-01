@@ -94,6 +94,26 @@ fn what_s_being_read_stays_where_it_is_when_images_above_the_screen_load(cx: &mu
     }
 }
 
+#[gpui::test]
+fn badges_on_the_screen_make_only_their_own_line_lower(cx: &mut TestAppContext) {
+    let page = |full: &mut PullRequest| {
+        let badges: String = (0..12)
+            .map(|at| format!("![Coverage](https://harbor.example/{at}/badge.png) "))
+            .collect();
+        full.description = around(&[&badges, HERE]);
+    };
+    let (view, cx) = page_with(Arc::new(FakeGit::default()), page, cx);
+    let loaded = unload(&view, cx);
+    let page = view.read_with(cx, |view, _| view.bounds.get()).unwrap();
+    let last = cx.debug_bounds("image").unwrap();
+    scroll(&view, (last.top() - page.top()).into(), cx);
+    let (line, here) = (cx.debug_bounds("image").unwrap(), top("section:Here", cx));
+    load(loaded, &view, cx);
+    let lower = line.size.height - cx.debug_bounds("image").unwrap().size.height;
+    let moved = here - top("section:Here", cx);
+    assert!(moved > px(1.) && moved <= lower, "{moved}");
+}
+
 /// Has the description be a table of `rows` with a lot around it.
 fn with_table(full: &mut PullRequest, rows: &[[&str; 2]]) {
     let rows = rows

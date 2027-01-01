@@ -34,6 +34,7 @@ fn only_lines_of_text_count_towards_folding(cx: &mut TestAppContext) {
     for (markdown, hidden) in [
         (long.clone(), Some(12.)),
         (format!("{image}\n\n{long}"), Some(12.)),
+        (format!("{image} {long}"), Some(12.)),
         // The section's title is a line too.
         (format!("{long}\n\n{closed}"), Some(13.)),
         (format!("A line.\n\n{images}"), None),

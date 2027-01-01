@@ -180,7 +180,7 @@ pub(super) fn cell_blocks(blocks: Vec<Block>, code: &[Code]) -> TableCell {
     let mut cell = Vec::new();
     let mut between = Vec::new();
     for block in blocks {
-        if let Block::Image(_) = block {
+        if let Block::Images(..) = block {
             let text = cell_text(mem::take(&mut between), code);
             cell.extend(text.into_paragraph());
             cell.push(block);
@@ -195,6 +195,7 @@ pub(super) fn cell_blocks(blocks: Vec<Block>, code: &[Code]) -> TableCell {
 fn strengthened(cell: TableCell) -> TableCell {
     let blocks = cell.into_iter().map(|block| match block {
         Block::Paragraph(text) => Block::Paragraph(text.strengthened()),
+        Block::Images(images, text) => Block::Images(images, text.strengthened()),
         block => block,
     });
     blocks.collect()
@@ -233,9 +234,12 @@ fn cell_text(blocks: Vec<Block>, code: &[Code]) -> Text {
         Block::Section {
             summary, blocks, ..
         } => joined([summary, cell_text(blocks, code)], "\n"),
-        Block::Image(Image { alt, address, .. }) => {
-            let alt = if alt.trim().is_empty() { "Image" } else { &alt };
-            styled(alt, Style::default(), address.map(Link::Address).as_ref())
+        Block::Images(images, text) => {
+            let named = images.into_iter().map(|Image { alt, address, .. }| {
+                let alt = if alt.trim().is_empty() { "Image" } else { &alt };
+                styled(alt, Style::default(), address.map(Link::Address).as_ref())
+            });
+            joined(named.chain([text]), " ")
         }
         Block::Rule => Text::default(),
     });
