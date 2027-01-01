@@ -38,7 +38,7 @@ pub(super) struct Overview {
     /// What it shows, which goes on being what the list has while it opens.
     pub known: KnownPullRequest,
     pub checks: ChecksList,
-    description: Written,
+    pub description: Written,
     /// The sections of the description that were opened or closed.
     turned: BTreeSet<usize>,
     pub conversation: Conversation,

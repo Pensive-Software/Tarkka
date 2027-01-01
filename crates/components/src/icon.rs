@@ -33,6 +33,7 @@ pub enum IconName {
     Bug,
     Check,
     ChevronDown,
+    ChevronLeft,
     ChevronRight,
     ChevronUp,
     ChevronsDownUp,

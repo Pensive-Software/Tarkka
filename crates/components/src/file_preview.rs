@@ -52,8 +52,8 @@ impl RenderOnce for FilePreview {
         let theme = cx.theme();
         let Preview { picture, bytes } = self.preview;
         let says: SharedString = match &picture {
-            Some(it) => format!("{} × {}, {}", it.width, it.height, size(bytes)).into(),
-            None => size(bytes).into(),
+            Some(it) => format!("{} × {}, {}", it.width, it.height, file_size(bytes)).into(),
+            None => file_size(bytes).into(),
         };
         let picture = picture.map(|it| {
             let (width, height) = (it.width as f32, it.height as f32);
@@ -80,7 +80,7 @@ impl RenderOnce for FilePreview {
 }
 
 /// `bytes` in the largest unit there's at least one of.
-fn size(bytes: usize) -> String {
+pub fn file_size(bytes: usize) -> String {
     let (kb, mb) = (1024., 1024. * 1024.);
     match bytes as f64 {
         small if small < kb => format!("{bytes} B"),

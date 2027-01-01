@@ -18,6 +18,7 @@ mod files_list;
 mod folded_list;
 mod follow;
 mod geometry;
+mod image_gallery;
 mod images;
 mod line_menu;
 mod lines;
@@ -187,6 +188,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
         key_binding("alt-up", TakeLineAbove, Some(WRITING), cx),
         key_binding("alt-down", TakeLineBelow, Some(WRITING), cx),
     ]);
+    image_gallery::bind_keys(cx);
 }
 
 #[derive(Clone, Debug)]
@@ -269,6 +271,7 @@ pub(crate) struct ReadingView {
     dropped: Dropped,
     more: Popover<standing::More>,
     confirm: Popover<standing::Confirm>,
+    gallery: Popover<image_gallery::Shown>,
     focus_handle: FocusHandle,
     _find: Subscription,
 }
@@ -340,6 +343,7 @@ impl ReadingView {
             dropped: Dropped::default(),
             more: Popover::default(),
             confirm: Popover::default(),
+            gallery: Popover::default(),
             focus_handle: cx.focus_handle(),
             _find: typed,
         };
@@ -514,6 +518,8 @@ impl Render for ReadingView {
             .on_action(cx.listener(Self::write_review))
             .on_action(cx.listener(Self::open_merge))
             .on_action(cx.listener(Self::submit))
+            .on_action(cx.listener(Self::previous_image))
+            .on_action(cx.listener(Self::next_image))
             .flex()
             .flex_col()
             .size_full()
@@ -526,6 +532,7 @@ impl Render for ReadingView {
             .children(under_title)
             .child(content)
             .children(self.confirm_dialog(window, cx))
+            .children(self.image_gallery(window, cx))
             .children(self.render_line_menu(cx))
     }
 }

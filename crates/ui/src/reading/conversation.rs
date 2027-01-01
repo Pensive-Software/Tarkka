@@ -92,6 +92,11 @@ impl Conversation {
         reviews.chain(&mut self.others)
     }
 
+    pub fn entries(&self) -> impl Iterator<Item = &Entry> {
+        let reviews = self.reviews.iter().map(|review| &review.entry);
+        reviews.chain(&self.others)
+    }
+
     pub fn written(&mut self) -> impl Iterator<Item = &mut Written> {
         self.entries_mut().map(|entry| &mut entry.written)
     }

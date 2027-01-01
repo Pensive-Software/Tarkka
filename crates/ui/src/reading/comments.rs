@@ -403,7 +403,8 @@ impl Comments {
         self.order = comments.into_iter().map(|comment| comment.id).collect();
     }
 
-    fn in_order(&self) -> impl Iterator<Item = &Comment> {
+    /// In the order the page has them.
+    pub fn in_order(&self) -> impl Iterator<Item = &Comment> {
         self.order.iter().filter_map(|&id| self.get(id))
     }
 

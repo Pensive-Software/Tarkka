@@ -1,15 +1,15 @@
 //! Loads the images of markdown, and keeps the ones that were on the screen last.
 
-use std::{collections::HashMap, mem, time::Duration};
+use std::{collections::HashMap, mem, sync::Arc, time::Duration};
 
-use components::{Found, Picture};
-use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Task};
+use components::{Found, Picture, file_size};
+use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, RenderImage, Task};
 use model::{ForgeRepository, PullRequestLists};
 use web_time::Instant;
 
 use crate::{
     change_after,
-    picture::{let_go, picture},
+    picture::{format_name, let_go, picture, thumbnail},
     slow_load::SLOW,
 };
 
@@ -42,7 +42,16 @@ struct Kept {
     state: State,
     /// Stays known once the image is let go of, so nothing moves when it loads again.
     size: Option<(u32, u32)>,
+    /// What its file is like, such as "251.4 KB, PNG", once that arrived.
+    file: Option<String>,
     drawn: Instant,
+}
+
+/// What a file turned out to hold.
+struct Read {
+    picture: Picture,
+    thumbnail: Arc<RenderImage>,
+    file: String,
 }
 
 enum State {
@@ -57,6 +66,7 @@ enum State {
     },
     Loaded {
         picture: Picture,
+        thumbnail: Arc<RenderImage>,
         spun_until: Option<Instant>,
     },
     /// When to try again. `None` for a file that arrived but can't be shown.
@@ -100,10 +110,30 @@ impl ImageStore {
             State::Loaded {
                 picture,
                 spun_until,
+                ..
             } => Found::Loaded {
                 picture: picture.clone(),
                 spun_until: *spun_until,
             },
+        }
+    }
+
+    /// How many pixels wide and tall it is, if it ever loaded.
+    pub fn size(&self, key: &ImageKey) -> Option<(u32, u32)> {
+        self.0.get(key)?.size
+    }
+
+    /// How large it is and what its file is like, such as "1440 × 900, 251.4 KB, PNG".
+    pub fn facts(&self, key: &ImageKey) -> Option<String> {
+        let kept = self.0.get(key)?;
+        let (width, height) = kept.size?;
+        Some(format!("{width} × {height}, {}", kept.file.as_ref()?))
+    }
+
+    pub fn thumbnail(&self, key: &ImageKey) -> Option<Arc<RenderImage>> {
+        match &self.0.get(key)?.state {
+            State::Loaded { thumbnail, .. } => Some(thumbnail.clone()),
+            _ => None,
         }
     }
 
@@ -116,6 +146,7 @@ impl ImageStore {
         let kept = self.0.entry(key.clone()).or_insert(Kept {
             state: State::Waiting,
             size: None,
+            file: None,
             drawn: now,
         });
         kept.drawn = now;
@@ -133,7 +164,12 @@ impl ImageStore {
         let image = cx.background_spawn(async move {
             let again_at = now + TRY_AGAIN_AFTER;
             let file = file.await.ok_or(Some(again_at))?;
-            picture(&file, LONGEST).ok_or(None)
+            let picture = picture(&file, LONGEST).ok_or(None)?;
+            Ok(Read {
+                thumbnail: thumbnail(&picture),
+                file: format!("{}, {}", file_size(file.len()), format_name(&file)),
+                picture,
+            })
         });
         let whose = key.clone();
         let load = cx.spawn(async move |this, cx| {
@@ -162,7 +198,7 @@ impl ImageStore {
     fn settle(
         &mut self,
         key: ImageKey,
-        loaded: Result<Picture, Option<Instant>>,
+        loaded: Result<Read, Option<Instant>>,
         cx: &mut Context<Self>,
     ) {
         let now = cx.background_executor().now();
@@ -171,10 +207,16 @@ impl ImageStore {
             return;
         };
         kept.state = match loaded {
-            Ok(picture) => {
+            Ok(Read {
+                picture,
+                thumbnail,
+                file,
+            }) => {
                 kept.size = Some((picture.width, picture.height));
+                kept.file = Some(file);
                 State::Loaded {
                     picture,
+                    thumbnail,
                     spun_until: spun.then_some(now),
                 }
             }
@@ -196,8 +238,13 @@ impl ImageStore {
             if oldest.drawn + TOGETHER >= drawn {
                 return;
             }
-            if let State::Loaded { picture, .. } = mem::replace(&mut oldest.state, State::Waiting) {
+            let was = mem::replace(&mut oldest.state, State::Waiting);
+            if let State::Loaded {
+                picture, thumbnail, ..
+            } = was
+            {
                 let_go(picture.image, cx);
+                let_go(thumbnail, cx);
             }
         }
     }

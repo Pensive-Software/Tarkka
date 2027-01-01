@@ -9,7 +9,7 @@ use std::{
 };
 
 use components::{Found, Images, SmoothScroll, draw_again};
-use gpui::{App, Bounds, Context, Entity, Pixels, Point, Window};
+use gpui::{App, Bounds, Context, Entity, Pixels, Point, WeakEntity, Window};
 use markdown::Image;
 use model::ForgeRepository;
 
@@ -17,8 +17,9 @@ use super::ReadingView;
 use crate::images::{ImageKey, ImageStore, Settled};
 
 pub(super) struct PageImages {
+    view: WeakEntity<ReadingView>,
     repository: ForgeRepository,
-    store: Entity<ImageStore>,
+    pub store: Entity<ImageStore>,
     /// Where the page was painted last, and how far it's scrolled.
     page: Rc<Cell<Option<Bounds<Pixels>>>>,
     scroll: SmoothScroll,
@@ -37,7 +38,7 @@ struct Place {
 }
 
 impl PageImages {
-    fn key(&self, source: &str) -> ImageKey {
+    pub fn key(&self, source: &str) -> ImageKey {
         ImageKey {
             repository: self.repository.clone(),
             source: source.into(),
@@ -88,6 +89,16 @@ impl Images for PageImages {
         let key = self.key(source);
         self.store.update(cx, |store, cx| store.drawn(key, cx));
     }
+
+    fn clicked(&self, image: &Image, window: &mut Window, cx: &mut App) {
+        let Some(source) = &image.source else {
+            return;
+        };
+        let show = |view: &mut ReadingView, cx: &mut Context<ReadingView>| {
+            view.show_image(source, window, cx)
+        };
+        self.view.update(cx, show).ok();
+    }
 }
 
 impl ReadingView {
@@ -103,6 +114,7 @@ impl ReadingView {
         })
         .detach();
         let images = Rc::new(PageImages {
+            view: cx.weak_entity(),
             repository: repository.clone(),
             store,
             page: self.bounds.clone(),

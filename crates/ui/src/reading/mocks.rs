@@ -883,6 +883,13 @@ pub(crate) fn mocks() -> Vec<Mock> {
         mock_window::mock("reading", "pull_request_images", |window, cx| {
             from_git(FakeGit::default(), add_images, |_, _, _| {}, window, cx)
         }),
+        mock_window::mock("reading", "pull_request_image_gallery", |window, cx| {
+            let then: Then = |view, window, cx| {
+                let train = "https://github.com/user-attachments/assets/train";
+                view.show_image(train, window, cx);
+            };
+            from_git(FakeGit::default(), add_images, then, window, cx)
+        }),
         // Everything besides the reviews.
         mock_window::fixed("reading", "pull_request_others", |window, cx| {
             let then: Then = |view, _, cx| view.toggle_others(cx);
