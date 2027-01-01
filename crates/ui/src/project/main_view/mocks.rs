@@ -3,7 +3,7 @@
 use gpui::{Context, Focusable, Pixels, Point, Task, Window};
 use model::{FileChange, Load, Opened, Source};
 
-use super::{MainView, close_unsaved::UnsavedClose, split::Side, tabs::Tab};
+use super::{MainView, close_unsaved::UnsavedClose, rendered::View, split::Side, tabs::Tab};
 use crate::{popover::PopoverHost, reading::ReadingView};
 
 impl MainView {
@@ -18,6 +18,12 @@ impl MainView {
         if let Some(file) = self.worktree.changes(cx).uncommitted.get(index) {
             self.select_uncommitted_path(&file.path, cx);
             self.close_page(&Source::Uncommitted, cx);
+        }
+    }
+
+    pub(crate) fn show_side_by_side(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(key) = self.selected().cloned() {
+            self.pick_view(&key, View::Both, window, cx);
         }
     }
 

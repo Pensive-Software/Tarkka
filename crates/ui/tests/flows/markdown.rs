@@ -1,6 +1,6 @@
 use std::{path::Path, sync::Arc, time::Duration};
 
-use gpui::TestAppContext;
+use gpui::{TestAppContext, point};
 use model::{
     GitBackend as _,
     fixtures::{FakeForge, FakeGit, TARKKA, TARKKA_ROOT},
@@ -244,4 +244,23 @@ fn what_is_under_an_image_stays_put_as_it_loads(cx: &mut TestAppContext) {
         loaded |= window.shows("image") && window.bounds("image").size.height > px(50.);
     }
     assert!(loaded);
+}
+
+#[gpui::test]
+fn side_by_side_the_page_follows_the_typing_and_the_edge_between_them_drags(
+    cx: &mut TestAppContext,
+) {
+    let (_, mut window) = guide("Words\n", cx);
+    window.click("segment:Side by side");
+    assert!(shows_page_of(&mut window, "guide.md") && window.shows_file("guide.md"));
+    assert!(window.focus_is_in(Area::Editor));
+    window.type_text("![A ferry](ferry.png)");
+    assert!(window.shows("image"));
+
+    let before = window.bounds("text-pane").size.width;
+    let edge = window.bounds("page-edge").center();
+    window.drag("page-edge", point(edge.x - px(100.), edge.y));
+    assert!(window.bounds("text-pane").size.width < before);
+    window.click("segment:Text");
+    assert!(!window.shows(PAGE));
 }

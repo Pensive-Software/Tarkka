@@ -9,6 +9,7 @@ use model::{Runs, Source};
 use super::{
     MainView,
     halves::Which,
+    rendered::View,
     tabs::{FileTab, ItemTab, Tab, TabId},
 };
 use crate::{
@@ -32,8 +33,7 @@ enum LeftAt {
 pub(super) struct LeftFile {
     /// `None` if the editor never showed it.
     place: Option<Box<Place>>,
-    /// Whether it showed as a page.
-    rendered: bool,
+    view: View,
     /// The top of that page.
     page_top: Option<Box<ListOffset>>,
 }
@@ -41,7 +41,7 @@ pub(super) struct LeftFile {
 impl LeftFile {
     pub fn restore(self, tab: &mut FileTab) {
         tab.place = self.place;
-        tab.rendered = self.rendered;
+        tab.view = self.view;
         tab.page_top = self.page_top;
     }
 }
@@ -178,7 +178,7 @@ impl MainView {
                 };
                 Some(LeftAt::File(LeftFile {
                     place,
-                    rendered: file.rendered,
+                    view: file.view,
                     page_top: match &file.page {
                         Some(page) => Some(Box::new(page.read(cx).top())),
                         None => file.page_top.clone(),

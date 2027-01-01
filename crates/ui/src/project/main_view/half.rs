@@ -2,12 +2,14 @@
 
 use gpui::{AppContext, Context, Entity, Subscription, Window};
 
-use super::{MainView, tabs::Tabs};
+use super::{MainView, panes::Edge, tabs::Tabs};
 use crate::{editor::Editor, project::shown_worktree::ShownWorktree};
 
 pub(super) struct Half {
     pub tabs: Tabs,
     pub editor: Entity<Editor>,
+    /// Between a Markdown file's text and its page.
+    pub page_edge: Edge,
     pub _editor_subscriptions: [Subscription; 3],
 }
 
@@ -20,6 +22,7 @@ impl Half {
         Self {
             tabs: Tabs::default(),
             editor,
+            page_edge: Edge::new(false),
             _editor_subscriptions: editor_subscriptions,
         }
     }

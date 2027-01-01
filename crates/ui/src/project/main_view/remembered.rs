@@ -8,6 +8,7 @@ use super::{
     MainView,
     half::Half,
     halves::Which,
+    rendered::View,
     split::Side,
     tabs::{FileTab, Tab, TabId, Tabs},
 };
@@ -35,7 +36,7 @@ impl MainView {
             };
             self.halves.split_with(second, side);
             if let Some(halves) = self.halves.split_mut() {
-                halves.share = f32::from(split.first_percent.clamp(10, 90)) / 100.;
+                halves.edge.share = f32::from(split.first_percent.clamp(10, 90)) / 100.;
             }
             if split.used {
                 self.halves.use_half(Which::Second);
@@ -130,9 +131,9 @@ impl MainView {
     fn open_tabs(&self, cx: &App) -> OpenTabs {
         let first = row(&self.halves[Which::First].tabs, cx);
         let split = self.halves.split().map(|split| TabSplit {
-            down: split.down,
+            down: split.edge.down,
             used: self.halves.which_used() == Which::Second,
-            first_percent: (split.share * 100.).round() as u8,
+            first_percent: (split.edge.share * 100.).round() as u8,
             second: row(&self.halves[Which::Second].tabs, cx),
         });
         let (first, split) = match split {
@@ -169,9 +170,13 @@ impl MainView {
                 path,
             };
             let preview = row.preview == Some(index);
+            let view = match row.pages.contains(&index) {
+                true => View::Page,
+                false => View::Text,
+            };
             tabs.push(Tab::File(FileTab {
                 reopened: true,
-                rendered: row.pages.contains(&index),
+                view,
                 ..FileTab::new(key, false, preview)
             }));
         }
@@ -196,7 +201,7 @@ fn row(tabs: &Tabs, cx: &App) -> TabRow {
         tabs: remembered,
         selected: (tabs.recent()).find_map(|id| open.iter().position(|tab| tab.id() == *id)),
         preview: files().find_map(|(index, file)| file.preview.then_some(index)),
-        pages: (files().filter(|(_, file)| file.rendered))
+        pages: (files().filter(|(_, file)| file.view != View::Text))
             .map(|(index, _)| index)
             .collect(),
     }

@@ -1,17 +1,16 @@
 //! The main view's one half, or its two once it's split, and which of them was used last.
 
 use std::{
-    cell::Cell,
     iter, mem,
     ops::{Index, IndexMut},
-    rc::Rc,
 };
 
-use gpui::{Bounds, Entity, Pixels};
+use gpui::Entity;
 use model::FileKey;
 
 use super::{
     half::Half,
+    panes::Edge,
     split::Side,
     tabs::{FileTab, Tab, TabId},
 };
@@ -33,12 +32,7 @@ pub(super) struct Halves {
 pub(super) struct Split {
     second: Half,
     used: Which,
-    /// Whether the halves are one above the other, rather than side by side.
-    pub down: bool,
-    /// How much of the main view the first half takes.
-    pub share: f32,
-    /// Where the halves were last drawn, to turn a drag of the edge into a share.
-    pub bounds: Rc<Cell<Bounds<Pixels>>>,
+    pub edge: Edge,
 }
 
 impl Index<Which> for Halves {
@@ -155,9 +149,7 @@ impl Halves {
         self.split = Some(Split {
             second,
             used,
-            down: matches!(side, Side::Top | Side::Bottom),
-            share: 0.5,
-            bounds: Rc::default(),
+            edge: Edge::new(matches!(side, Side::Top | Side::Bottom)),
         });
     }
 
