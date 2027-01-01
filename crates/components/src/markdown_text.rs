@@ -174,11 +174,9 @@ impl Drawing<'_> {
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
-        let is_image = |block: &Block| matches!(block, Block::Image(_));
         let blocks = blocks.iter();
-        let blocks = blocks.take_while(|block| self.goes_on(is_image(block)));
-        let blocks = blocks.filter(|block| !(self.look.only_words && is_image(block)));
-        let blocks = blocks.enumerate();
+        let blocks = blocks.take_while(|block| self.goes_on(matches!(block, Block::Image(_))));
+        let blocks = blocks.filter(|block| self.shows(block)).enumerate();
         let blocks = blocks.map(|(index, block)| {
             let id = child_id(id, index.to_string());
             let above = match block {
@@ -193,6 +191,7 @@ impl Drawing<'_> {
                 .w_full()
                 .min_w_0()
                 .pt(above)
+                .when(matches!(block, Block::Image(_)), Styled::items_start)
                 .child(self.block(block, id, width, window, cx))
         });
         let blocks: Vec<_> = blocks.collect();
@@ -203,6 +202,10 @@ impl Drawing<'_> {
             .min_w_0()
             .children(blocks)
             .into_any_element()
+    }
+
+    fn shows(&self, block: &Block) -> bool {
+        !(self.look.only_words && matches!(block, Block::Image(_)))
     }
 
     fn block(

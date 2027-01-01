@@ -238,10 +238,10 @@ fn a_tables_rows_are_all_as_wide() {
         comment("a | b\n---|--:\nc | 1\nd"),
         [Block::Table(Table {
             columns: vec![Align::Start, Align::End],
-            titles: vec![plain("a"), plain("b")],
+            titles: vec![vec![paragraph("a")], vec![paragraph("b")]],
             rows: vec![
-                vec![plain("c"), plain("1")],
-                vec![plain("d"), Text::default()],
+                vec![vec![paragraph("c")], vec![paragraph("1")]],
+                vec![vec![paragraph("d")], vec![]],
             ],
         })]
     );
@@ -427,7 +427,7 @@ fn list_tags_out_of_place_lose_no_text() {
     let Block::Table(table) = comment("| a |\n|---|\n| <li>b</li><li>c</li> |").remove(0) else {
         panic!("a table");
     };
-    assert_eq!(table.rows, [[plain("b\nc")]]);
+    assert_eq!(table.rows, [[[paragraph("b\nc")]]]);
 }
 
 #[test]
@@ -553,8 +553,12 @@ fn cells(html: &str) -> Vec<Vec<String>> {
     };
     let rows = [&table.titles].into_iter().chain(&table.rows);
     let rows = rows.filter(|row| !row.is_empty());
-    rows.map(|row| row.iter().map(|cell| cell.text.clone()).collect())
-        .collect()
+    let text = |cell: &TableCell| match cell.as_slice() {
+        [] => String::new(),
+        [Block::Paragraph(text)] => text.text.clone(),
+        _ => panic!("{html}: {cell:#?}"),
+    };
+    rows.map(|row| row.iter().map(text).collect()).collect()
 }
 
 #[test]
@@ -600,11 +604,36 @@ fn blocks_in_an_html_tables_cell_are_lines_of_it() {
 }
 
 #[test]
-fn an_image_in_an_html_tables_cell_is_a_link_to_it() {
-    let image = "<table><tr><td><img src=\"https://a.example/b.png\" alt=\"b\"></table>";
+fn a_tables_cell_keeps_its_images_between_its_text() {
+    let image = "![b](https://a.example/b.png)";
+    let tables = comment(&format!("| {image} |\n|---|\n| a {image} **c** {image} |"));
+    let [Block::Table(table)] = tables.as_slice() else {
+        panic!("{tables:#?}");
+    };
+    let block = |markdown: &str| comment(markdown).remove(0);
+    assert_eq!(table.titles, [[block(image)]]);
+    let cell = ["a", image, "**c**", image].map(block);
+    assert_eq!(table.rows, [[cell]]);
     assert_eq!(
-        comment(image),
-        comment("| |\n|---|\n| [b](https://a.example/b.png) |")
+        Document::comment(&format!("| a |\n|---|\n| {image} |"))
+            .images()
+            .len(),
+        1
+    );
+
+    let image = "<img src=\"https://a.example/b.png\" alt=\"b\">";
+    let html = format!(
+        "<table><tr><th>{image}<tr><td><p>a</p><p align=\"center\">{image}</p><b>c</b>{image}</table>"
+    );
+    assert_eq!(comment(&html), tables);
+}
+
+#[test]
+fn an_image_in_a_list_in_a_tables_cell_is_a_link_to_it() {
+    let list = "<ul><li><img src=\"https://a.example/b.png\" alt=\"b\"></ul>";
+    assert_eq!(
+        comment(&format!("<table><tr><td>{list}</table>")),
+        comment("| |\n|---|\n| • [b](https://a.example/b.png) |")
     );
 }
 

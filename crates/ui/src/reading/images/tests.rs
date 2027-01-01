@@ -14,6 +14,9 @@ use crate::{
 
 const IMAGE: &str = "![](https://harbor.example/1.png)";
 const OTHER: &str = "![](https://harbor.example/2.png)";
+const SMALL: &str = "![](https://harbor.example/small.png)";
+const BROKEN: &str = "![](https://harbor.example/1.zip)";
+const NARROW: &str = "<img width=\"150\" src=\"https://harbor.example/3.png\">";
 /// What someone is reading.
 const HERE: &str = "<details><summary>Here</summary>More</details>";
 
@@ -75,14 +78,70 @@ fn what_s_under_an_image_on_the_screen_makes_room_for_it(cx: &mut TestAppContext
 
 #[gpui::test]
 fn what_s_being_read_stays_where_it_is_when_images_above_the_screen_load(cx: &mut TestAppContext) {
-    let pages: [fn(&mut PullRequest); 3] = [
+    let pages: [fn(&mut PullRequest); 4] = [
         |full| full.description = around(&[IMAGE, HERE]),
         |full| full.description = around(&[IMAGE, IMAGE, HERE]),
+        |full| {
+            let row = format!("| | |\n|---|---|\n| {IMAGE} | {OTHER} |");
+            full.description = around(&[&row, HERE]);
+        },
         // The other one is on the screen.
         |full| full.description = around(&[IMAGE, HERE, OTHER]),
     ];
     for (at, page) in pages.into_iter().enumerate() {
         let moved = moved(page, 500., cx);
+        assert!(moved.abs() < px(1.), "{at}: {moved}");
+    }
+}
+
+/// Has the description be a table of `rows` with a lot around it.
+fn with_table(full: &mut PullRequest, rows: &[[&str; 2]]) {
+    let rows = rows
+        .iter()
+        .map(|cells| format!("| {} |\n", cells.join(" | ")));
+    let rows: String = rows.collect();
+    full.description = around(&[&format!("| | |\n|---|---|\n{rows}")]);
+}
+
+/// Where the last image is before and after they all load, with that one at the top of the screen.
+fn last_image(
+    with: fn(&mut PullRequest),
+    cx: &mut TestAppContext,
+) -> (Bounds<Pixels>, Bounds<Pixels>) {
+    let (view, cx) = page_with(Arc::new(FakeGit::default()), with, cx);
+    let loaded = unload(&view, cx);
+    let page = view.read_with(cx, |view, _| view.bounds.get()).unwrap();
+    let image = cx.debug_bounds("image").unwrap();
+    scroll(&view, (image.top() - page.top()).into(), cx);
+    let was = cx.debug_bounds("image").unwrap();
+    load(loaded, &view, cx);
+    (was, cx.debug_bounds("image").unwrap())
+}
+
+#[gpui::test]
+fn a_small_image_in_a_table_moves_no_row_over_it(cx: &mut TestAppContext) {
+    let tables: [fn(&mut PullRequest); 2] = [
+        |full| with_table(full, &[[IMAGE, SMALL], ["", SMALL]]),
+        |full| with_table(full, &[[IMAGE, BROKEN], ["", BROKEN]]),
+    ];
+    for (at, table) in tables.into_iter().enumerate() {
+        let (was, is) = last_image(table, cx);
+        assert_ne!(is.size, was.size, "{at}: it settles");
+        let moved = is.top() - was.top();
+        assert!(moved.abs() < px(1.), "{at}: {moved}");
+    }
+}
+
+#[gpui::test]
+fn a_tables_column_is_as_wide_before_its_image_loads(cx: &mut TestAppContext) {
+    let tables: [fn(&mut PullRequest); 2] = [
+        |full| with_table(full, &[[IMAGE, OTHER]]),
+        |full| with_table(full, &[[NARROW, OTHER]]),
+    ];
+    for (at, table) in tables.into_iter().enumerate() {
+        let (was, is) = last_image(table, cx);
+        assert_ne!(is.size, was.size, "{at}: it loads");
+        let moved = is.left() - was.left();
         assert!(moved.abs() < px(1.), "{at}: {moved}");
     }
 }

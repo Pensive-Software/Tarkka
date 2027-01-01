@@ -155,6 +155,86 @@ fn loading() -> AnyElement {
         .into_any_element()
 }
 
+/// A table of one row of `cells` under as many titles.
+fn table(cells: &[String]) -> String {
+    let titles = ["Before", "After", "On a phone", "At night"];
+    let titles = titles[..cells.len()].join(" | ");
+    let line = "---|".repeat(cells.len());
+    format!("| {titles} |\n|{line}\n| {} |", cells.join(" | "))
+}
+
+fn in_tables() -> AnyElement {
+    let wide = || unsized_in("The north pier", "1440x900");
+    crate::Gallery::new("MarkdownText")
+        .section(
+            "Side by side",
+            [
+                sample("Two", 520., table(&[wide(), wide()])),
+                sample(
+                    "Smaller than their columns",
+                    520.,
+                    table(&[unsized_in("", "120x80"), unsized_in("", "60x140")]),
+                ),
+            ],
+        )
+        .section(
+            "Too many to fit",
+            [
+                sample("Three", 520., table(&[wide(), wide(), wide()])),
+                sample("In a narrow card", 300., table(&[wide(), wide()])),
+            ],
+        )
+        .section(
+            "With words",
+            [
+                sample(
+                    "Around one",
+                    520.,
+                    table(&[format!("It said nothing {} so people left", wide()), wide()]),
+                ),
+                sample(
+                    "In the middle and at the end",
+                    520.,
+                    format!(
+                        "| Screen | How it looks |\n|:-:|--:|\n| {} | The screen on the north pier says why \
+                         the boat waits, and for how long |",
+                        unsized_in("", "160x100")
+                    ),
+                ),
+            ],
+        )
+        .section(
+            "Not all there",
+            [
+                sample(
+                    "The size is known",
+                    520.,
+                    table(&[sized("The north pier", (1440, 900), "slow"), wide()]),
+                ),
+                sample(
+                    "The size isn't known",
+                    520.,
+                    table(&[unsized_in("The north pier", "slow"), unsized_in(LONG, "slow")]),
+                ),
+                sample(
+                    "It can't be shown",
+                    520.,
+                    table(&[unsized_in("The north pier", "broken"), unsized_in("", "broken")]),
+                ),
+                sample(
+                    "One of a long name can't",
+                    520.,
+                    table(&[unsized_in(LONG, "broken"), wide()]),
+                ),
+                sample("One over a column can't be shown", 520., {
+                    let broken = unsized_in("The north pier", "broken");
+                    format!("| {broken} | |\n|---|---|\n| | |\n| Waiting | |")
+                }),
+            ],
+        )
+        .into_any_element()
+}
+
 pub(crate) fn mocks() -> Vec<mock::Mock> {
     vec![
         mock::Mock::component("markdown_text", "images", || {
@@ -198,6 +278,7 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                 .into_any_element()
         })
         .size(1120., 1090.),
+        mock::Mock::component("markdown_text", "images_in_tables", in_tables).size(1120., 1620.),
         mock::Mock::component("markdown_text", "images_loading", loading).size(1120., 1400.),
         mock::Mock::component("markdown_text", "images_loading_light_dense", loading)
             .size(1120., 1360.)

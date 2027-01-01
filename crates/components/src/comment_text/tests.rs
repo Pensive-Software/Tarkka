@@ -102,3 +102,18 @@ fn a_folded_comment_makes_room_for_the_images_between_its_first_lines(cx: &mut T
         assert_eq!(measure(&markdown, cx).1, images, "{markdown}");
     }
 }
+
+#[gpui::test]
+fn a_folded_comment_leaves_out_the_images_further_down_a_table(cx: &mut TestAppContext) {
+    let table = |with_image: &[usize]| {
+        let rows = (0..30).map(|row| match with_image.contains(&row) {
+            true => format!("| {IMAGE} |\n"),
+            false => "| A row |\n".to_string(),
+        });
+        format!("| Screen |\n|---|\n{}", rows.collect::<String>())
+    };
+    let (_, first) = measure(&table(&[1]), cx);
+    assert!(first > 100., "{first}");
+    assert_eq!(measure(&table(&[1, 28]), cx).1, first);
+    assert_eq!(measure(&table(&[28]), cx).1, 0.);
+}

@@ -1,9 +1,9 @@
 //! Lays out the cells of an HTML table as markdown's: a row of titles over others, all as wide,
-//! with nothing but text in them.
+//! with nothing but text and images in them.
 
 use std::{collections::BTreeSet, mem, ops::Range};
 
-use crate::{Align, Block, Code, Image, Item, Link, Style, Table, Text, html::Tag};
+use crate::{Align, Block, Code, Image, Item, Link, Style, Table, TableCell, Text, html::Tag};
 
 /// The most cells to lay out. Every row is filled up to the widest, so a short comment could
 /// otherwise make millions.
@@ -32,7 +32,7 @@ pub(super) struct Cell {
     rows: usize,
     /// The first of those columns, known once every cell is read.
     column: usize,
-    pub text: Text,
+    pub blocks: TableCell,
 }
 
 impl Cell {
@@ -53,7 +53,7 @@ impl Cell {
                 rows => rows.unwrap_or(1),
             },
             column: 0,
-            text: Text::default(),
+            blocks: Vec::new(),
         }
     }
 }
@@ -97,9 +97,8 @@ impl Rows {
         let columns: BTreeSet<_> = cells().map(|cell| cell.column).collect();
         let columns: Vec<_> = columns.into_iter().collect();
         if columns.len() * rows.len() > MOST_CELLS {
-            let texts = rows.into_iter().flat_map(|row| row.cells);
-            let texts = texts.map(|cell| cell.text).filter(|text| !text.is_empty());
-            return texts.map(Block::Paragraph).collect();
+            let cells = rows.into_iter().flat_map(|row| row.cells);
+            return cells.flat_map(|cell| cell.blocks).collect();
         }
         let place = |cell: &Cell| columns.binary_search(&cell.column).expect("its column");
 
@@ -122,18 +121,18 @@ impl Rows {
         };
         for (at, row) in rows.into_iter().enumerate() {
             let titles = titled && at == 0;
-            let mut texts = vec![Text::default(); columns.len()];
+            let mut laid = vec![TableCell::new(); columns.len()];
             for cell in row.cells {
                 let place = place(&cell);
-                texts[place] = match cell.title && !titles {
-                    true => cell.text.strengthened(),
-                    false => cell.text,
+                laid[place] = match cell.title && !titles {
+                    true => strengthened(cell.blocks),
+                    false => cell.blocks,
                 };
             }
             if !titles {
-                table.rows.push(texts);
-            } else if texts.iter().any(|title| !title.is_empty()) {
-                table.titles = texts;
+                table.rows.push(laid);
+            } else if laid.iter().any(|title| !title.is_empty()) {
+                table.titles = laid;
             }
         }
         let empty = table.titles.is_empty() && table.rows.is_empty();
@@ -176,8 +175,33 @@ impl Rows {
     }
 }
 
-/// What `blocks` say as the text of a cell, a line for each. `code` is the document's.
-pub(super) fn cell_text(blocks: Vec<Block>, code: &[Code]) -> Text {
+/// `blocks` as those of a cell: the images, and what's between them as text. `code` is the document's.
+pub(super) fn cell_blocks(blocks: Vec<Block>, code: &[Code]) -> TableCell {
+    let mut cell = Vec::new();
+    let mut between = Vec::new();
+    for block in blocks {
+        if let Block::Image(_) = block {
+            let text = cell_text(mem::take(&mut between), code);
+            cell.extend(text.into_paragraph());
+            cell.push(block);
+        } else {
+            between.push(block);
+        }
+    }
+    cell.extend(cell_text(between, code).into_paragraph());
+    cell
+}
+
+fn strengthened(cell: TableCell) -> TableCell {
+    let blocks = cell.into_iter().map(|block| match block {
+        Block::Paragraph(text) => Block::Paragraph(text.strengthened()),
+        block => block,
+    });
+    blocks.collect()
+}
+
+/// What `blocks` say as one text, a line for each.
+fn cell_text(blocks: Vec<Block>, code: &[Code]) -> Text {
     let texts = blocks.into_iter().map(|block| match block {
         Block::Paragraph(text) => text,
         Block::Heading(_, text) => text.strengthened(),
@@ -189,7 +213,8 @@ pub(super) fn cell_text(blocks: Vec<Block>, code: &[Code]) -> Text {
         Block::Quote(blocks) | Block::Alert(_, blocks) => cell_text(blocks, code),
         Block::Table(table) => {
             let rows = [table.titles].into_iter().chain(table.rows);
-            joined(rows.map(|cells| joined(cells, " ")), "\n")
+            let row = |cells: Vec<_>| cells.into_iter().map(|cell| cell_text(cell, code));
+            joined(rows.map(|cells| joined(row(cells), " ")), "\n")
         }
         Block::Code(at) => {
             let style = Style {

@@ -5,8 +5,8 @@ mod unseen;
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnyElement, App, Bounds, ElementId, Pixels, Point, Size, Window, canvas, div, img,
-    prelude::*, size,
+    Animation, AnyElement, App, Bounds, ElementId, FontWeight, Pixels, Point, Size, Window, canvas,
+    div, img, prelude::*, size,
 };
 use markdown::Image;
 use theme::{ActiveTheme, Dp, dp};
@@ -14,7 +14,7 @@ use web_time::Instant;
 
 use self::unseen::unseen;
 use super::MarkdownText;
-use crate::{Animate as _, OnClick as _, Picture, callback, child_id};
+use crate::{Animate as _, OnClick as _, Picture, callback, child_id, natural_width};
 
 /// How tall an image gets, so it leaves room for the words around it.
 const TALLEST: Dp = dp(480.);
@@ -48,6 +48,41 @@ pub trait Images {
     /// Called each time `image` is drawn with its corner at `at`, on the screen or close to it. That makes
     /// it the time to load it.
     fn drawn(&self, image: &Image, at: Point<Pixels>, cx: &mut App);
+}
+
+/// How wide `image` is in a table with `room` for it, in the row of titles if it has a `weight`. Until it
+/// loads, that's as wide as it may get.
+pub(super) fn wanted_width(
+    id: ElementId,
+    image: &Image,
+    text: &MarkdownText,
+    weight: Option<FontWeight>,
+    room: Pixels,
+    window: &mut Window,
+    cx: &mut App,
+) -> Pixels {
+    let found = find(image, text, cx);
+    match (fitted(image, &found, text, room, window), found) {
+        (Some(size), _) => size.width,
+        (None, Found::Failed) => {
+            let named = draw(id, image, text, room, window, cx);
+            let named = div().child(named);
+            let named = named.when_some(weight, |named, weight| named.font_weight(weight));
+            natural_width(named, window, cx)
+        }
+        (None, _) => most_width(image, room, window),
+    }
+}
+
+/// How wide `image` may get in a table with `room` for it, which is the same before and after it loads.
+pub(super) fn most_width(image: &Image, room: Pixels, window: &Window) -> Pixels {
+    let given = image.width.map(|width| dp(width as f32));
+    given.map_or(room, |given| given.to_pixels(window.rem_size()).min(room))
+}
+
+fn find(image: &Image, text: &MarkdownText, cx: &App) -> Found {
+    let images = text.images.as_ref().filter(|_| image.source.is_some());
+    images.map_or(Found::Failed, |images| images.find(image, cx))
 }
 
 /// Its own size or the one it's given, unless that's too large. `None` while there's no telling, and
@@ -102,8 +137,7 @@ pub(super) fn draw(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let images = text.images.as_ref().filter(|_| image.source.is_some());
-    let found = images.map_or(Found::Failed, |images| images.find(image, cx));
+    let found = find(image, text, cx);
     let fitted = fitted(image, &found, text, room, window);
     let content = match &found {
         Found::Loaded {
@@ -113,7 +147,7 @@ pub(super) fn draw(
         Found::Waiting { slow, .. } => unseen(&id, image, fitted, Some(*slow), window, cx),
         Found::Failed => unseen(&id, image, None, None, window, cx),
     };
-    let note_drawn = images.cloned().map(|images| {
+    let note_drawn = text.images.clone().map(|images| {
         let image = image.clone();
         let note = move |bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
             if is_close(bounds, window) {
@@ -141,7 +175,6 @@ pub(super) fn draw(
         .group(GROUP)
         .relative()
         .flex_none()
-        .self_start()
         .max_w_full()
         .map(|frame| match fitted {
             Some(size) => frame.w(size.width).h(size.height),
