@@ -11,12 +11,14 @@
 //! while Tarkka runs.
 //!
 //! The title bar shows what a worktree's servers are busy with: one starting, which can take
-//! minutes the first time, or work one says it's doing, such as indexing.
+//! minutes the first time, or work one says it's doing, such as indexing. It also shows the
+//! items a running one has there, until it takes them off or stops.
 
 use std::{
     collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
     sync::Arc,
+    time::Duration,
 };
 
 use anyhow::{Result, anyhow};
@@ -30,10 +32,13 @@ use language::{Capability, ProviderRegistration, Registry};
 
 use super::{ProjectId, Projects, Trust};
 use crate::{
-    Backend, Document, LanguageGroup, LanguageServerBackend, LanguageSession, Notice, Notices,
-    Origin, ProgressUpdate, ServerOptions, ServerProgress, ServerProvider, Severity, Started,
-    SuppliedFile,
+    Backend, Document, ItemsReceiver, LanguageGroup, LanguageServerBackend, LanguageSession,
+    Notice, Notices, Origin, ProgressUpdate, ServerItem, ServerOptions, ServerProgress,
+    ServerProvider, Severity, Started, SuppliedFile,
 };
+
+/// How long after a server's items are drawn they can be drawn again.
+const ITEMS_APART: Duration = Duration::from_millis(100);
 
 pub(super) struct LanguageServers {
     backend: Backend<dyn LanguageServerBackend>,
@@ -55,6 +60,17 @@ pub struct ServerWork {
     pub label: String,
     /// How far along it is, from 0 to 1, when that's known.
     pub fraction: Option<f32>,
+}
+
+/// What one of a worktree's servers shows in the title bar.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ServerItems {
+    /// The server's provider ID.
+    pub provider: String,
+    /// What the server is called.
+    pub server: String,
+    /// At least one.
+    pub items: Vec<ServerItem>,
 }
 
 /// Which server analyzes each group of languages in a project, and the options each server
@@ -96,6 +112,8 @@ enum Slot {
         /// The start it came from.
         number: u64,
         work: Work,
+        /// What it shows in the title bar.
+        items: Vec<ServerItem>,
     },
     /// It failed to start or stopped.
     Failed,
@@ -527,7 +545,12 @@ impl Projects {
             None => return,
         };
         // A failure to start is reported by the backend call.
-        let Ok(Started { session, stopped }) = started else {
+        let Ok(Started {
+            session,
+            stopped,
+            items,
+        }) = started
+        else {
             servers.sessions.insert(key, Slot::Failed);
             return;
         };
@@ -537,8 +560,10 @@ impl Projects {
                 session: session.clone(),
                 number,
                 work,
+                items: Vec::new(),
             },
         );
+        Self::show_items_from(items, key.clone(), number, cx);
         let provider = key.1.clone();
         let running = Arc::downgrade(&session);
         cx.spawn(async move |this, cx| {
@@ -579,14 +604,7 @@ impl Projects {
     /// work one began last and hasn't finished.
     pub fn language_server_work(&self, worktree: &Path) -> Option<ServerWork> {
         let servers = self.language_servers.as_ref()?;
-        let label = |provider: &str| {
-            servers
-                .providers
-                .iter()
-                .find(|known| known.id == provider)
-                .map_or(provider, |known| known.label.as_str())
-                .to_owned()
-        };
+        let label = |provider: &str| servers.label(provider);
         let doing = |provider: &str, progress: &ServerProgress| ServerWork {
             label: format!("{}: {}", label(provider), progress.title),
             fraction: progress.fraction,
@@ -621,6 +639,91 @@ impl Projects {
             .max_by_key(|(_, (begun, _))| *begun)
             .map(|(key, (_, progress))| (key, progress))?;
         Some(doing(provider, progress))
+    }
+
+    /// What the servers for `worktree` show in the title bar, by server, for those that show
+    /// anything.
+    pub fn language_server_items(&self, worktree: &Path) -> Vec<ServerItems> {
+        let Some(servers) = &self.language_servers else {
+            return Vec::new();
+        };
+        let mut shown: Vec<_> = (servers.sessions.iter())
+            .filter(|((at, _), _)| at == worktree)
+            .filter_map(|((_, provider), slot)| match slot {
+                Slot::Running { items, .. } if !items.is_empty() => Some(ServerItems {
+                    provider: provider.clone(),
+                    server: servers.label(provider),
+                    items: items.clone(),
+                }),
+                _ => None,
+            })
+            .collect();
+        // Two plugins can call their servers the same.
+        shown.sort_by(|a, b| (&a.server, &a.provider).cmp(&(&b.server, &b.provider)));
+        shown
+    }
+
+    /// Tells the server `provider` for `worktree` that the action `action` of its item `item` was
+    /// clicked, unless it stopped.
+    pub fn act_on_language_server_item(
+        &self,
+        worktree: &Path,
+        provider: &str,
+        item: &str,
+        action: &str,
+    ) {
+        let servers = self.language_servers.as_ref();
+        let key = (worktree.to_path_buf(), provider.to_owned());
+        if let Some(Slot::Running { session, .. }) =
+            servers.and_then(|servers| servers.sessions.get(&key))
+        {
+            session.act_on_item(item, action);
+        }
+    }
+
+    /// Shows what arrives on `items` as those of the server at `key`, from the start `number`,
+    /// until the server stops, which drops its end. A server that keeps changing them has them
+    /// drawn again only so often.
+    fn show_items_from(
+        mut items: ItemsReceiver,
+        key: (PathBuf, String),
+        number: u64,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |this, cx| {
+            while let Some(items) = items.next().await {
+                let updated = this.update(cx, |this, cx| {
+                    this.set_language_server_items(&key, number, items, cx)
+                });
+                if updated.is_err() {
+                    break;
+                }
+                cx.background_executor().timer(ITEMS_APART).await;
+            }
+        })
+        .detach();
+    }
+
+    /// Shows `items` as those of the server at `key`, if it's still from the start `number`.
+    fn set_language_server_items(
+        &mut self,
+        key: &(PathBuf, String),
+        number: u64,
+        items: Vec<ServerItem>,
+        cx: &mut Context<Self>,
+    ) {
+        let servers = self.language_servers.as_mut();
+        if let Some(Slot::Running {
+            number: at,
+            items: shown,
+            ..
+        }) = servers.and_then(|servers| servers.sessions.get_mut(key))
+            && *at == number
+            && *shown != items
+        {
+            *shown = items;
+            cx.notify();
+        }
     }
 
     /// Applies `update` to the work of the server at `key`, if it's still from the start
@@ -669,7 +772,42 @@ impl Projects {
         worktree: &Path,
         provider: &str,
         progress: ServerProgress,
+        cx: &mut Context<Self>,
     ) {
+        let servers = self.show_language_server(worktree, provider, cx);
+        let begun = servers.next_work;
+        servers.next_work += 1;
+        let key = (worktree.to_path_buf(), provider.to_owned());
+        if let Some(Slot::Running { work, .. }) = servers.sessions.get_mut(&key) {
+            *work = vec![("shown".to_owned(), begun, progress)];
+        }
+    }
+
+    /// Shows the server `provider` running in `worktree` with `items`, as if it had just set them.
+    #[cfg(any(test, feature = "fixtures"))]
+    pub fn show_language_server_items(
+        &mut self,
+        worktree: &Path,
+        provider: &str,
+        items: Vec<ServerItem>,
+        cx: &mut Context<Self>,
+    ) {
+        let servers = self.show_language_server(worktree, provider, cx);
+        let key = (worktree.to_path_buf(), provider.to_owned());
+        if let Some(Slot::Running { number, .. }) = servers.sessions.get(&key) {
+            let number = *number;
+            self.set_language_server_items(&key, number, items, cx);
+        }
+    }
+
+    /// Has the fake server `provider` running in `worktree`, unless one is.
+    #[cfg(any(test, feature = "fixtures"))]
+    fn show_language_server(
+        &mut self,
+        worktree: &Path,
+        provider: &str,
+        cx: &mut Context<Self>,
+    ) -> &mut LanguageServers {
         let backend: Arc<dyn LanguageServerBackend> =
             Arc::new(crate::fixtures::FakeLanguageServers);
         let servers = self
@@ -682,6 +820,10 @@ impl Projects {
                 next_work: 0,
                 next_start: 0,
             });
+        let key = (worktree.to_path_buf(), provider.to_owned());
+        if let Some(Slot::Running { .. }) = servers.sessions.get(&key) {
+            return servers;
+        }
         let started = backend
             .start(
                 worktree,
@@ -692,18 +834,29 @@ impl Projects {
             .now_or_never()
             .expect("a fake server starts at once")
             .expect("the fake servers have it");
-        let work = vec![("shown".to_owned(), servers.next_work, progress)];
-        servers.next_work += 1;
         let number = servers.next_start;
         servers.next_start += 1;
+        Self::show_items_from(started.items, key.clone(), number, cx);
         servers.sessions.insert(
-            (worktree.to_path_buf(), provider.to_owned()),
+            key,
             Slot::Running {
                 session: started.session,
                 number,
-                work,
+                work: Work::new(),
+                items: Vec::new(),
             },
         );
+        servers
+    }
+}
+
+impl LanguageServers {
+    /// What the server `provider` is called.
+    fn label(&self, provider: &str) -> String {
+        (self.providers.iter())
+            .find(|known| known.id == provider)
+            .map_or(provider, |known| known.label.as_str())
+            .to_owned()
     }
 }
 

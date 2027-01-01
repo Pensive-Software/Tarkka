@@ -1,6 +1,7 @@
 //! The title bar Tarkka draws: project › branch and the worktree count on the left, each opening
-//! a menu under it, and background work, the Update button, the notice badge, the Terminal and Run
-//! buttons and the window controls, with the empty space dragging the window.
+//! a menu under it, and background work, language servers' items, the Update button, the notice
+//! badge, the Terminal and Run buttons and the window controls, with the empty space dragging the
+//! window.
 
 use std::time::Duration;
 
@@ -12,8 +13,8 @@ use gpui::{
 use theme::{ActiveTheme, Density, Dp, HAIRLINE, IconSize, Typeset, dp, faded};
 
 use crate::{
-    Animate, Breadcrumb, Callback, DrawnApart as _, Icon, IconButton, IconName, RunButton, Tone,
-    UpdateButton, callback,
+    Animate, Breadcrumb, Callback, DrawnApart as _, Icon, IconButton, IconName, RunButton,
+    ServerItems, Tone, UpdateButton, callback,
     menu::OpensMenu as _,
     tooltip::text_tooltip,
     transition::{mix, transition},
@@ -80,6 +81,7 @@ pub struct TitleBar {
     restricted: bool,
     on_restricted: Option<Callback<()>>,
     activity: Option<AnyElement>,
+    server_items: Option<ServerItems>,
     update: Option<UpdateButton>,
     terminal: Option<AnyElement>,
     run: Option<RunButton>,
@@ -115,6 +117,7 @@ impl TitleBar {
             restricted: false,
             on_restricted: None,
             activity: None,
+            server_items: None,
             update: None,
             terminal: None,
             run: None,
@@ -227,6 +230,13 @@ impl TitleBar {
         self
     }
 
+    /// What the project's language servers say, after the background work, so it stays put as that
+    /// comes and goes.
+    pub fn server_items(mut self, items: ServerItems) -> Self {
+        self.server_items = Some(items);
+        self
+    }
+
     /// The Update button, just before the badge, while there's an update.
     pub fn update(mut self, update: UpdateButton) -> Self {
         self.update = Some(update);
@@ -253,9 +263,10 @@ impl TitleBar {
 }
 
 impl RenderOnce for TitleBar {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = ElementId::Name("notices".into());
         let reported = transition(&id, self.errors_reported, window, cx);
+        let server_items = (self.server_items.take()).map(|items| items.in_room_left(window, cx));
         let theme = cx.theme();
         let colors = &theme.colors;
         let density = cx.density();
@@ -540,8 +551,8 @@ impl RenderOnce for TitleBar {
                 drag_area("drag-left", window, cx)
                     .flex()
                     .items_center()
-                    .flex_1()
                     .min_w_0()
+                    .when(titled, |left| left.flex_1())
                     .children(location),
             )
             .child(
@@ -551,11 +562,13 @@ impl RenderOnce for TitleBar {
                     .justify_end()
                     .gap_1p5()
                     .map(|right| match titled {
-                        // What the screen says on the left takes all the room this leaves.
+                        // What the screen says on the left takes all the room this leaves. A
+                        // project's crumbs take only their own width, and the rest is this one's.
                         true => right.flex_none(),
                         false => right.flex_1().min_w_0(),
                     })
                     .children(self.activity)
+                    .children(server_items)
                     .children(
                         self.update
                             .map(|update| update.corner_radius(update_radius)),

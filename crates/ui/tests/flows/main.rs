@@ -28,6 +28,7 @@ mod rebase_screen;
 mod removal;
 mod reverting;
 mod runs;
+mod server_items;
 mod settings;
 mod settling;
 mod stashes;

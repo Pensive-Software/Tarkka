@@ -12,10 +12,10 @@ use components::RunAction;
 use gpui::{AnyView, App, AppContext as _, Context, Entity, Window, div, prelude::*};
 use mock::Mock;
 use model::{
-    CommentedCode, CommentsOn, Desktop, DiffLine, ForgeRepository, GitBackend as _, Notice,
-    Operation, Origin, Projects, ReviewComment, ReviewPlace, ReviewThread, Rope, Runs,
-    ServerProgress, Source, Terminals, UnsentComment, UnsentPage, UnsentSummary, UpdateStatus,
-    Updates,
+    CommentedCode, CommentsOn, Desktop, DiffLine, ForgeRepository, GitBackend as _, ItemAction,
+    ItemIcon, ItemTone, Notice, Operation, Origin, Projects, ReviewComment, ReviewPlace,
+    ReviewThread, Rope, Runs, ServerItem, ServerProgress, Source, Terminals, UnsentComment,
+    UnsentPage, UnsentSummary, UpdateStatus, Updates,
     fixtures::{
         self, CONFLICTED_SAMPLE, FailingRead, FakeGit, FakePty, FakeUpdates, HARBOR, HARBOR_ROOT,
         TARKKA, TARKKA_DETACHED, TARKKA_ROOT,
@@ -70,11 +70,69 @@ impl Tarkka {
             return;
         };
         let worktree = worktree.to_path_buf();
-        self.projects.update(cx, |projects, _| {
-            projects.show_language_server_work(&worktree, fixtures::FAKE_SERVER, progress)
+        self.projects.update(cx, |projects, cx| {
+            projects.show_language_server_work(&worktree, fixtures::FAKE_SERVER, progress, cx)
         });
     }
 }
+
+/// The tarkka project's window, where rust-analyzer and java-next say in the title bar that the
+/// build failed, that there's no JDK and which Java the project is for.
+fn server_items(
+    setup: fn(&mut Tarkka, &mut Window, &mut Context<Tarkka>),
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    let item = |label: &str, icon, tone| ServerItem {
+        id: label.into(),
+        label: label.into(),
+        icon,
+        tone,
+        description: None,
+        actions: Vec::new(),
+    };
+    let build_failed = ServerItem {
+        description: Some(format!(
+            "The libraries are guessed from the build files. It said:\n```\n{}```",
+            MAVEN_SAID.repeat(4)
+        )),
+        actions: vec![ItemAction {
+            id: "retry".into(),
+            label: "Retry build".into(),
+        }],
+        ..item("Build failed", Some(ItemIcon::Build), ItemTone::Warning)
+    };
+    let java = vec![
+        item("Java 21", Some(ItemIcon::Version), ItemTone::Neutral),
+        build_failed.clone(),
+        ServerItem {
+            description: Some("Without one there's no class library, such as `String`.".into()),
+            ..item("No JDK", None, ItemTone::Error)
+        },
+    ];
+    let view = mock_window::tarkka(Some(TARKKA), window, cx);
+    view.update(cx, |tarkka, cx| {
+        if let Some((_, worktree)) = tarkka.shown_worktree(cx) {
+            let worktree = worktree.to_path_buf();
+            let [_, java_next] = fixtures::FAKE_JAVA_SERVERS;
+            tarkka.projects.update(cx, |projects, cx| {
+                projects.show_language_server_items(&worktree, java_next, java, cx);
+                let rust = vec![build_failed];
+                projects.show_language_server_items(&worktree, fixtures::FAKE_SERVER, rust, cx);
+            });
+        }
+        setup(tarkka, window, cx);
+    });
+    view.into()
+}
+
+const MAVEN_SAID: &str = "\
+[ERROR] Failed to execute goal on project harbor-api: Could not resolve dependencies for project \
+com.example:harbor-api:jar:1.4.0-SNAPSHOT
+[ERROR] dependency: com.example:harbor-client:jar:1.4.0-SNAPSHOT (compile)
+[ERROR]     Could not find artifact com.example:harbor-client:jar:1.4.0-SNAPSHOT in central \
+(https://repo.maven.apache.org/maven2)
+";
 
 /// The landing screen on a computer without Git.
 fn without_git(shells: FakePty, window: &mut Window, cx: &mut App) -> Entity<Tarkka> {
@@ -483,6 +541,24 @@ pub(crate) fn mocks() -> Vec<Mock> {
                 )
             });
             view.into()
+        }),
+        // Beside the work one of them is doing.
+        mock_window::mock("root", "language_server_items", |w, cx| {
+            let index = |tarkka: &mut Tarkka, _: &mut Window, cx: &mut Context<Tarkka>| {
+                let indexing = ServerProgress {
+                    title: "Indexing".into(),
+                    message: None,
+                    fraction: Some(0.3),
+                };
+                tarkka.show_language_server_work(indexing, cx)
+            };
+            server_items(index, w, cx)
+        }),
+        mock_window::mock("root", "language_server_items_open", |w, cx| {
+            let open = |tarkka: &mut Tarkka, window: &mut Window, cx: &mut Context<Tarkka>| {
+                tarkka.open_popover(ButtonMenu::ServerItems, window, cx)
+            };
+            server_items(open, w, cx)
         }),
         mock_window::mock("root", "clone_failed", |w, cx| {
             let view = mock_window::tarkka(Some(TARKKA), w, cx);

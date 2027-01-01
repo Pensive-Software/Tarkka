@@ -238,6 +238,9 @@ impl Session {
                 _watching: watching,
             }),
             stopped: stopped_receiver,
+            // rust-analyzer says how it's doing in `experimental/serverStatus`, which Tarkka doesn't
+            // show yet.
+            items: model::items_channel().1,
         })
     }
 }

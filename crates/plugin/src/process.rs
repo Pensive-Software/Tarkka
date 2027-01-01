@@ -799,6 +799,18 @@ impl host::Handler for HostCalls<'_> {
         }
     }
 
+    fn set_title_bar_item(&mut self, call: host::SetTitleBarItem) {
+        if let Some(language) = &self.reader.language {
+            language.set_item(call.id, Some(call.item));
+        }
+    }
+
+    fn remove_title_bar_item(&mut self, call: host::RemoveTitleBarItem) {
+        if let Some(language) = &self.reader.language {
+            language.set_item(call.id, None);
+        }
+    }
+
     // The host answers these itself, where the plugin's folders are, so they never get here.
 
     fn list_files(&mut self, _: host::ListFiles) -> Result<Vec<String>, FileError> {

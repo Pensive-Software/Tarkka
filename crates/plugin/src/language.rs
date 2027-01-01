@@ -42,10 +42,11 @@ use futures::{
 };
 use model::{
     DefinedIn, Definition, Diagnostic, DiagnosticSeverity, FileEvent, FoldersOff, FoundFolder,
-    Hover, InlayHint, InlayHintKind, LanguageGroup, LanguageSession, PluginFolder,
-    PluginPermission, PluginSource, PluginSummary, ProgressSender, ProgressUpdate, Reply,
-    ServerOption, ServerOptions, ServerProgress, ServerProvider, SessionFile, SetupProgress,
-    Stamped, Started, Starting, SuppliedFile, TokenRole, TokenSpan, Trusted,
+    Hover, InlayHint, InlayHintKind, ItemAction, ItemIcon, ItemTone, ItemsSender, LanguageGroup,
+    LanguageSession, PluginFolder, PluginPermission, PluginSource, PluginSummary, ProgressSender,
+    ProgressUpdate, Reply, ServerItem, ServerOption, ServerOptions, ServerProgress, ServerProvider,
+    SessionFile, SetupProgress, Stamped, Started, Starting, SuppliedFile, TokenRole, TokenSpan,
+    Trusted,
 };
 use plugin_protocol::{self as protocol, DocumentId, FileRef, ServerId, calls, host};
 use sandbox::folders::{prune, record};
@@ -520,12 +521,16 @@ fn start(
     };
     mounts.extend(builds.iter().flat_map(WorktreeBuilds::mounts));
     let (stopped, stopped_receiver) = oneshot::channel();
+    let (show_items, items) = model::items_channel();
     let shared = Arc::new(Shared {
         running: AtomicBool::new(true),
         progress,
         state: Mutex::new(SharedState {
             files: HashMap::new(),
             revisions: HashMap::new(),
+            items: Vec::new(),
+            show_items,
+            clicked: Vec::new(),
             stopped: Some(stopped),
         }),
     });
@@ -615,6 +620,7 @@ fn start(
     let started = Started {
         session,
         stopped: stopped_receiver,
+        items,
     };
     let server = Server {
         instance,
@@ -777,8 +783,22 @@ struct SharedState {
     /// The last revision given to each file that was opened, so one opened again starts after
     /// it, and diagnostics for its text before can't be taken for its text now.
     revisions: HashMap<FileRef, u64>,
+    /// The server's items in the title bar, in the order they were first set.
+    items: Vec<ServerItem>,
+    /// Where they go, all of them each time one changes.
+    show_items: ItemsSender,
+    /// The IDs of each item and action that was clicked and that the server hasn't heard of yet.
+    clicked: Vec<(String, String)>,
     /// Taken when the server stops, or when its session's dropped so nothing reports it.
     stopped: Option<oneshot::Sender<String>>,
+}
+
+impl SharedState {
+    fn has_action(&self, item: &str, action: &str) -> bool {
+        (self.items.iter())
+            .filter(|shown| shown.id == item)
+            .any(|shown| shown.actions.iter().any(|known| known.id == action))
+    }
 }
 
 struct OpenFile {
@@ -859,6 +879,50 @@ impl Shared {
                 progress,
             })
             .ok();
+    }
+
+    /// Shows `item` in the title bar as the one the plugin calls `id`, or takes that one off for
+    /// `None`.
+    pub(crate) fn set_item(&self, id: String, item: Option<protocol::TitleBarItem>) {
+        if id.len() > protocol::TitleBarItem::LONGEST_ID {
+            return;
+        }
+        let known = |item: &ServerItem| item.id == id;
+        let mut state = self.state();
+        let items = &mut state.items;
+        let known = items.iter().position(known);
+        let item = item.and_then(|item| shown_item(id, item));
+        match (known, item) {
+            (Some(at), Some(item)) if items[at] == item => return,
+            (Some(at), Some(item)) => items[at] = item,
+            (Some(at), None) => {
+                items.remove(at);
+            }
+            (None, Some(item)) if items.len() < protocol::TitleBarItem::MOST => items.push(item),
+            (None, _) => return,
+        }
+        let items = items.clone();
+        state.show_items.send(items);
+    }
+
+    /// Notes a click on an item's action for the server to hear of. False when the item or its
+    /// action is gone, or when it already has that click to hear of.
+    fn click(&self, item: &str, action: &str) -> bool {
+        let mut state = self.state();
+        let click = (item.to_owned(), action.to_owned());
+        let is_new = state.has_action(item, action) && !state.clicked.contains(&click);
+        if is_new {
+            state.clicked.push(click);
+        }
+        is_new
+    }
+
+    /// Takes the click [`Self::click`] noted as the server gets to it. False when the item or its
+    /// action went meanwhile.
+    fn take_click(&self, item: &str, action: &str) -> bool {
+        let mut state = self.state();
+        (state.clicked).retain(|(on, clicked)| (on.as_str(), clicked.as_str()) != (item, action));
+        state.has_action(item, action)
     }
 
     /// Hints and tokens the server gave before are out of date.
@@ -1041,6 +1105,26 @@ impl LanguageSession for PluginSession {
             })
         });
         // A server that stopped has nothing to update.
+        self.sender.send(Message::Call(call)).ok();
+    }
+
+    fn act_on_item(&self, item: &str, action: &str) {
+        if !self.shared.click(item, action) {
+            return;
+        }
+        let (item, action) = (item.to_owned(), action.to_owned());
+        let shared = self.shared.clone();
+        let call: Call = Box::new(move |server: &mut Server| {
+            if !shared.take_click(&item, &action) {
+                return Ok(());
+            }
+            server.instance.call(calls::ActOnTitleBarItem {
+                server: server.id,
+                item,
+                action,
+            })
+        });
+        // The items of a server that stopped go with it.
         self.sender.send(Message::Call(call)).ok();
     }
 }
@@ -1327,15 +1411,84 @@ fn inside_worktree(path: &str) -> Option<PathBuf> {
     (is_plain && path.file_name().is_some()).then_some(path)
 }
 
+/// Whether `c` shows nothing, or turns the text around it, as in `gnp.java` for `avaj.png`.
+fn unseen(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}')
+        || matches!(c, '\u{2060}'..='\u{206f}' | '\u{feff}')
+}
+
+/// `item`, which the plugin calls `id`, as Tarkka shows it, cut to the most of it that it shows. It
+/// can quote a project's build, so it could be anyone's text. `None` when it has no label to show.
+fn shown_item(id: String, item: protocol::TitleBarItem) -> Option<ServerItem> {
+    use protocol::{ItemIcon as Icon, ItemTone as Tone, TitleBarItem};
+    // Something stands in for each character that shows nothing. Without it, the backticks around
+    // one would join, and could end the block of code the plugin put them in.
+    let description = item.description.map(|description| {
+        let lines = description.replace("\r\n", "\n").replace('\r', "\n");
+        (lines.replace('\t', "    ").chars())
+            .map(|c| match c {
+                '\n' => c,
+                c if unseen(c) => char::REPLACEMENT_CHARACTER,
+                c => c,
+            })
+            .collect::<String>()
+    });
+    let description = description.as_deref().map(str::trim_end);
+    let actions = item.actions.into_iter();
+    // One cut short could be another's.
+    let actions = actions.filter(|action| action.id.len() <= TitleBarItem::LONGEST_ID);
+    let actions = actions.filter_map(|action| {
+        Some(ItemAction {
+            id: action.id,
+            label: shown_label(&action.label)?,
+        })
+    });
+    Some(ServerItem {
+        id,
+        label: shown_label(&item.label)?,
+        icon: item.icon.map(|icon| match icon {
+            Icon::Build => ItemIcon::Build,
+            Icon::Library => ItemIcon::Library,
+            Icon::Index => ItemIcon::Index,
+            Icon::File => ItemIcon::File,
+            Icon::Folder => ItemIcon::Folder,
+            Icon::Network => ItemIcon::Network,
+            Icon::Tests => ItemIcon::Tests,
+            Icon::Version => ItemIcon::Version,
+            Icon::Time => ItemIcon::Time,
+        }),
+        tone: match item.tone {
+            Tone::Neutral => ItemTone::Neutral,
+            Tone::Warning => ItemTone::Warning,
+            Tone::Error => ItemTone::Error,
+        },
+        description: (description.filter(|description| !description.trim().is_empty()))
+            .map(|description| cut(description, TitleBarItem::LONGEST_DESCRIPTION)),
+        actions: actions.take(TitleBarItem::MOST_ACTIONS).collect(),
+    })
+}
+
+/// An item's or an action's `label` on one line, or `None` when it's blank.
+fn shown_label(label: &str) -> Option<String> {
+    let label: String = (label.chars())
+        .filter(|c| c.is_whitespace() || !unseen(*c))
+        .collect();
+    let label = label.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!label.is_empty()).then(|| cut(&label, protocol::TitleBarItem::LONGEST_LABEL))
+}
+
+/// `text`, ending in an ellipsis when it has more than `most` characters.
+fn cut(text: &str, most: usize) -> String {
+    match text.char_indices().nth(most) {
+        Some((end, _)) => format!("{}…", &text[..end]),
+        None => text.to_owned(),
+    }
+}
+
 /// `file` as Tarkka shows it: its name alone, in no folder, and one line of where it's from. `None`
 /// when it has no name to show.
 fn supplied(file: protocol::Supplied) -> Option<SuppliedFile> {
-    // Those that show nothing, or that turn the text around them, as in `gnp.java` for `avaj.png`.
-    let unseen = |c: char| {
-        c.is_control()
-            || matches!(c, '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}')
-            || matches!(c, '\u{2060}'..='\u{206f}' | '\u{feff}')
-    };
     let name = file.name.rsplit(['/', '\\']).next()?.trim();
     if matches!(name, "" | "." | "..") || name.len() > MAX_NAME || name.contains(unseen) {
         return None;

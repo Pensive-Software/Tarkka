@@ -80,11 +80,11 @@ pub use history::History;
 pub use language::{Comment, LanguageHint, TokenRole, TokenSpan, highlight};
 pub use language_server::{
     DefinedIn, Definition, Diagnostic, DiagnosticSeverity, FileEvent, FoldersOff, FoundFolder,
-    Hover, InlayHint, InlayHintKind, LanguageGroup, LanguageServerBackend, LanguageSession,
-    OptionKind, OptionValue, PluginChoices, PluginFolder, PluginPermission, PluginSource,
-    PluginSummary, ProgressSender, ProgressUpdate, Reply, ServerOption, ServerOptions,
-    ServerProgress, ServerProvider, SessionFile, SetupProgress, Stamped, Started, Starting,
-    SuppliedFile, Trusted,
+    Hover, InlayHint, InlayHintKind, ItemAction, ItemIcon, ItemTone, ItemsReceiver, ItemsSender,
+    LanguageGroup, LanguageServerBackend, LanguageSession, OptionKind, OptionValue, PluginChoices,
+    PluginFolder, PluginPermission, PluginSource, PluginSummary, ProgressSender, ProgressUpdate,
+    Reply, ServerItem, ServerOption, ServerOptions, ServerProgress, ServerProvider, SessionFile,
+    SetupProgress, Stamped, Started, Starting, SuppliedFile, Trusted, items_channel,
 };
 pub use live_pull_request::{
     Asked, Changing, DraftReply, DraftReview, EarlierTextArrived, KnownPullRequest,
@@ -102,9 +102,9 @@ pub use project_file::{PROJECT_FILE, ProjectFile, Rename, RunConfig, RunKind};
 pub use projects::{
     Amended, Branch, CommentedCode, CommentsOn, CommitRead, ConflictDocuments, ConflictedFile,
     Discarded, Finished, GitWork, Head, Opened, Opening, Operation, PROJECT_THEMES, Project,
-    ProjectId, Projects, ProjectsEvent, RemoteBranch, ServerChoices, ServerWork, Tracking, Trust,
-    TrustedRepositories, UNDO_FOR, UnsavedWorktree, UnsentComment, UnsentPage, UnsentSummary, Work,
-    WorkKind, Worktree, WorktreeState, skipped_conflicted,
+    ProjectId, Projects, ProjectsEvent, RemoteBranch, ServerChoices, ServerItems, ServerWork,
+    Tracking, Trust, TrustedRepositories, UNDO_FOR, UnsavedWorktree, UnsentComment, UnsentPage,
+    UnsentSummary, Work, WorkKind, Worktree, WorktreeState, skipped_conflicted,
 };
 pub use pty::{Exit, GridSize, Pty, PtyBackend, PtyEvent, PtyProcess};
 pub use pull_request::{

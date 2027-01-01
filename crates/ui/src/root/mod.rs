@@ -11,6 +11,7 @@ mod quitting;
 mod removal;
 mod run_button;
 mod screen;
+mod server_items;
 mod terminal_button;
 #[cfg(test)]
 mod tests;
@@ -113,6 +114,7 @@ struct RunControl;
 enum ButtonMenu {
     Terminals,
     Run,
+    ServerItems,
 }
 
 type Act = dyn FnOnce(&mut Tarkka, &mut Window, &mut Context<Tarkka>);
@@ -982,6 +984,7 @@ impl Tarkka {
                 self.made_activity(cx).or_else(|| self.server_activity(cx)),
                 TitleBar::activity,
             )
+            .when_some(self.server_items(cx), TitleBar::server_items)
             .when_some(self.update_button(cx), TitleBar::update)
             .controls(draws_window_controls(window))
             .on_close(quitting::close_window)

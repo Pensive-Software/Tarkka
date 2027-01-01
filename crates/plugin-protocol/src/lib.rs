@@ -245,6 +245,127 @@ impl Diagnostic {
     }
 }
 
+/// Something a server says about its worktree in Tarkka's title bar, such as that the project's
+/// build failed, and what the user can do about it there. Tarkka draws it in its own style, after
+/// the server's name, and decides where.
+///
+/// Tarkka leaves characters that show nothing, such as control characters, out of labels, and puts
+/// `\u{fffd}` in their place in a description. Made with [`Self::new`], as it may say more later.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TitleBarItem {
+    /// A word or a few, such as "Build failed", as plain text on one line. An item whose label is
+    /// blank isn't shown.
+    pub label: String,
+    /// What it leads with, or `None` for its tone's own.
+    pub icon: Option<ItemIcon>,
+    pub tone: ItemTone,
+    /// Markdown that a click on it shows, such as what the user can do about it and then what the
+    /// build said. Only links to web pages and mail addresses work, and an image shows as a link to
+    /// it.
+    ///
+    /// Text it quotes, such as a build's output, goes in a block of code, as `guest::code_block`
+    /// makes, so nothing in it is taken for Markdown.
+    pub description: Option<String>,
+    /// Buttons beside the item's label once a click shows it, in order.
+    pub actions: Vec<ItemAction>,
+}
+
+impl TitleBarItem {
+    /// How many items Tarkka takes from a server at once.
+    pub const MOST: usize = 8;
+    /// How long an item's ID or an action's can be, in bytes. Tarkka shows none with a longer one.
+    pub const LONGEST_ID: usize = 256;
+    /// How much of a label Tarkka shows, in characters.
+    pub const LONGEST_LABEL: usize = 40;
+    /// How much of a description Tarkka shows, in characters.
+    pub const LONGEST_DESCRIPTION: usize = 10_000;
+    /// How many of an item's actions Tarkka shows.
+    pub const MOST_ACTIONS: usize = 3;
+
+    /// `label` in a neutral tone.
+    pub fn new(label: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            icon: None,
+            tone: ItemTone::Neutral,
+            description: None,
+            actions: Vec::new(),
+        }
+    }
+
+    /// `label` as a warning, for what keeps the server from doing all it could.
+    pub fn warning(label: impl Into<String>) -> Self {
+        Self {
+            tone: ItemTone::Warning,
+            ..Self::new(label)
+        }
+    }
+
+    /// `label` as an error, for what keeps the server from being of use.
+    pub fn error(label: impl Into<String>) -> Self {
+        Self {
+            tone: ItemTone::Error,
+            ..Self::new(label)
+        }
+    }
+
+    pub fn with_icon(mut self, icon: ItemIcon) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    /// Says more in Markdown, as [`Self::description`] describes.
+    pub fn with_description(mut self, markdown: impl Into<String>) -> Self {
+        self.description = Some(markdown.into());
+        self
+    }
+
+    /// Adds a button named `label`, whose click [`calls::ActOnTitleBarItem`] brings back as `id`.
+    pub fn with_action(mut self, id: impl Into<String>, label: impl Into<String>) -> Self {
+        self.actions.push(ItemAction {
+            id: id.into(),
+            label: label.into(),
+        });
+        self
+    }
+}
+
+/// Something the user can click on a [`TitleBarItem`], such as "Retry build".
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemAction {
+    /// The plugin's name for it, which tells it from the item's others.
+    pub id: String,
+    /// What the button says, as plain text on one line, of which Tarkka shows as much as of an
+    /// item's label. An action whose label is blank isn't shown.
+    pub label: String,
+}
+
+/// How a [`TitleBarItem`] is colored, which also puts errors first and then warnings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ItemTone {
+    Neutral,
+    Warning,
+    Error,
+}
+
+/// What a [`TitleBarItem`] is about, which picks its icon.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ItemIcon {
+    Build,
+    /// A library the project uses, or a class library such as a JDK's.
+    Library,
+    /// An index the server keeps.
+    Index,
+    File,
+    Folder,
+    Network,
+    Tests,
+    /// Which version of something is in use.
+    Version,
+    Time,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum InlayHintKind {
     /// An inferred type, such as `: List<String>` after a variable.
@@ -1016,6 +1137,20 @@ pub mod calls {
         /// when the user goes to a definition in it. Otherwise why there's none, which Tarkka
         /// shows to the user. Offsets in the file are in this text.
         supplied_text => SuppliedText { server: ServerId, id: String } -> Result<String, String>;
+
+        /// The user clicked the action `action` of the item `item` in Tarkka's title bar, by the
+        /// IDs [`host::SetTitleBarItem`] gave them. It says nothing more, and allows the plugin
+        /// nothing it wasn't allowed before.
+        ///
+        /// Tarkka makes no other call until this returns, so work that takes a while goes on a
+        /// thread. Changing the item, or showing [`host::Progress`], is what tells the user the
+        /// click did something. Tarkka drops a click on an item or action that's gone by the time
+        /// it would make the call.
+        act_on_title_bar_item => ActOnTitleBarItem {
+            server: ServerId,
+            item: String,
+            action: String,
+        } -> ();
     }
 }
 
@@ -1106,6 +1241,18 @@ pub mod host {
             args: Vec<String>,
             jdk: Option<String>,
         } -> Result<(), BuildError>;
+
+        /// Shows `item` in Tarkka's title bar while the user has the server's worktree open, or
+        /// shows it in place of the one that has its `id`, which tells it from the server's
+        /// others. It stays until [`RemoveTitleBarItem`], or until the server stops.
+        ///
+        /// It's for what lasts, such as a build that failed. Work going on is [`Progress`], and a
+        /// problem in one file a [`Diagnostic`]. While a server has [`TitleBarItem::MOST`], a new
+        /// one isn't shown.
+        set_title_bar_item => SetTitleBarItem { id: String, item: TitleBarItem } -> ();
+
+        /// Takes the item `id` names off the title bar, if it's there.
+        remove_title_bar_item => RemoveTitleBarItem { id: String } -> ();
     }
 }
 

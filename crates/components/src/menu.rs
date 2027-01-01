@@ -3,8 +3,8 @@
 //! pointer.
 
 use gpui::{
-    AnyElement, App, ClickEvent, Div, ElementId, FocusHandle, ScrollHandle, SharedString, Stateful,
-    Window, div, prelude::*,
+    AnyElement, App, ClickEvent, Div, ElementId, FocusHandle, Pixels, ScrollHandle, SharedString,
+    Stateful, Window, div, prelude::*,
 };
 use theme::{ActiveTheme, ColorRole, Dp, IconSize, Shadow, Typeset, dp};
 
@@ -82,6 +82,8 @@ pub(crate) struct Around {
     pub foot: Option<AnyElement>,
     /// Rows taller than this together scroll, even with room for more of them.
     pub tallest_rows: Option<Dp>,
+    /// Exactly this wide, for rows of text that wraps, rather than as wide as its rows.
+    pub width: Option<Pixels>,
 }
 
 /// [`menu`] with `around` over and under its rows.
@@ -111,6 +113,7 @@ pub(crate) fn menu_around(
             .flex()
             .flex_col()
             .max_h(tallest)
+            .when_some(around.width, |menu, width| menu.w(width).max_w(width))
             .children(
                 around
                     .head

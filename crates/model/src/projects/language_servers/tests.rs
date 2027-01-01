@@ -13,11 +13,13 @@ use text::TextSnapshot;
 use super::*;
 use crate::OptionValue;
 use crate::{
-    FileEvent, FileKey, ProgressSender, SessionFile, SetupProgress, Source, Starting,
+    FileEvent, FileKey, ItemTone, ItemsSender, ProgressSender, SessionFile, SetupProgress, Source,
+    Starting,
     fixtures::{
         self, FAKE_JAVA_SERVERS, FAKE_SERVER, FakeLanguageServers, LANGUAGE_SAMPLE, SYNTAX_SAMPLE,
         TARKKA, TARKKA_ROOT,
     },
+    items_channel,
 };
 
 /// The fake's server, which starts when a test lets it and stops when told.
@@ -31,6 +33,10 @@ struct Controlled {
     changes_heard: Arc<AtomicUsize>,
     /// Where each start's work goes.
     progress: Mutex<Vec<ProgressSender>>,
+    /// Where each start says what it shows in the title bar.
+    items: Mutex<Vec<ItemsSender>>,
+    /// Each click on an item that any session heard of.
+    clicks: Arc<Mutex<Vec<String>>>,
 }
 
 impl LanguageServerBackend for Controlled {
@@ -52,7 +58,10 @@ impl LanguageServerBackend for Controlled {
         let (stop, stopped) = oneshot::channel();
         self.stops.lock().unwrap().push((running.clone(), stop));
         let changes_heard = self.changes_heard.clone();
+        let clicks = self.clicks.clone();
         self.progress.lock().unwrap().push(progress);
+        let (show, items) = items_channel();
+        self.items.lock().unwrap().push(show);
         async move {
             opened.await.ok();
             let session = starting.await?.session;
@@ -60,10 +69,12 @@ impl LanguageServerBackend for Controlled {
                 session,
                 running,
                 changes_heard,
+                clicks,
             };
             Ok(Started {
                 session: Arc::new(session),
                 stopped,
+                items,
             })
         }
         .boxed()
@@ -74,6 +85,7 @@ struct Stoppable {
     session: Arc<dyn LanguageSession>,
     running: Arc<AtomicBool>,
     changes_heard: Arc<AtomicUsize>,
+    clicks: Arc<Mutex<Vec<String>>>,
 }
 
 impl LanguageSession for Stoppable {
@@ -93,6 +105,10 @@ impl LanguageSession for Stoppable {
     fn files_changed(&self, paths: Option<&[PathBuf]>) {
         assert_eq!(paths, None, "Tarkka doesn't know which files changed");
         self.changes_heard.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn act_on_item(&self, item: &str, action: &str) {
+        self.clicks.lock().unwrap().push(format!("{item} {action}"));
     }
 }
 
@@ -187,6 +203,145 @@ async fn a_worktree_shows_its_server_starting_then_the_work_it_began_last(cx: &m
     );
     report("loading", None, None);
     assert_eq!(shown(TARKKA_ROOT, cx), None);
+}
+
+#[gpui::test]
+async fn a_servers_items_show_in_its_worktree_until_it_removes_them_or_stops(
+    cx: &mut TestAppContext,
+) {
+    let servers = Arc::new(Controlled::default());
+    let projects = cx.new(|_| fixtures::trusting(Arc::default()));
+    projects.update(cx, |projects, cx| {
+        projects.set_language_servers(servers.clone(), cx)
+    });
+    let open = async |path: &str, cx: &mut TestAppContext| {
+        let key = FileKey {
+            source: Source::Uncommitted,
+            path: path.into(),
+        };
+        let opened = projects.update(cx, |projects, cx| {
+            projects.open_document(TARKKA_ROOT.into(), key, cx)
+        });
+        opened.await.document().unwrap();
+        // Its server's start has begun.
+        cx.run_until_parked();
+    };
+    // Each server with items in the worktree, with their labels.
+    let shown = |worktree: &str, cx: &mut TestAppContext| -> Vec<(String, Vec<String>)> {
+        cx.executor().advance_clock(ITEMS_APART);
+        cx.run_until_parked();
+        let shown = projects.read_with(cx, |projects, _| {
+            projects.language_server_items(Path::new(worktree))
+        });
+        let labels = |items: Vec<ServerItem>| items.into_iter().map(|item| item.label).collect();
+        (shown.into_iter())
+            .map(|shown| (shown.server, labels(shown.items)))
+            .collect()
+    };
+    let set = |start: usize, labels: &[&str]| {
+        let item = |label: &&str| ServerItem {
+            id: (*label).into(),
+            label: (*label).into(),
+            icon: None,
+            tone: ItemTone::Warning,
+            description: None,
+            actions: Vec::new(),
+        };
+        let items = labels.iter().map(item).collect();
+        servers.items.lock().unwrap()[start].send(items);
+    };
+    let on = |server: &str, labels: &[&str]| {
+        let labels = labels.iter().map(|label| (*label).to_owned()).collect();
+        (server.to_owned(), labels)
+    };
+    let release = || servers.gates.lock().unwrap().remove(0).send(()).unwrap();
+
+    // Items set while it starts show once it runs.
+    open(LANGUAGE_SAMPLE, cx).await;
+    set(0, &["No JDK", "Build failed"]);
+    assert_eq!(shown(TARKKA_ROOT, cx), []);
+    release();
+    let rust = "rust-analyzer";
+    assert_eq!(
+        shown(TARKKA_ROOT, cx),
+        [on(rust, &["No JDK", "Build failed"])]
+    );
+    assert_eq!(shown("/elsewhere", cx), []);
+
+    set(0, &["Build failed"]);
+    assert_eq!(shown(TARKKA_ROOT, cx), [on(rust, &["Build failed"])]);
+    open(SYNTAX_SAMPLE, cx).await;
+    release();
+    cx.run_until_parked();
+    set(1, &["JDK 21"]);
+    let both = [on("jdtls", &["JDK 21"]), on(rust, &["Build failed"])];
+    assert_eq!(shown(TARKKA_ROOT, cx), both);
+
+    set(1, &[]);
+    assert_eq!(shown(TARKKA_ROOT, cx), [on(rust, &["Build failed"])]);
+    let click = |worktree: &str, cx: &mut TestAppContext| {
+        projects.read_with(cx, |projects, _| {
+            let worktree = Path::new(worktree);
+            projects.act_on_language_server_item(worktree, FAKE_SERVER, "Build failed", "retry")
+        });
+        std::mem::take(&mut *servers.clicks.lock().unwrap())
+    };
+    assert_eq!(click(TARKKA_ROOT, cx), ["Build failed retry"]);
+    assert!(click("/elsewhere", cx).is_empty());
+    let (_, stop) = servers.stops.lock().unwrap().remove(0);
+    stop.send("It crashed.".into()).unwrap();
+    assert_eq!(shown(TARKKA_ROOT, cx), []);
+    assert!(click(TARKKA_ROOT, cx).is_empty());
+    // It may have set some just before it stopped.
+    set(0, &["Build failed"]);
+    assert_eq!(shown(TARKKA_ROOT, cx), []);
+}
+
+#[gpui::test]
+async fn items_a_server_keeps_changing_are_drawn_only_so_often(cx: &mut TestAppContext) {
+    let projects = cx.new(|_| fixtures::trusting(Arc::default()));
+    let item = |label: String| ServerItem {
+        id: "build".into(),
+        label,
+        icon: None,
+        tone: ItemTone::Warning,
+        description: None,
+        actions: Vec::new(),
+    };
+    let (mut show, items) = items_channel();
+    let key = (PathBuf::from(TARKKA_ROOT), FAKE_SERVER.to_owned());
+    projects.update(cx, |projects, cx| {
+        let worktree = Path::new(TARKKA_ROOT);
+        projects.show_language_server_items(worktree, FAKE_SERVER, Vec::new(), cx);
+        Projects::show_items_from(items, key, 0, cx);
+    });
+    let drawn = Arc::new(AtomicUsize::new(0));
+    let _drawing = cx.update(|cx| {
+        let drawn = drawn.clone();
+        cx.observe(&projects, move |_, _| {
+            drawn.fetch_add(1, Ordering::Relaxed);
+        })
+    });
+    let mut change = |from: usize| {
+        for change in from..from + 100 {
+            show.send(vec![item(format!("Change {change}"))]);
+        }
+    };
+    let label = |cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        let shown = projects.read_with(cx, |projects, _| {
+            projects.language_server_items(Path::new(TARKKA_ROOT))
+        });
+        shown[0].items[0].label.clone()
+    };
+    change(0);
+    assert_eq!(label(cx), "Change 99");
+    assert_eq!(drawn.load(Ordering::Relaxed), 1);
+    change(100);
+    assert_eq!(label(cx), "Change 99");
+    cx.executor().advance_clock(ITEMS_APART);
+    assert_eq!(label(cx), "Change 199");
+    assert_eq!(drawn.load(Ordering::Relaxed), 2);
 }
 
 #[gpui::test]

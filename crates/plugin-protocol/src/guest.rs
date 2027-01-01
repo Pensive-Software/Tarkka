@@ -7,7 +7,10 @@
     reason = "the calling convention hands buffers across the module's boundary as raw pointers"
 )]
 
-use std::alloc::{Layout, alloc as allocate, dealloc, handle_alloc_error};
+use std::{
+    alloc::{Layout, alloc as allocate, dealloc, handle_alloc_error},
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 use crate::{Call, abi, calls, decode, encode, host};
 
@@ -129,11 +132,8 @@ pub fn run_maven(
 /// Shows `title` in Tarkka's title bar as work going on, such as indexing, until [`Progress`]
 /// is dropped.
 pub fn progress(title: impl Into<String>) -> Progress {
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    static NEXT: AtomicU64 = AtomicU64::new(0);
     let progress = Progress {
-        id: NEXT.fetch_add(1, Ordering::Relaxed).to_string(),
+        id: next_id(),
         title: title.into(),
     };
     progress.report(None, None);
@@ -165,6 +165,57 @@ impl Drop for Progress {
             id: self.id.clone(),
         });
     }
+}
+
+/// Shows `item` in Tarkka's title bar, as [`host::SetTitleBarItem`] says, until what this returns
+/// is dropped.
+pub fn show_item(item: crate::TitleBarItem) -> ShownItem {
+    let shown = ShownItem { id: next_id() };
+    shown.set(item);
+    shown
+}
+
+/// An item in Tarkka's title bar, which goes when this is dropped.
+pub struct ShownItem {
+    id: String,
+}
+
+impl ShownItem {
+    /// What [`calls::ActOnTitleBarItem`] calls it.
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// Shows `item` in place of what it showed.
+    pub fn set(&self, item: crate::TitleBarItem) {
+        call(host::SetTitleBarItem {
+            id: self.id.clone(),
+            item,
+        });
+    }
+}
+
+impl Drop for ShownItem {
+    fn drop(&mut self) {
+        call(host::RemoveTitleBarItem {
+            id: self.id.clone(),
+        });
+    }
+}
+
+/// `text` as a block of code in Markdown, on lines of its own, for quoting what a program said in a
+/// [`TitleBarItem::description`](crate::TitleBarItem::description). Nothing in `text` can end the
+/// block.
+pub fn code_block(text: &str) -> String {
+    let longest = (text.split(|c| c != '`')).map(str::len).max().unwrap_or(0);
+    let fence = "`".repeat(longest.max(2) + 1);
+    format!("\n{fence}\n{}\n{fence}\n", text.trim_end_matches('\n'))
+}
+
+/// An ID no other work or item made here has.
+fn next_id() -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    NEXT.fetch_add(1, Ordering::Relaxed).to_string()
 }
 
 #[cfg(target_family = "wasm")]

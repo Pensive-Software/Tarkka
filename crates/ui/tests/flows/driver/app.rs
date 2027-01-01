@@ -11,8 +11,8 @@ use std::{
 use gpui::{AppContext as _, Entity, Global, TestAppContext, VisualTestContext};
 use model::{
     Changes, Desktop, Earlier, FileChange, FileKey, FileManager, GitBackend as _, ProjectId,
-    Projects, PullRequestLists, Repository, Runs, Source, Terminals, Trust, TrustedRepositories,
-    Updates, Version,
+    Projects, PullRequestLists, Repository, Runs, ServerItem, Source, Terminals, Trust,
+    TrustedRepositories, Updates, Version,
     fixtures::{self, FakeForge, FakeGit, FakeLanguageServers, FakePty, FakeUpdates},
 };
 use ui::Tarkka;
@@ -151,6 +151,14 @@ impl App {
             projects.set_language_servers(Arc::new(FakeLanguageServers), cx)
         });
         self
+    }
+
+    /// Has the sample server `provider` show `items` in the title bar for `worktree`.
+    pub fn show_server_items(&mut self, worktree: &str, provider: &str, items: Vec<ServerItem>) {
+        self.projects.update(&mut self.cx, |projects, cx| {
+            projects.show_language_server_items(Path::new(worktree), provider, items, cx)
+        });
+        self.cx.run_until_parked();
     }
 
     /// The language server the uncommitted file at `path` in `worktree` is in, while something

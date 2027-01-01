@@ -402,6 +402,178 @@ fn work_a_plugin_reports_reaches_the_session_as_it_begins_goes_on_and_ends() {
 }
 
 #[test]
+fn a_plugins_items_reach_the_session_as_it_shows_changes_and_removes_them() {
+    let fixture = Fixture::new();
+    let Started {
+        session, mut items, ..
+    } = fixture.start();
+    let mut shown = |text: &str| {
+        let text = snapshot(&SourceId::default(), 0, text);
+        let (file, _events) = open(session.as_ref(), "src/main.rs", &text);
+        block_on(file.hover(0)).unwrap();
+        items.next().now_or_never().flatten()
+    };
+    let item = |label: &str, description: Option<&str>| {
+        Some(vec![ServerItem {
+            id: "0".into(),
+            label: label.into(),
+            icon: Some(ItemIcon::Build),
+            tone: ItemTone::Warning,
+            description: description.map(str::to_owned),
+            actions: vec![ItemAction {
+                id: "retry".into(),
+                label: "Retry build".into(),
+            }],
+        }])
+    };
+    assert_eq!(
+        shown("item\nBuild failed|Maven said:/offline"),
+        item("Build failed", Some("\n```\nMaven said:\noffline\n```"))
+    );
+    // What shows nothing doesn't join the backticks around it into the end of the block.
+    assert_eq!(
+        shown("item\nBuild failed|``\u{200b}`/[Fix it](https://a.example)"),
+        item(
+            "Build failed",
+            Some("\n```\n``\u{fffd}`\n[Fix it](https:\n\na.example)\n```")
+        )
+    );
+    assert_eq!(shown("item\nNo JDK"), item("No JDK", None));
+    // Nothing to draw again.
+    assert_eq!(shown("item\nNo JDK"), None);
+    assert_eq!(shown("item"), Some(Vec::new()));
+    let many = shown("items").unwrap();
+    assert_eq!(many.len(), protocol::TitleBarItem::MOST);
+}
+
+#[test]
+fn a_click_reaches_the_plugin_unless_its_item_or_action_is_gone() {
+    let fixture = Fixture::new();
+    let Started {
+        session, mut items, ..
+    } = fixture.start();
+    let text = |text: &str| snapshot(&SourceId::default(), 0, text);
+    let (file, _events) = open(session.as_ref(), "src/main.rs", &text("item\nBuild failed"));
+    block_on(file.hover(0)).unwrap();
+    // Waits for the next change, for as long as the server takes.
+    let mut next = || {
+        let items = block_on(items.next()).unwrap();
+        let labels = items.into_iter().map(|item| item.label);
+        labels.collect::<Vec<_>>()
+    };
+    assert_eq!(next(), ["Build failed"]);
+    session.act_on_item("0", "none such");
+    session.act_on_item("none such", "retry");
+    session.act_on_item("0", "retry");
+    assert_eq!(next(), ["Clicks: 1"]);
+    // What it shows now has no action, so a click that comes late goes nowhere.
+    session.act_on_item("0", "retry");
+    let (file, _events) = open(session.as_ref(), "src/lib.rs", &text("clicks"));
+    let hover = block_on(file.hover(0)).unwrap().value.unwrap();
+    assert_eq!(hover.markdown, "0 retry");
+}
+
+#[test]
+fn clicks_a_busy_server_has_yet_to_hear_of_count_once() {
+    let (stopped, _) = oneshot::channel();
+    let (show_items, _items) = model::items_channel();
+    let shared = Shared {
+        running: AtomicBool::new(true),
+        progress: mpsc::unbounded().0,
+        state: Mutex::new(SharedState {
+            files: HashMap::new(),
+            revisions: HashMap::new(),
+            items: Vec::new(),
+            show_items,
+            clicked: Vec::new(),
+            stopped: Some(stopped),
+        }),
+    };
+    let item = protocol::TitleBarItem::new("Build failed").with_action("retry", "Retry build");
+    shared.set_item("build".into(), Some(item.clone()));
+    assert!(shared.click("build", "retry"));
+    assert!(!shared.click("build", "retry"));
+    assert!(shared.take_click("build", "retry"));
+    assert!(shared.click("build", "retry"));
+    shared.set_item("build".into(), None);
+    assert!(!shared.take_click("build", "retry"));
+    // One set again under the same ID can be clicked again.
+    shared.set_item("build".into(), Some(item));
+    assert!(shared.click("build", "retry"));
+}
+
+#[test]
+fn an_item_or_action_with_too_long_an_id_is_left_out() {
+    let (show_items, mut items) = model::items_channel();
+    let shared = Shared {
+        running: AtomicBool::new(true),
+        progress: mpsc::unbounded().0,
+        state: Mutex::new(SharedState {
+            files: HashMap::new(),
+            revisions: HashMap::new(),
+            items: Vec::new(),
+            show_items,
+            clicked: Vec::new(),
+            stopped: None,
+        }),
+    };
+    let longest = "x".repeat(protocol::TitleBarItem::LONGEST_ID);
+    let longer = format!("{longest}x");
+    let item = protocol::TitleBarItem::new("Build failed")
+        .with_action(&longer, "Too long")
+        .with_action(&longest, "Retry build");
+    shared.set_item(longer, Some(item.clone()));
+    shared.set_item(longest.clone(), Some(item));
+    let shown = items.next().now_or_never().flatten().unwrap();
+    let [shown] = shown.as_slice() else {
+        panic!("{} items show", shown.len());
+    };
+    assert_eq!(shown.id, longest);
+    let actions: Vec<_> = shown.actions.iter().map(|action| &action.label).collect();
+    assert_eq!(actions, ["Retry build"]);
+}
+
+#[test]
+fn an_item_shows_as_text_and_actions_of_a_limited_length_and_number() {
+    let item = |label: &str| protocol::TitleBarItem::new(label);
+    let of = |item: protocol::TitleBarItem| shown_item("build".into(), item);
+    let shown = |label: &str, description: &str| {
+        of(item(label).with_description(description)).map(|shown| (shown.label, shown.description))
+    };
+    let (label, description) = shown(
+        " Build\r\n\u{202e}failed\u{200b} ",
+        "  at a\r\n\tat\u{0} b\u{202e}\n\n",
+    )
+    .unwrap();
+    assert_eq!(label, "Build failed");
+    assert_eq!(
+        description.as_deref(),
+        Some("  at a\n    at\u{fffd} b\u{fffd}")
+    );
+    assert_eq!(shown("No JDK", " \n").unwrap().1, None);
+    assert_eq!(shown(" \u{200b}\n", "why"), None);
+
+    let (label, description) = shown(&"é".repeat(300), &"é\n".repeat(9_000)).unwrap();
+    let length = |text: &str| text.chars().count();
+    // With what says it was cut.
+    assert_eq!(length(&label), protocol::TitleBarItem::LONGEST_LABEL + 1);
+    assert_eq!(
+        length(&description.unwrap()),
+        protocol::TitleBarItem::LONGEST_DESCRIPTION + 1
+    );
+    let whole = "x".repeat(protocol::TitleBarItem::LONGEST_LABEL);
+    assert_eq!(shown(&whole, "").unwrap().0, whole);
+
+    let many = ["Retry\nbuild", " \u{200b}", "b", "c", "d"];
+    let many = (many.into_iter()).fold(item("Build failed"), |item, label| {
+        item.with_action(label, label)
+    });
+    let actions = of(many).unwrap().actions.into_iter();
+    let labels: Vec<_> = actions.map(|action| action.label).collect();
+    assert_eq!(labels, ["Retry build", "b", "c"]);
+}
+
+#[test]
 fn diagnostics_from_background_work_are_stamped_with_their_revision() {
     let fixture = Fixture::new();
     fixture.write("src/main.rs", "fn main() {}");

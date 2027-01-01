@@ -251,6 +251,7 @@ impl RenderOnce for RunButton {
                 head: find,
                 foot: Some(edit),
                 tallest_rows: Some(TALLEST_ROWS),
+                ..Around::default()
             };
             menu_around(around, rows, opened.focus, self.on_close.clone()).into_any_element()
         });

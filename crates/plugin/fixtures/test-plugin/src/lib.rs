@@ -23,6 +23,12 @@
 //!     why it's withheld.
 //!   - `gradle` or `maven` and arguments: runs the worktree's build with them, then says how it went and
 //!     whether it sees the folders builds have.
+//!   - `item` and a line: shows it in the title bar as a warning about the build with a "Retry
+//!     build" action, the label and, after a `|`, what the build said, in which a `/` breaks the
+//!     line. The next `item` replaces it, and one with no line removes it. A click on the action
+//!     replaces it with one that has none, and that says how many clicks there were.
+//!   - `items`: tries to show 50 more, under IDs of their own.
+//!   - `clicks`: each click it heard of, one per line, as the item's ID and the action's.
 //!   - `download` and URLs: downloads them, then says what came for each, one per line.
 //!   - `download-behind` and URLs: downloads them on another thread, which it leaves to it, then
 //!     logs, which Tarkka answers meanwhile, and answers.
@@ -39,8 +45,9 @@ use std::{collections::HashMap, fs, thread};
 
 use plugin_protocol::{
     AskedPermission, Chosen, CodeLens, Completion, Diagnostic, DocumentId, Edit, FileEdit, FileRef,
-    Hover, InlayHint, InlayHintKind, LentFolder, Location, LogLevel, OptionValue, Reference,
-    ServerId, Severity, Span, Supplied, Token, TokenRole, WORKTREE_DATA, build_folder,
+    Hover, InlayHint, InlayHintKind, ItemIcon, LentFolder, Location, LogLevel, OptionValue,
+    Reference, ServerId, Severity, Span, Supplied, TitleBarItem, Token, TokenRole, WORKTREE_DATA,
+    build_folder,
     calls::{self, Handler},
     guest, host,
 };
@@ -53,6 +60,10 @@ struct Plugin {
     server: Option<Server>,
     documents: HashMap<DocumentId, Document>,
     next_document: u32,
+    /// What it shows in the title bar.
+    item: Option<guest::ShownItem>,
+    /// Each click on one it heard of.
+    clicks: Vec<String>,
 }
 
 struct Server {
@@ -237,6 +248,31 @@ impl Handler for Plugin {
             work.report(Some("3 of 4".into()), Some(0.75));
             drop(work);
             "reported".into()
+        } else if text.starts_with("items") {
+            for id in 0..50 {
+                guest::call(host::SetTitleBarItem {
+                    id: format!("extra {id}"),
+                    item: TitleBarItem::new(format!("Item {id}")),
+                });
+            }
+            "shown".into()
+        } else if let Some(item) = text.strip_prefix("item") {
+            let (label, said) = item.split_once('|').unwrap_or((item, ""));
+            let mut item = TitleBarItem::warning(label)
+                .with_icon(ItemIcon::Build)
+                .with_action("retry", "Retry build");
+            if !said.is_empty() {
+                item = item.with_description(guest::code_block(&said.replace('/', "\n")));
+            }
+            let is_blank = label.trim().is_empty();
+            match &self.item {
+                _ if is_blank => self.item = None,
+                Some(shown) => shown.set(item),
+                None => self.item = Some(guest::show_item(item)),
+            }
+            "shown".into()
+        } else if text.starts_with("clicks") {
+            self.clicks.join("\n")
         } else if text.starts_with("reopened") {
             let document = &self.documents[&call.document];
             format!(
@@ -334,6 +370,15 @@ impl Handler for Plugin {
         let escape = text.starts_with("escape");
         let path = if escape { "../outside.txt" } else { "b.txt" };
         Ok(Some(Location::new(path, 0)))
+    }
+
+    fn act_on_title_bar_item(&mut self, call: calls::ActOnTitleBarItem) {
+        self.clicks.push(format!("{} {}", call.item, call.action));
+        let Some(shown) = (self.item.as_ref()).filter(|shown| shown.id() == call.item) else {
+            return;
+        };
+        let clicks = self.clicks.len();
+        shown.set(TitleBarItem::new(format!("Clicks: {clicks}")));
     }
 
     fn supplied_text(&mut self, call: calls::SuppliedText) -> Result<String, String> {

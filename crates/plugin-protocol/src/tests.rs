@@ -64,6 +64,7 @@ impl calls::Handler for Echo {
     fn supplied_text(&mut self, call: calls::SuppliedText) -> Result<String, String> {
         Ok(format!("the text of {}", call.id))
     }
+    fn act_on_title_bar_item(&mut self, _: calls::ActOnTitleBarItem) {}
     fn code_lenses(&mut self, call: calls::CodeLenses) -> Result<Vec<CodeLens>, String> {
         let offset = call.span.start as usize;
         Ok(vec![
@@ -292,4 +293,14 @@ fn an_import_added_where_a_completion_replaces_goes_before_it() {
     let mut text = "Lis x;".to_owned();
     Edit::apply_all(&edits, &mut text).unwrap();
     assert_eq!(text, "import java.util.List;\nList x;");
+}
+
+#[cfg(feature = "guest")]
+#[test]
+fn nothing_in_a_quoted_text_ends_its_block_of_code() {
+    assert_eq!(guest::code_block("[ERROR] a\n"), "\n```\n[ERROR] a\n```\n");
+    assert_eq!(
+        guest::code_block("a\n````\n[b](https://a.example) `c`"),
+        "\n`````\na\n````\n[b](https://a.example) `c`\n`````\n"
+    );
 }

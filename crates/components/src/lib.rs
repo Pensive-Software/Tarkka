@@ -80,6 +80,7 @@ mod scroll_box;
 mod scroll_to_change;
 mod segmented_control;
 mod select;
+mod server_items;
 mod setting_row;
 mod settings_heading;
 mod smooth_scroll;
@@ -194,6 +195,7 @@ pub use scroll_box::ScrollBox;
 pub use scroll_to_change::ScrollToChange;
 pub use segmented_control::SegmentedControl;
 pub use select::Select;
+pub use server_items::{ClickedAction, ItemGroup, ServerItem, ServerItems};
 pub use setting_row::SettingRow;
 pub use settings_heading::{CardLabel, CategoryHeading, PageHeading};
 pub use smooth_scroll::{Scrollable, SmoothScroll, WHEEL_GLIDE, declare_scroll_settings};
@@ -312,6 +314,7 @@ pub fn mocks() -> Vec<mock::Mock> {
         activity::mocks(),
         run_button::mocks(),
         run_table::mocks(),
+        server_items::mocks(),
         terminal_button::mocks(),
         update_button::mocks(),
         scroll_box::mocks(),

@@ -11,6 +11,8 @@
 //! It also offers two Java servers, so Settings shows a language with a choice of servers and a
 //! server with options. They answer the same way, and in a Java file, `Object` is defined in
 //! [`supplied_object`], which every server supplies.
+//!
+//! An action on any item it shows in the title bar settles them all, so they go.
 
 use std::{
     collections::HashSet,
@@ -29,9 +31,9 @@ use text::TextSnapshot;
 
 use crate::{
     DefinedIn, Definition, Diagnostic, DiagnosticSeverity, FileEvent, FixtureGap, Hover, InlayHint,
-    InlayHintKind, LanguageGroup, LanguageServerBackend, LanguageSession, OptionKind,
+    InlayHintKind, ItemsSender, LanguageGroup, LanguageServerBackend, LanguageSession, OptionKind,
     ProgressSender, Reply, ServerOption, ServerOptions, ServerProvider, SessionFile, Stamped,
-    Started, Starting, SuppliedFile, TokenRole, TokenSpan,
+    Started, Starting, SuppliedFile, TokenRole, TokenSpan, items_channel,
 };
 
 /// Its Rust server's provider ID.
@@ -120,12 +122,15 @@ impl LanguageServerBackend for FakeLanguageServers {
         }
         // It never stops, so the sender goes with the session.
         let (stop, stopped) = oneshot::channel();
+        let (show, items) = items_channel();
         future::ready(Ok(Started {
             session: Arc::new(FakeSession {
                 open: Arc::default(),
+                show: Mutex::new(show),
                 _stop: Mutex::new(Some(stop)),
             }),
             stopped,
+            items,
         }))
         .boxed()
     }
@@ -136,6 +141,7 @@ type OpenFiles = Arc<Mutex<HashSet<DefinedIn>>>;
 
 struct FakeSession {
     open: OpenFiles,
+    show: Mutex<ItemsSender>,
     _stop: Mutex<Option<oneshot::Sender<String>>>,
 }
 
@@ -190,6 +196,10 @@ impl LanguageSession for FakeSession {
 
     fn is_running(&self) -> bool {
         true
+    }
+
+    fn act_on_item(&self, _item: &str, _action: &str) {
+        self.show.lock().unwrap().send(Vec::new());
     }
 }
 

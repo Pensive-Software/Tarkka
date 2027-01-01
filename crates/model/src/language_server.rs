@@ -15,7 +15,7 @@ use std::{
     path::{Path, PathBuf},
     pin::Pin,
     sync::{
-        Arc,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
     task::{Context, Poll},
@@ -26,6 +26,7 @@ use futures::{
     FutureExt,
     channel::{mpsc, oneshot},
     future::{self, BoxFuture},
+    stream::StreamExt as _,
 };
 use gpui::SharedString;
 use language::TokenSpan;
@@ -280,6 +281,104 @@ pub struct Started {
     pub session: Arc<dyn LanguageSession>,
     /// Answers once, with why, when the server stops.
     pub stopped: oneshot::Receiver<String>,
+    /// Everything the server shows in the title bar, as it changes.
+    pub items: ItemsReceiver,
+}
+
+/// Where a server says what it shows in the title bar, and where that's read. Only the latest is
+/// kept, so a server that changes it faster than Tarkka reads it holds no more memory.
+pub fn items_channel() -> (ItemsSender, ItemsReceiver) {
+    let latest = Arc::new(Mutex::new(None));
+    // A sender has room for one wake-up, and the one waiting brings the latest.
+    let (wake, woken) = mpsc::channel(0);
+    let sender = ItemsSender {
+        latest: latest.clone(),
+        wake,
+    };
+    (sender, ItemsReceiver { latest, woken })
+}
+
+type LatestItems = Arc<Mutex<Option<Vec<ServerItem>>>>;
+
+#[derive(Debug)]
+pub struct ItemsSender {
+    latest: LatestItems,
+    wake: mpsc::Sender<()>,
+}
+
+impl ItemsSender {
+    /// Shows `items`, which are all of the server's, in place of any not read yet.
+    pub fn send(&mut self, items: Vec<ServerItem>) {
+        *self.latest.lock().unwrap_or_else(PoisonError::into_inner) = Some(items);
+        // Full when a wake-up is waiting already.
+        self.wake.try_send(()).ok();
+    }
+}
+
+#[derive(Debug)]
+pub struct ItemsReceiver {
+    latest: LatestItems,
+    woken: mpsc::Receiver<()>,
+}
+
+impl ItemsReceiver {
+    /// The server's items once they've changed, or `None` once its sender's gone.
+    pub async fn next(&mut self) -> Option<Vec<ServerItem>> {
+        loop {
+            self.woken.next().await?;
+            let mut latest = self.latest.lock().unwrap_or_else(PoisonError::into_inner);
+            // The wake-up before may have brought what this one's for.
+            if let Some(items) = latest.take() {
+                return Some(items);
+            }
+        }
+    }
+}
+
+/// Something a server says about its worktree in the title bar, such as that the project's build
+/// failed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ServerItem {
+    /// The server's name for it, which tells it from its others.
+    pub id: String,
+    /// A few words, on one line.
+    pub label: String,
+    /// What it leads with, or `None` for its tone's own.
+    pub icon: Option<ItemIcon>,
+    pub tone: ItemTone,
+    /// Markdown to read about it, which can quote anything.
+    pub description: Option<String>,
+    pub actions: Vec<ItemAction>,
+}
+
+/// Something to click on a server's item, such as "Retry build".
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ItemAction {
+    /// The server's name for it, which tells it from the item's others.
+    pub id: String,
+    /// A few words, on one line.
+    pub label: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ItemTone {
+    Neutral,
+    Warning,
+    Error,
+}
+
+/// What an item is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ItemIcon {
+    Build,
+    Library,
+    Index,
+    File,
+    Folder,
+    Network,
+    Tests,
+    Version,
+    Time,
 }
 
 /// Work a server says it's doing, which can take a while, such as indexing.
@@ -386,6 +485,12 @@ pub trait LanguageSession: Send + Sync {
     /// themselves, as language server processes do, ignore it.
     fn files_changed(&self, paths: Option<&[PathBuf]>) {
         let _ = paths;
+    }
+
+    /// Tells the server that the action `action` of its item `item` was clicked, without waiting
+    /// for it. One that has neither by then ignores it.
+    fn act_on_item(&self, item: &str, action: &str) {
+        let _ = (item, action);
     }
 }
 
