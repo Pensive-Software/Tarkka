@@ -10,7 +10,7 @@ use crate::test_support::{allow_whole_window, project_window_on};
 fn inputs(changes: &Arc<Changes>, history: Option<Arc<History>>) -> TimelineInputs {
     TimelineInputs {
         changes: changes.clone(),
-        branch: None,
+        stashed: false,
         discarded: Vec::new(),
         amended: None,
         reverted: None,

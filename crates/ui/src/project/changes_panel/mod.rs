@@ -37,7 +37,7 @@ pub(super) use self::files::status_color;
 pub(crate) use self::{amend::Rewrite, discarded::DiscardVerb, files::part_of, stash::StashVerb};
 use self::{
     files::index_in, header::PullMenu, history::EveryCommit, hovered::HoveredRow,
-    menu::ChangesMenu, search::Search, timeline::Timeline, unsaved::Taking,
+    menu::ChangesMenu, search::Search, stash::LastStash, timeline::Timeline, unsaved::Taking,
 };
 use super::{
     Control, TrustWanted,
@@ -102,6 +102,7 @@ pub(crate) struct ChangesPanel {
     /// Waits for the files of the commit to open next, for its rows to come all at once.
     opening: Option<Task<()>>,
     timeline: Timeline,
+    last_stash: Option<LastStash>,
     menu: Popover<ChangesMenu>,
     hovered: HoveredRow,
 
@@ -175,6 +176,7 @@ impl ChangesPanel {
             open_commit: None,
             opening: None,
             timeline: Timeline::new(),
+            last_stash: None,
             menu: Popover::default(),
             hovered: HoveredRow::default(),
             message,

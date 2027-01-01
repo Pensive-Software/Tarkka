@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui::{AnyView, App, Context, Entity, Pixels, Point, Window, div, prelude::*};
+use gpui::{AnyView, App, Context, Entity, Pixels, Point, Task, Window, div, prelude::*};
 use mock::Mock;
 use model::{
     Changes, FileKey, GitBackend as _, InProgress, Notice, Operation, Origin, ProjectId, Projects,
@@ -17,6 +17,7 @@ use super::{
     ChangesPanel,
     header::PullMenu,
     hovered::{Hovered, PathTip},
+    stash::LastStash,
 };
 use crate::{
     PANEL,
@@ -286,6 +287,16 @@ pub(in crate::project) fn mocks() -> Vec<Mock> {
                 panel.show_lasting(Control::Stash, Notice::hint("Nothing to stash"), cx)
             };
             panel(fixtures::clean_projects(), TARKKA, PANEL, stash, window, cx)
+        }),
+        mock("last_stash_dropped", |window, cx| {
+            let drop = |panel: &mut ChangesPanel, _: &mut Window, cx: &mut Context<_>| {
+                panel.last_stash = Some(LastStash {
+                    folds: false,
+                    _leaves: Task::ready(()),
+                });
+                panel.show_done(Control::Stashed(StashVerb::Drop), cx);
+            };
+            panel(fixtures::projects(cx), TARKKA, PANEL, drop, window, cx)
         }),
         mock("stash_pop_refused", |window, cx| {
             let refuse = |panel: &mut ChangesPanel, _: &mut Window, cx: &mut Context<_>| {

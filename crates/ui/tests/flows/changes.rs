@@ -122,6 +122,9 @@ fn a_stash_sets_every_file_aside_and_pop_brings_them_back(cx: &mut TestAppContex
     window.click("button:Pop");
     assert_eq!(uncommitted(&app), before);
     assert_eq!(app.changes(TARKKA_ROOT).stashes, []);
+    assert!(window.shows("button:Popped"), "the row left without a word");
+    window.wait(Duration::from_secs(3));
+    assert!(!window.shows("button:Popped") && !window.shows("button:Pop"));
 }
 
 #[gpui::test]

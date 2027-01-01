@@ -126,7 +126,7 @@ impl ChangesPanel {
         let layout = FileLayout::shown_in(self.worktree.scope(), cx);
         let inputs = TimelineInputs {
             changes: changes.clone(),
-            branch: self.worktree.branch(cx),
+            stashed: self.shows_stashed(changes, cx),
             discarded: state.discarded().cloned().collect(),
             amended: state.amended().cloned(),
             reverted: (state.reverted().filter(|it| !it.conflicted)).map(|it| it.sha.clone()),
@@ -241,6 +241,10 @@ impl ChangesPanel {
                 (self.timeline.scroll)
                     .wheel_layer_then(cx, popover::close_on_scroll::<ChangesMenu, _>(cx)),
             )
+    }
+
+    pub(super) fn lists_stashed(&self) -> bool {
+        self.timeline.items.contains(&Item::Stashed)
     }
 
     /// The list asks only for the rows on screen.
@@ -556,7 +560,7 @@ impl ChangesPanel {
 /// The rows from the newest work to the oldest. Origin sits where pushed work starts, a line under
 /// a commit just amended, and one where each of the discarded files was.
 fn timeline_items(changes: &Changes, inputs: &TimelineInputs) -> Vec<Item> {
-    let (branch, discarded) = (inputs.branch.as_deref(), &inputs.discarded);
+    let discarded = &inputs.discarded;
     let mut items = Vec::new();
     if let Some(found) = &inputs.found {
         let own: HashSet<_> = changes.commits.iter().map(|commit| &commit.sha).collect();
@@ -570,11 +574,7 @@ fn timeline_items(changes: &Changes, inputs: &TimelineInputs) -> Vec<Item> {
         items.extend((!found.shas.is_empty()).then_some(Item::End));
         return items;
     }
-    if let Some(branch) = branch
-        && changes.stashes_on(branch).next().is_some()
-    {
-        items.push(Item::Stashed);
-    }
+    items.extend(inputs.stashed.then_some(Item::Stashed));
     items.push(Item::Uncommitted);
     if inputs.uncommitted_open {
         let files = &changes.uncommitted;
@@ -758,8 +758,8 @@ impl RowMetrics {
 /// a row looks.
 struct TimelineInputs {
     changes: Arc<Changes>,
-    /// The branch whose stashes show.
-    branch: Option<SharedString>,
+    /// Whether the Stashed row shows.
+    stashed: bool,
     discarded: Vec<Discarded>,
     amended: Option<Amended>,
     /// The commit whose opposite is staged.
@@ -793,7 +793,7 @@ impl PartialEq for TimelineInputs {
     fn eq(&self, other: &Self) -> bool {
         // Changes are replaced, never changed in place, while anything else holds them.
         Arc::ptr_eq(&self.changes, &other.changes)
-            && self.branch == other.branch
+            && self.stashed == other.stashed
             && self.discarded == other.discarded
             && self.amended == other.amended
             && self.reverted == other.reverted
