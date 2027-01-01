@@ -343,6 +343,18 @@ fn clicking_an_answer_twice_never_takes_it_back(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_double_click_on_undo_gives_no_answer(cx: &mut TestAppContext) {
+    let (_, mut window) = resolving(".tmux.conf", cx);
+    for side in ["ours", "theirs"] {
+        for answer in ["accept", "dismiss"] {
+            window.click(&format!("{answer}:answer-0-{side}"));
+            window.double_click(&format!("undo:answer-0-{side}"));
+            assert!(window.shows(&format!("accept:answer-0-{side}")));
+        }
+    }
+}
+
+#[gpui::test]
 fn undo_takes_back_the_last_answer_from_whichever_file_shows(cx: &mut TestAppContext) {
     let (app, mut window) = resolving(".gitconfig", cx);
     window.click("accept:answer-0-ours");

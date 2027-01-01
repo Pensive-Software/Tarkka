@@ -121,9 +121,12 @@ impl AnswerButtons {
             .child(icon)
             .with_tooltip(text_tooltip(tooltip.into()))
             .when_some(self.on_answer.clone(), |half, on_answer| {
-                half.on_click(move |_, window, cx| {
+                half.on_click(move |event, window, cx| {
                     cx.stop_propagation();
-                    on_answer(to, window, cx);
+                    // The first click of a double click already changed what this half does.
+                    if event.click_count() <= 1 {
+                        on_answer(to, window, cx);
+                    }
                 })
             })
     }
