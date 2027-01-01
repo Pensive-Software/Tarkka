@@ -2,6 +2,38 @@
 
 What each version changes, for the people who use Tarkka. The Update button shows a version's section before it's installed.
 
+## 0.1.5
+
+**New on pull requests**
+
+- SVG images show too, which most badges are.
+
+**New for files**
+
+- Markdown files open as a page to read, with their images and links. Switch between Text and Page above the file.
+- A project opens on its README when you had no tabs open there.
+- Your tabs come back when you start Tarkka again or return to a project, and so does a split.
+- Local variables, parameters and fields in Rust have their own colors before rust-analyzer is ready, and in files it doesn't read. Tarkka Dark and Tarkka Light draw them as plain text, so look for them in Tarkka Paper or your own theme.
+- Plugins can add language servers. Settings has a Plugins page where Languages was, and your choices there carry over.
+- The title bar shows what a language server is busy with, such as indexing.
+
+**Changed**
+
+- Language servers run in a sandbox, so code in a pull request you review can't read your keys or change your other files. rust-analyzer downloads its own copy of a project's crates, so its first start in each repository takes longer.
+- Commits, pushes, pulls, fetches, merges and stashes say how they went wherever you start them, such as from the command palette.
+- Push, Pull and Merge say when there was nothing to do.
+- Merging a pull request says "Merged", or "Queued", before the form closes. If you close the form first, a notice says how it went.
+- Dropping or popping a branch's last stash says so before its row goes away.
+- The button that copies comments as a prompt has an outline and an icon, and keeps its size when it says "Copied".
+- When work stops on conflicts in a project you don't have open, a notice says so.
+- Settings says what each setting does in one line.
+
+**Fixed**
+
+- Stage all during a merge no longer undoes the merge's update to a submodule.
+- A font that isn't installed falls back to Tarkka's own, and a warning names it. Before, Tarkka could pick any font or crash.
+- A warning about your theme goes away once the problem does.
+
 ## 0.1.4
 
 **New on pull requests**

@@ -7813,7 +7813,7 @@ checksum = "8c447be3a2abfa84b2d91680c56600bd6b2873866de27b36ec911be705e291da"
 
 [[package]]
 name = "tarkka"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "anyhow",
  "assets",
