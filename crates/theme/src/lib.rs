@@ -21,7 +21,7 @@ pub use colors::{ColorRole, Role, SyntaxColors, SyntaxRole, ThemeColors, faded, 
 pub use density::{Density, DensityPreset, IconSize, TextRole, TextSize, Typeset};
 pub use dp::{CARET, Dp, HAIRLINE, dp};
 pub use drawing::{begin_draw, check_reads};
-pub use fonts::{ThemeFonts, ThemeFontsRefinement};
+pub use fonts::{INTER, ThemeFonts, ThemeFontsRefinement};
 pub use shadow::Shadow;
 /// Lists every value of `DensityPreset` and `TextRole`, for galleries.
 pub use strum::VariantArray;

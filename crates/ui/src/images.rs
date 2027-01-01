@@ -4,12 +4,12 @@ use std::{collections::HashMap, mem, sync::Arc, time::Duration};
 
 use components::{Found, Picture, file_size};
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, RenderImage, Task};
-use model::{ForgeRepository, PullRequestLists};
+use model::{ForgeRepository, PullRequestLists, SvgDrawer};
 use web_time::Instant;
 
 use crate::{
     change_after,
-    picture::{format_name, let_go, picture, thumbnail},
+    picture::{format_name, is_svg, let_go, picture, svg_picture, thumbnail},
     slow_load::SLOW,
 };
 
@@ -173,10 +173,17 @@ impl ImageStore {
         let Some(file) = PullRequestLists::image(&key.repository, &key.source, cx) else {
             return;
         };
+        let svgs = cx.try_global::<SvgDrawer>().copied();
         let image = cx.background_spawn(async move {
-            let again_at = now + TRY_AGAIN_AFTER;
-            let file = file.await.ok_or(Some(again_at))?;
-            let picture = picture(&file, LONGEST).ok_or(None)?;
+            let again_at = Some(now + TRY_AGAIN_AFTER);
+            let file = file.await.ok_or(again_at)?;
+            let picture = match svgs {
+                // A large one can take too long only because the computer is busy.
+                Some(SvgDrawer(draw)) if is_svg(&file) => {
+                    draw(&file, LONGEST).and_then(svg_picture).ok_or(again_at)?
+                }
+                _ => picture(&file, LONGEST).ok_or(None)?,
+            };
             Ok(Read {
                 thumbnail: thumbnail(&picture),
                 file: format!("{}, {}", file_size(file.len()), format_name(&file)),

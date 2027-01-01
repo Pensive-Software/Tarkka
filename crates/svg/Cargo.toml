@@ -1,0 +1,20 @@
+[package]
+name = "svg"
+version = "0.1.0"
+description = "Draws each SVG file in a process of its own, which ends when a file takes too much."
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+libc = "0.2"
+model.workspace = true
+# The version GPUI uses, so Tarkka holds one.
+resvg = { version = "0.49", default-features = false, features = ["memmap-fonts", "system-fonts", "text"] }
+theme.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Diagnostics_Debug"] }

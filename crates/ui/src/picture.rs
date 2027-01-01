@@ -5,10 +5,11 @@ use std::{io::Cursor, sync::Arc};
 use components::Picture;
 use gpui::{App, RenderImage};
 use image::{
-    DynamicImage, Frame, ImageBuffer, ImageDecoder as _, ImageFormat, ImageReader, Rgba,
+    DynamicImage, Frame, ImageBuffer, ImageDecoder as _, ImageFormat, ImageReader, Rgba, RgbaImage,
     imageops::{self, crop_imm},
     metadata::Orientation,
 };
+use model::DrawnSvg;
 
 /// The most bytes of pixels to decode. A file of a few KB can claim to have any number of them.
 const LARGEST: u64 = 160 * 1024 * 1024;
@@ -30,24 +31,42 @@ pub(crate) fn picture(bytes: &[u8], longest: u32) -> Option<Picture> {
         true => image.thumbnail(longest, longest),
         false => image,
     };
-    let mut pixels = image.into_rgba8();
-    // GPUI draws BGRA.
-    for pixel in pixels.pixels_mut() {
-        pixel.0.swap(0, 2);
-    }
     Some(Picture {
-        image: Arc::new(RenderImage::new(vec![Frame::new(pixels)])),
+        image: to_gpui(image.into_rgba8()),
         width,
         height,
     })
 }
 
-/// What people call the format of the picture file in `bytes`, one that [`picture`] could decode.
+/// Whether `bytes` could be an SVG file, going by its first tag. A photo or a web page can have one inside.
+pub(crate) fn is_svg(bytes: &[u8]) -> bool {
+    let is_tag = |it: &&[u8]| it[0] == b'<' && it[1].is_ascii_alphabetic();
+    image::guess_format(bytes).is_err() && bytes.windows(4).find(is_tag) == Some(b"<svg")
+}
+
+pub(crate) fn svg_picture(svg: DrawnSvg) -> Option<Picture> {
+    let (columns, rows) = svg.resolution;
+    Some(Picture {
+        image: to_gpui(RgbaImage::from_raw(columns, rows, svg.pixels)?),
+        width: svg.width,
+        height: svg.height,
+    })
+}
+
+/// GPUI draws BGRA.
+fn to_gpui(mut pixels: RgbaImage) -> Arc<RenderImage> {
+    for pixel in pixels.pixels_mut() {
+        pixel.0.swap(0, 2);
+    }
+    Arc::new(RenderImage::new(vec![Frame::new(pixels)]))
+}
+
+/// What people call the format of the picture file in `bytes`, one that could be drawn.
 pub(crate) fn format_name(bytes: &[u8]) -> String {
     let format = match image::guess_format(bytes) {
         Ok(ImageFormat::Jpeg) => "jpeg",
         Ok(format) => format.extensions_str().first().copied().unwrap_or_default(),
-        Err(_) => "",
+        Err(_) => "svg",
     };
     format.to_uppercase()
 }

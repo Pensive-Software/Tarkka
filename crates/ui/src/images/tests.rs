@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use gpui::TestAppContext;
-use model::{ForgeProblem, Notices, fixtures::FakeForge};
+use model::{DrawnSvg, ForgeProblem, Notices, fixtures::FakeForge};
 
 use super::*;
 use crate::test_support::init;
@@ -148,4 +148,38 @@ fn thumbnails_outlast_their_pictures_and_keep_none(cx: &mut TestAppContext) {
     });
     assert!(loaded(&store, 0, cx), "it's on the screen");
     assert_eq!(forge.images_read().len(), count, "each is read once");
+}
+
+#[gpui::test]
+fn an_svg_that_couldnt_be_drawn_is_tried_again_and_shows_at_its_own_size(cx: &mut TestAppContext) {
+    let store = store(&Arc::new(FakeForge::default()), cx);
+    let badge = ImageKey {
+        source: "https://harbor.example/badge.svg".into(),
+        ..key(0)
+    };
+    cx.update(|cx| cx.set_global(SvgDrawer(|_, _| None)));
+    store.update(cx, |store, cx| store.drawn(badge.clone(), cx));
+    cx.run_until_parked();
+    assert!(store.read_with(cx, |store, _| matches!(store.find(&badge), Found::Failed)));
+
+    cx.update(|cx| {
+        cx.set_global(SvgDrawer(|_, _| {
+            Some(DrawnSvg {
+                pixels: [255, 128, 0, 255].repeat(4 * 2),
+                resolution: (4, 2),
+                width: 2,
+                height: 1,
+            })
+        }))
+    });
+    cx.executor().advance_clock(TRY_AGAIN_AFTER);
+    store.update(cx, |store, cx| store.drawn(badge.clone(), cx));
+    cx.run_until_parked();
+    store.read_with(cx, |store, _| {
+        let Found::Loaded { picture, .. } = store.find(&badge) else {
+            panic!("it loads");
+        };
+        assert_eq!(picture.image.as_bytes(0).unwrap()[..4], [0, 128, 255, 255]);
+        assert_eq!(store.facts(&badge).unwrap(), "2 × 1, 6 B, SVG");
+    });
 }

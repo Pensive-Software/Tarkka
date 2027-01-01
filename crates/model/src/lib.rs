@@ -39,6 +39,7 @@ mod recent;
 mod review;
 mod runs;
 mod save;
+mod svg;
 mod terminal;
 mod terminals;
 mod toml_file;
@@ -120,6 +121,7 @@ pub use review::{
     CommentOnForge, DiffLine, Remark, ReviewComment, ReviewPlace, ReviewThread, ThreadOnForge,
 };
 pub use runs::{Run, RunFailed, RunStatus, Runs};
+pub use svg::{DrawnSvg, SvgDrawer};
 pub use terminal::{Terminal, TerminalStatus};
 pub use terminals::{Closing, Terminals};
 pub use text::{Rope, TextChange};

@@ -42,3 +42,11 @@ fn a_thumbnail_is_cut_from_the_middle_of_any_shape() {
         );
     }
 }
+
+#[test]
+fn a_photo_or_a_web_page_with_an_svg_inside_isnt_one() {
+    let svg = "<?xml version='1.0'?><!-- Made by hand --><!DOCTYPE svg><svg/>";
+    assert!(is_svg(svg.as_bytes()));
+    assert!(!is_svg(b"<!DOCTYPE html><html><svg/></html>"));
+    assert!(!is_svg(b"\x89PNG\r\n\x1a\n<svg/>"));
+}

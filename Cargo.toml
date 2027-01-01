@@ -30,6 +30,7 @@ plugin-protocol = { path = "crates/plugin-protocol" }
 pty = { path = "crates/pty" }
 sandbox = { path = "crates/sandbox" }
 settings = { path = "crates/settings" }
+svg = { path = "crates/svg" }
 theme = { path = "crates/theme" }
 text = { path = "crates/text" }
 ui = { path = "crates/ui" }

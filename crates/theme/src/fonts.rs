@@ -48,6 +48,9 @@ const BUNDLED: [&[u8]; 11] = bundled![
     "geist-mono/GeistMono-Medium.ttf",
 ];
 
+/// The font of the interface, for text GPUI doesn't draw.
+pub const INTER: &[u8] = BUNDLED[0];
+
 pub(crate) fn load_bundled(cx: &mut App) {
     cx.set_global(CanLookUp::default());
     cx.text_system()
