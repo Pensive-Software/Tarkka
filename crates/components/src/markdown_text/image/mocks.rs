@@ -8,7 +8,7 @@ use theme::{ActiveTheme, DensityPreset, Theme, dp};
 use super::{Found, Images};
 use crate::{MarkdownText, Picture};
 
-const LONG: &str = "The screen on the north pier after the 06:55 from Alder was three minutes late, \
+pub(crate) const LONG: &str = "The screen on the north pier after the 06:55 from Alder was three minutes late, \
     with the boat it holds, how long that is for and the time it leaves at, in the words the harbor \
     office asked for and as large as people on the train can read through a wet window";
 
@@ -32,10 +32,12 @@ impl Images for Invented {
     }
 
     fn drawn(&self, _: &Image, _: Point<Pixels>, _: &mut App) {}
+
+    fn clicked(&self, _: &Image, _: &mut Window, _: &mut App) {}
 }
 
 /// A screen that says when boats leave, in its corners too so none of them can go missing.
-fn loaded(width: u32, height: u32) -> Found {
+pub(crate) fn loaded(width: u32, height: u32) -> Found {
     let unit = (width.min(height) / 12).max(2);
     let picture = RgbaImage::from_fn(width, height, |x, y| {
         if height <= 32 {

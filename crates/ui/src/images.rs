@@ -1,15 +1,15 @@
 //! Loads the images of markdown, and keeps the ones that were on the screen last.
 
-use std::{collections::HashMap, mem, time::Duration};
+use std::{collections::HashMap, mem, sync::Arc, time::Duration};
 
-use components::{Found, Picture};
-use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Task};
+use components::{Found, Picture, file_size};
+use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, RenderImage, Task};
 use model::{ForgeRepository, PullRequestLists};
 use web_time::Instant;
 
 use crate::{
     change_after,
-    picture::{let_go, picture},
+    picture::{format_name, let_go, picture, thumbnail},
     slow_load::SLOW,
 };
 
@@ -42,7 +42,19 @@ struct Kept {
     state: State,
     /// Stays known once the image is let go of, so nothing moves when it loads again.
     size: Option<(u32, u32)>,
-    drawn: Instant,
+    /// What its file is like, such as "251.4 KB, PNG", once that arrived.
+    file: Option<String>,
+    /// Stays too, since a page of them takes less than one picture does.
+    thumbnail: Option<Arc<RenderImage>>,
+    /// When it was on the screen last, unless that was only ever as a thumbnail.
+    drawn: Option<Instant>,
+}
+
+/// What a file turned out to hold.
+struct Read {
+    picture: Picture,
+    thumbnail: Arc<RenderImage>,
+    file: String,
 }
 
 enum State {
@@ -107,8 +119,38 @@ impl ImageStore {
         }
     }
 
+    /// How many pixels wide and tall it is, if it ever loaded.
+    pub fn size(&self, key: &ImageKey) -> Option<(u32, u32)> {
+        self.0.get(key)?.size
+    }
+
+    /// How large it is and what its file is like, such as "1440 × 900, 251.4 KB, PNG".
+    pub fn facts(&self, key: &ImageKey) -> Option<String> {
+        let kept = self.0.get(key)?;
+        let (width, height) = kept.size?;
+        Some(format!("{width} × {height}, {}", kept.file.as_ref()?))
+    }
+
+    pub fn thumbnail(&self, key: &ImageKey) -> Option<Arc<RenderImage>> {
+        self.0.get(key)?.thumbnail.clone()
+    }
+
     /// Call it each time the image is drawn. Loads it unless it's here, on its way or failed just now.
     pub fn drawn(&mut self, key: ImageKey, cx: &mut Context<Self>) {
+        self.load(key.clone(), cx);
+        if let Some(kept) = self.0.get_mut(&key) {
+            kept.drawn = Some(cx.background_executor().now());
+        }
+    }
+
+    /// The same for its thumbnail, which needs no picture once it's there.
+    pub fn drawn_small(&mut self, key: ImageKey, cx: &mut Context<Self>) {
+        if self.thumbnail(&key).is_none() {
+            self.load(key, cx);
+        }
+    }
+
+    fn load(&mut self, key: ImageKey, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
         let states = self.0.values().map(|kept| &kept.state);
         let loading = states.filter(|state| matches!(state, State::Loading { .. }));
@@ -116,9 +158,10 @@ impl ImageStore {
         let kept = self.0.entry(key.clone()).or_insert(Kept {
             state: State::Waiting,
             size: None,
-            drawn: now,
+            file: None,
+            thumbnail: None,
+            drawn: None,
         });
-        kept.drawn = now;
         match kept.state {
             State::Loading { .. } | State::Loaded { .. } => return,
             State::Failed(again_at) if again_at.is_none_or(|at| now < at) => return,
@@ -133,7 +176,12 @@ impl ImageStore {
         let image = cx.background_spawn(async move {
             let again_at = now + TRY_AGAIN_AFTER;
             let file = file.await.ok_or(Some(again_at))?;
-            picture(&file, LONGEST).ok_or(None)
+            let picture = picture(&file, LONGEST).ok_or(None)?;
+            Ok(Read {
+                thumbnail: thumbnail(&picture),
+                file: format!("{}, {}", file_size(file.len()), format_name(&file)),
+                picture,
+            })
         });
         let whose = key.clone();
         let load = cx.spawn(async move |this, cx| {
@@ -162,7 +210,7 @@ impl ImageStore {
     fn settle(
         &mut self,
         key: ImageKey,
-        loaded: Result<Picture, Option<Instant>>,
+        loaded: Result<Read, Option<Instant>>,
         cx: &mut Context<Self>,
     ) {
         let now = cx.background_executor().now();
@@ -171,8 +219,14 @@ impl ImageStore {
             return;
         };
         kept.state = match loaded {
-            Ok(picture) => {
+            Ok(Read {
+                picture,
+                thumbnail,
+                file,
+            }) => {
                 kept.size = Some((picture.width, picture.height));
+                kept.file = Some(file);
+                kept.thumbnail.get_or_insert(thumbnail);
                 State::Loaded {
                     picture,
                     spun_until: spun.then_some(now),
@@ -180,23 +234,25 @@ impl ImageStore {
             }
             Err(again_at) => State::Failed(again_at),
         };
-        let drawn = kept.drawn;
-        self.make_room(drawn, cx);
+        self.make_room(cx);
         cx.emit(Settled(key));
         cx.notify();
     }
 
-    /// Lets go of the images that went off the screen longest before `drawn`, until the others fit.
-    fn make_room(&mut self, drawn: Instant, cx: &mut App) {
+    /// Lets go of the images that went off the screen first, until the others fit.
+    fn make_room(&mut self, cx: &mut App) {
+        let last = self.0.values().filter_map(|kept| kept.drawn).max();
         while self.0.values().map(Kept::bytes).sum::<usize>() > MOST_KEPT {
             let loaded = self.0.values_mut().filter(|kept| kept.bytes() > 0);
             let Some(oldest) = loaded.min_by_key(|kept| kept.drawn) else {
                 return;
             };
-            if oldest.drawn + TOGETHER >= drawn {
+            let is_shown = |drawn| Some(drawn + TOGETHER) >= last;
+            if oldest.drawn.is_some_and(is_shown) {
                 return;
             }
-            if let State::Loaded { picture, .. } = mem::replace(&mut oldest.state, State::Waiting) {
+            let was = mem::replace(&mut oldest.state, State::Waiting);
+            if let State::Loaded { picture, .. } = was {
                 let_go(picture.image, cx);
             }
         }
@@ -207,6 +263,11 @@ impl ImageStore {
 impl ImageStore {
     pub fn sources(&self) -> Vec<String> {
         self.0.keys().map(|key| key.source.clone()).collect()
+    }
+
+    /// Whether it was ever on the screen as more than a thumbnail.
+    pub fn was_drawn(&self, key: &ImageKey) -> bool {
+        self.0.get(key).is_some_and(|kept| kept.drawn.is_some())
     }
 }
 

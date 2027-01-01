@@ -68,6 +68,8 @@ impl Images for Sized {
     }
 
     fn drawn(&self, _: &Image, _: Point<Pixels>, _: &mut App) {}
+
+    fn clicked(&self, _: &Image, _: &mut Window, _: &mut App) {}
 }
 
 fn image(size: &str) -> String {

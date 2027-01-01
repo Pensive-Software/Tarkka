@@ -2,7 +2,7 @@
 
 mod unseen;
 
-use std::time::Duration;
+use std::{rc::Rc, time::Duration};
 
 use gpui::{
     Animation, AnyElement, App, Bounds, Div, ElementId, FontWeight, Pixels, Point, Size, Stateful,
@@ -14,7 +14,7 @@ use web_time::Instant;
 
 use self::unseen::unseen;
 use super::MarkdownText;
-use crate::{Animate as _, OnClick as _, Picture, callback, child_id, natural_width};
+use crate::{Animate as _, Callback, OnClick as _, Picture, callback, child_id, natural_width};
 
 /// How tall an image gets, so it leaves room for the words around it.
 const TALLEST: Dp = dp(480.);
@@ -51,6 +51,20 @@ pub trait Images {
     /// Called each time `image` is drawn with its corner at `at`, on the screen or close to it. That makes
     /// it the time to load it.
     fn drawn(&self, image: &Image, at: Point<Pixels>, cx: &mut App);
+    /// Called for a click on `image`, unless that follows a link.
+    fn clicked(&self, image: &Image, window: &mut Window, cx: &mut App);
+}
+
+/// Whether `image` is as low as a badge, where its file is `size` pixels wide and tall. One whose height
+/// isn't known isn't.
+pub fn is_badge(image: &Image, size: Option<(u32, u32)>) -> bool {
+    let height = match (image.width, image.height, size) {
+        (Some(given), _, Some((width, height))) => given as f32 * height as f32 / width as f32,
+        (_, Some(given), _) => given as f32,
+        (_, None, Some((_, height))) => height as f32,
+        (_, None, None) => return false,
+    };
+    height <= SMALL.0
 }
 
 /// How wide `image` is in a table with `room` for it, in the row of titles if it has a `weight`. Until it
@@ -180,7 +194,7 @@ fn fitted(
 }
 
 /// What to call an image that says it shows `alt`.
-pub(crate) fn image_name(alt: &str) -> &str {
+pub fn image_name(alt: &str) -> &str {
     match alt.trim() {
         "" => "Image",
         alt => alt,
@@ -225,7 +239,6 @@ pub(super) fn draw(
     });
     let colors = &cx.theme().colors;
     let bright = colors.control_outline;
-    let address = image.address.clone();
     // Over the image, which would be scaled to fit inside it.
     let line = div()
         .absolute()
@@ -233,7 +246,7 @@ pub(super) fn draw(
         .rounded(cx.density().radius_md)
         .border_1()
         .border_color(colors.border)
-        .when(address.is_some(), |line| {
+        .when(image.address.is_some(), |line| {
             line.group_hover(GROUP, |line| line.border_color(bright))
         });
     div()
@@ -247,12 +260,30 @@ pub(super) fn draw(
             Some(size) => frame.w(size.width).h(size.height),
             None => frame.h(NAMED),
         })
-        .on_click_callback(
-            address.map(|address| callback(move |_, cx: &mut App| cx.open_url(&address))),
-        )
+        .on_click_callback(on_click(image, text.images.as_ref(), &found))
         .child(content)
         .children((!is_badge).then_some(line))
         .children(note_drawn)
+}
+
+/// Follows its link if it's in one. A badge or one that can't be shown opens in the browser, and any other
+/// is for `images` to show.
+fn on_click(image: &Image, images: Option<&Rc<dyn Images>>, found: &Found) -> Option<Callback<()>> {
+    let size = match found {
+        Found::Waiting { size, .. } => *size,
+        Found::Loaded { picture, .. } => Some((picture.width, picture.height)),
+        Found::Failed => None,
+    };
+    let is_linked = image.address != image.source;
+    let opens = is_linked || matches!(found, Found::Failed) || is_badge(image, size);
+    if let Some(images) = images.filter(|_| !opens) {
+        let (image, images) = (image.clone(), images.clone());
+        return Some(callback(move |window, cx| {
+            images.clicked(&image, window, cx)
+        }));
+    }
+    let address = image.address.clone()?;
+    Some(callback(move |_, cx| cx.open_url(&address)))
 }
 
 /// Whether `bounds` are less than a screen away from what shows.
@@ -261,7 +292,8 @@ fn is_close(bounds: Bounds<Pixels>, window: &Window) -> bool {
     bounds.top() < screen * 2. && bounds.bottom() > -screen
 }
 
-fn loaded(
+/// It fades in from when its spinner went, if it had one.
+pub(crate) fn loaded(
     fade: ElementId,
     picture: &Picture,
     radius: Dp,

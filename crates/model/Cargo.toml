@@ -13,6 +13,7 @@ workspace = true
 anyhow.workspace = true
 futures.workspace = true
 gpui.workspace = true
+image = { workspace = true, optional = true }
 imara-diff.workspace = true
 indexmap = { workspace = true, features = ["serde"] }
 jiff.workspace = true
@@ -29,6 +30,7 @@ web-time.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
+image.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 arborium-javascript = "=2.18.2"
@@ -38,4 +40,4 @@ arborium-typescript = "=2.18.2"
 
 [features]
 # Sample projects, worktrees and branches for mocks and tests.
-fixtures = []
+fixtures = ["dep:image"]

@@ -3,6 +3,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
+    io::Cursor,
     path::Path,
     sync::{
         Mutex,
@@ -11,6 +12,7 @@ use std::{
 };
 
 use anyhow::{Context as _, Result, ensure};
+use image::{ImageFormat, Rgb, RgbImage};
 
 use super::{
     as_of,
@@ -456,8 +458,8 @@ fn can_merge(full: &PullRequest, plan: &MergePlan) -> Result<()> {
 }
 
 /// A picture of the sun over the sea, as an image file. `name` decides the colors and where the sun is,
-/// so people can be told apart. The file is a PPM, which is only a short header and then the pixels.
-fn invented_picture(name: &str, (width, height): (usize, usize)) -> Vec<u8> {
+/// so people can be told apart.
+fn invented_picture(name: &str, (width, height): (u32, u32)) -> Vec<u8> {
     let sum = name.bytes().fold(7_usize, |sum, byte| {
         sum.wrapping_mul(31).wrapping_add(byte.into())
     });
@@ -470,18 +472,20 @@ fn invented_picture(name: &str, (width, height): (usize, usize)) -> Vec<u8> {
     let sea = [[30, 70, 110], [20, 110, 120], [60, 50, 90]][sum / 4 % 3];
     let sun = [[255, 240, 200], [240, 90, 70]][sum / 12 % 2];
     let (across, down) = (25 + sum / 24 % 30, 22 + sum / 720 % 18);
-    let mut file = format!("P6 {width} {height} 255\n").into_bytes();
-    for at in 0..width * height {
+    let picture = RgbImage::from_fn(width, height, |x, y| {
         // The places below are on a picture 80 pixels tall.
-        let (x, y) = (at % width * 80 / height, at / width * 80 / height);
-        let from_sun = x.abs_diff(across).pow(2) + y.abs_diff(down).pow(2);
-        file.extend(match () {
+        let (x, y) = (x * 80 / height, y * 80 / height);
+        let from_sun = x.abs_diff(across as u32).pow(2) + y.abs_diff(down as u32).pow(2);
+        Rgb(match () {
             () if y > 48 => sea,
             () if from_sun < 180 => sun,
             () => sky,
-        });
-    }
-    file
+        })
+    });
+    let mut file = Cursor::new(Vec::new());
+    let written = picture.write_to(&mut file, ImageFormat::Png);
+    written.expect("it's written to memory");
+    file.into_inner()
 }
 
 fn has_thread(id: &ForgeId) -> impl Fn(&ReviewThread) -> bool {

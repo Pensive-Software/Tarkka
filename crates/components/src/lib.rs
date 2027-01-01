@@ -50,6 +50,7 @@ mod hover_card;
 mod icon;
 mod icon_button;
 mod icon_picker;
+mod image_viewer;
 mod kbd;
 mod key_list;
 mod label_pill;
@@ -150,7 +151,7 @@ pub use diff::{DiffRow, LineKind, Picked};
 pub use diff_stat::DiffStat;
 pub use fade_text::{FadeText, fade_cut};
 pub use file_icon::FileIcon;
-pub use file_preview::{FilePreview, Picture, Preview};
+pub use file_preview::{FilePreview, Picture, Preview, file_size};
 pub use filter_menu::{FilterChoice, FilterMenu};
 pub use fix::Fix;
 pub use fold_row::FoldRow;
@@ -162,12 +163,15 @@ pub use hover_card::HoverCard;
 pub use icon::{Icon, IconName};
 pub use icon_button::IconButton;
 pub use icon_picker::IconPicker;
+pub use image_viewer::{ImageViewer, Thumbnail, ViewerKeys};
 pub use kbd::Kbd;
 pub use key_list::KeyList;
 pub use label_pill::{LabelPill, label_color};
 pub use list_row::{ListRow, ListRowHighlight, RowPlace};
 pub use loading_line::LoadingLine;
-pub use markdown_text::{CodeLook, Colored, Found, Images, MarkdownText, SuggestedLine};
+pub use markdown_text::{
+    CodeLook, Colored, Found, Images, MarkdownText, SuggestedLine, image_name, is_badge,
+};
 pub use menu::{MENU_CONTEXT, MenuAction, Opened, OpensMenu};
 pub use merge_form::{MergeForm, MessagePart};
 pub use nav_list::{NavItem, NavList};
@@ -293,6 +297,7 @@ pub fn mocks() -> Vec<mock::Mock> {
         filter_menu::mocks(),
         fix::mocks(),
         icon_picker::mocks(),
+        image_viewer::mocks(),
         range_slider::mocks(),
         reply_box::mocks(),
         merge_form::mocks(),

@@ -17,6 +17,8 @@ impl Images for Coming {
     }
 
     fn drawn(&self, _: &Image, _: Point<Pixels>, _: &mut App) {}
+
+    fn clicked(&self, _: &Image, _: &mut Window, _: &mut App) {}
 }
 
 /// What folding does to what someone said, going by what it was drawn as.

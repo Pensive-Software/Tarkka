@@ -5011,6 +5011,7 @@ dependencies = [
  "arborium-typescript",
  "futures",
  "gpui",
+ "image",
  "imara-diff",
  "indexmap",
  "jiff",

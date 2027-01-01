@@ -15,10 +15,10 @@ use markdown::{Alert, Align, Block, Document, Item, Text};
 use theme::{ActiveTheme, Density, Dp, HAIRLINE, IconSize, TextSize, ThemeColors, Typeset, dp};
 
 pub use self::code::{CodeLook, Colored, SuggestedLine};
-pub(crate) use self::image::image_name;
+pub(crate) use self::image::loaded;
 #[cfg(feature = "mocks")]
 pub(crate) use self::image::mocks as image_mocks;
-pub use self::image::{Found, Images};
+pub use self::image::{Found, Images, image_name, is_badge};
 use self::images::Row;
 use crate::{Callback, Icon, IconName, OnClick as _, child_id, prose::Prose};
 

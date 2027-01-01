@@ -64,6 +64,9 @@ impl<K> Popover<K> {
 /// Implement this once for each kind of popover a view shows. The view's own focus is where the
 /// focus goes when the popover closes and whatever had it before is gone.
 pub(crate) trait PopoverHost<K: 'static>: Focusable + Sized + 'static {
+    /// Whether it stays open while another window has the focus.
+    const STAYS_BEHIND: bool = false;
+
     fn popover(&mut self) -> &mut Popover<K>;
 
     /// Takes the place of any popover already open.
@@ -75,7 +78,10 @@ pub(crate) trait PopoverHost<K: 'static>: Focusable + Sized + 'static {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let blurred = cx.on_focus_out(&focus, window, |view, _, window, cx| {
-            PopoverHost::<K>::close_popover(view, window, cx)
+            let is_behind = !window.is_window_active();
+            if !(is_behind && <Self as PopoverHost<K>>::STAYS_BEHIND) {
+                PopoverHost::<K>::close_popover(view, window, cx)
+            }
         });
         self.popover().open = Some(Open {
             key,

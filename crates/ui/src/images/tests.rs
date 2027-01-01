@@ -124,3 +124,28 @@ fn what_went_off_the_screen_first_is_let_go_of_but_keeps_its_size(cx: &mut TestA
     let own = Some((picture.width, picture.height));
     assert!(matches!(found, Found::Waiting { size, .. } if size == own));
 }
+
+#[gpui::test]
+fn thumbnails_outlast_their_pictures_and_keep_none(cx: &mut TestAppContext) {
+    let forge = Arc::new(FakeForge::default());
+    let store = store(&forge, cx);
+    draw(&store, [0], cx);
+    let one = store.read_with(cx, |store, _| store.0[&key(0)].bytes());
+    let count = MOST_KEPT / one + 3;
+    // Enough frames for all of them to load, and more after that.
+    for _ in 0..count {
+        store.update(cx, |store, cx| {
+            store.drawn(key(0), cx);
+            for at in 1..count {
+                store.drawn_small(key(at), cx);
+            }
+        });
+        cx.run_until_parked();
+    }
+    store.read_with(cx, |store, _| {
+        assert!((1..count).all(|at| store.thumbnail(&key(at)).is_some()));
+        assert!(store.0.values().map(Kept::bytes).sum::<usize>() <= MOST_KEPT);
+    });
+    assert!(loaded(&store, 0, cx), "it's on the screen");
+    assert_eq!(forge.images_read().len(), count, "each is read once");
+}
