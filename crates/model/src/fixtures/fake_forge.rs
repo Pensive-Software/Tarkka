@@ -603,9 +603,10 @@ impl ForgeBackend for FakeForge {
         images_read.push(source.into());
         drop(images_read);
         self.refuse()?;
-        Ok(match source.ends_with(".zip") {
-            true => b"PK".to_vec(),
-            false => invented_picture(source, (1200, 750)),
+        Ok(match source {
+            _ if source.ends_with(".zip") => b"PK".to_vec(),
+            _ if source.ends_with("small.png") => invented_picture(source, (120, 80)),
+            _ => invented_picture(source, (1200, 750)),
         })
     }
 

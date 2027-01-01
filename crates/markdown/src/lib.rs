@@ -66,11 +66,13 @@ fn find_images<'a>(blocks: &'a [Block], found: &mut Vec<&'a Image>) {
                     .iter()
                     .for_each(|item| find_images(&item.blocks, found));
             }
-            Block::Heading(..)
-            | Block::Paragraph(_)
-            | Block::Table(_)
-            | Block::Code(_)
-            | Block::Rule => {}
+            Block::Table(table) => {
+                let cells = table.rows.iter().flatten();
+                for cell in table.titles.iter().chain(cells) {
+                    find_images(cell, found);
+                }
+            }
+            Block::Heading(..) | Block::Paragraph(_) | Block::Code(_) | Block::Rule => {}
         }
     }
 }
@@ -135,9 +137,12 @@ pub enum Alert {
 pub struct Table {
     pub columns: Vec<Align>,
     /// Empty when no column has a title.
-    pub titles: Vec<Text>,
-    pub rows: Vec<Vec<Text>>,
+    pub titles: Vec<TableCell>,
+    pub rows: Vec<Vec<TableCell>>,
 }
+
+/// Only paragraphs and images.
+pub type TableCell = Vec<Block>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Align {

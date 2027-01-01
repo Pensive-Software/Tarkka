@@ -10,7 +10,7 @@ use pulldown_cmark::{
 };
 
 use crate::{
-    Alert, Align, Block, Code, Document, Image, Item, Link, Style, Table, Text, emoji,
+    Alert, Align, Block, Code, Document, Image, Item, Link, Style, Table, TableCell, Text, emoji,
     html::{self, Part},
     links,
     parse::table::{Cell, Rows},
@@ -88,11 +88,13 @@ enum Reading {
     #[default]
     Blocks,
     Code(Code),
-    /// A markdown table, whose cells hold text and nothing else.
+    /// A markdown table, whose cells hold text and images and nothing else.
     Table {
         table: Table,
         /// The ones read of its row.
-        cells: Vec<Text>,
+        cells: Vec<TableCell>,
+        /// What's read of the next one, before the words.
+        cell: TableCell,
     },
     /// The title of the section on top.
     Summary,
@@ -191,6 +193,7 @@ impl Builder {
                         ..Table::default()
                     },
                     cells: Vec::new(),
+                    cell: Vec::new(),
                 };
             }
             Tag::Strong => self.strong += 1,
@@ -229,7 +232,7 @@ impl Builder {
                 }
             }
             TagEnd::TableHead => {
-                if let Reading::Table { table, cells } = &mut self.reading {
+                if let Reading::Table { table, cells, .. } = &mut self.reading {
                     let titles = mem::take(cells);
                     if titles.iter().any(|title| !title.is_empty()) {
                         table.titles = titles;
@@ -237,14 +240,15 @@ impl Builder {
                 }
             }
             TagEnd::TableRow => {
-                if let Reading::Table { table, cells } = &mut self.reading {
+                if let Reading::Table { table, cells, .. } = &mut self.reading {
                     table.rows.push(mem::take(cells));
                 }
             }
             TagEnd::TableCell => {
-                let cell = self.take_text();
-                if let Reading::Table { cells, .. } = &mut self.reading {
-                    cells.push(cell);
+                let text = self.take_text();
+                if let Reading::Table { cells, cell, .. } = &mut self.reading {
+                    cell.extend(text.into_paragraph());
+                    cells.push(mem::take(cell));
                 }
             }
             TagEnd::Strong => self.strong = self.strong.saturating_sub(1),
@@ -398,7 +402,7 @@ impl Builder {
         matches!(self.reading, Reading::Code(_))
     }
 
-    /// Whether what's being read is one text, whatever blocks its tags would make.
+    /// Whether what's being read holds no blocks but text and images, whatever its tags would make.
     fn holds_text(&self) -> bool {
         matches!(self.reading, Reading::Table { .. } | Reading::Summary)
     }
@@ -465,7 +469,7 @@ impl Builder {
     }
 
     /// Ends the block before or after a tag, which in a cell or a section's title only starts a
-    /// line, since those hold one text whatever it's made of. So does code.
+    /// line, since those hold no other blocks. So does code.
     fn break_text(&mut self) {
         let text = match &mut self.reading {
             Reading::Blocks => return self.finish_text(),
@@ -604,7 +608,7 @@ impl Builder {
                 return;
             }
             Kind::Cell { mut cell, code } => {
-                cell.text = table::cell_text(blocks, &self.code);
+                cell.blocks = table::cell_blocks(blocks, &self.code);
                 self.code.truncate(code);
                 if let Kind::Table(rows) = &mut around.kind {
                     rows.push(cell);
@@ -683,7 +687,7 @@ impl Builder {
         let Some(mut image) = self.image.take() else {
             return;
         };
-        if !matches!(self.reading, Reading::Blocks) {
+        if let Reading::Code(_) | Reading::Summary = self.reading {
             return self.words(&image.alt);
         }
         let link = self.links.iter().rev().flatten().next();
@@ -691,7 +695,14 @@ impl Builder {
             Some(Link::Address(address)) => Some(address.clone()),
             _ => image.source.clone(),
         };
-        self.add(Block::Image(image));
+        let image = Block::Image(image);
+        if let Reading::Table { cell, .. } = &mut self.reading {
+            let text = mem::take(&mut self.text).trimmed();
+            cell.extend(text.into_paragraph());
+            cell.push(image);
+        } else {
+            self.add(image);
+        }
     }
 
     fn end_summary(&mut self) {

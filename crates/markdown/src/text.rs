@@ -2,6 +2,8 @@
 
 use std::ops::Range;
 
+use crate::Block;
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Text {
     pub text: String,
@@ -78,6 +80,11 @@ impl Text {
 
     pub fn is_empty(&self) -> bool {
         self.text.is_empty()
+    }
+
+    /// It as a block, when it says something.
+    pub(crate) fn into_paragraph(self) -> Option<Block> {
+        (!self.is_empty()).then_some(Block::Paragraph(self))
     }
 
     pub(crate) fn push(&mut self, text: &str, style: Style, link: Option<&Link>) {
