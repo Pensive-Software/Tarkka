@@ -18,8 +18,8 @@ pub(crate) fn revert(cli: &Runner<'_>, sha: &str) -> Result<Reverted> {
     // Fails with a conflict left.
     let before = staged_tree(cli)?;
     // A branch's first commit has no parent, and deleted nothing.
-    let deleted = differing(cli, &format!("{sha}^1"), sha, &["--diff-filter=D"]);
-    if let Some(path) = in_the_way(cli, &deleted.unwrap_or_default(), &before)? {
+    let (deleted, added) = replaced(cli, &format!("{sha}^1"), sha).unwrap_or_default();
+    if let Some(path) = in_the_way(cli, &deleted, &added, &before)? {
         bail!(
             "{} is in the way, and Git has no copy of it. Move it, then revert again. Nothing was \
              changed.",
@@ -82,7 +82,8 @@ pub(crate) fn undo(cli: &Runner<'_>, reverted: &Reverted) -> Result<()> {
     let put_back = ["restore", &source, "--staged", "--worktree"];
     // One that was settled by deleting it is gone already.
     let delete = ["rm", "--quiet", "--force", "--ignore-unmatch"];
-    for (command, paths) in [(&put_back, had), (&delete, new)] {
+    // Deleting a file last would take the one put back with it, if only the case of its name differs.
+    for (command, paths) in [(&delete, new), (&put_back, had)] {
         if !paths.is_empty() {
             staging::git_on(cli, command, &paths)?;
         }
@@ -92,10 +93,12 @@ pub(crate) fn undo(cli: &Runner<'_>, reverted: &Reverted) -> Result<()> {
 }
 
 /// What's in the way of putting back `paths` and isn't in `tree`: something at the path, or a file
-/// where one of its folders would be. Git writes over it when it's ignored.
+/// where one of its folders would be. Git writes over it when it's ignored. The files `leaving` as
+/// `paths` are put back don't count, and one can be at the path where the disk ignores case.
 fn in_the_way<'a>(
     cli: &Runner<'_>,
     paths: impl IntoIterator<Item = &'a PathBuf>,
+    leaving: &HashSet<PathBuf>,
     tree: &str,
 ) -> Result<Option<PathBuf>> {
     let tracked = files_of(cli, tree)?;
@@ -109,11 +112,21 @@ fn in_the_way<'a>(
             None => files_in(cli, path)?,
         };
         let untracked = |file: &PathBuf| !file.ancestors().any(|at| tracked.contains(at));
-        if let Some(file) = there.into_iter().find(untracked) {
+        let stays = |file: &PathBuf| {
+            let mut leaving = leaving.intersection(&tracked);
+            !leaving.any(|it| is_same_file(cli, it, file))
+        };
+        if let Some(file) = (there.into_iter()).find(|file| untracked(file) && stays(file)) {
             return Ok(Some(file));
         }
     }
     Ok(None)
+}
+
+/// Whether two paths are names for one file on disk.
+fn is_same_file(cli: &Runner<'_>, one: &Path, other: &Path) -> bool {
+    let on_disk = |path| cli.dir().join(path).canonicalize().ok();
+    on_disk(one).is_some_and(|it| on_disk(other) == Some(it))
 }
 
 /// Every file in the folder at `path`, ignored ones too. None for a submodule's, which Git leaves
@@ -143,7 +156,7 @@ fn edited_since(
     paths: &HashSet<PathBuf>,
     conflicted: &[PathBuf],
 ) -> Result<Option<PathBuf>> {
-    let deleted = differing(cli, before, after, &["--diff-filter=D"])?;
+    let (deleted, added) = replaced(cli, before, after)?;
     // A submodule's folder stays at the commit it was at, whatever is staged.
     let edited = [
         "diff-index",
@@ -158,8 +171,18 @@ fn edited_since(
     left.retain(|path| edited.contains(*path));
     match left.first() {
         Some(path) => Ok(Some(path.to_path_buf())),
-        None => in_the_way(cli, deleted, after),
+        None => in_the_way(cli, deleted, &added, after),
     }
+}
+
+/// The files that only `from` has, and those that only `to` has.
+fn replaced(
+    cli: &Runner<'_>,
+    from: &str,
+    to: &str,
+) -> Result<(HashSet<PathBuf>, HashSet<PathBuf>)> {
+    let only = |filter| differing(cli, from, to, &[filter]);
+    Ok((only("--diff-filter=D")?, only("--diff-filter=A")?))
 }
 
 /// The files that differ between two trees, narrowed by `filter`, which is Git's own arguments.

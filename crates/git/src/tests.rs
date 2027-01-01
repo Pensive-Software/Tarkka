@@ -2624,6 +2624,57 @@ fn a_revert_that_adds_or_moves_a_submodule_is_undone() {
     revert_and_undo(&repo.changes().head.unwrap());
 }
 
+/// On a disk that ignores case, both names are the same file.
+#[test]
+fn a_rename_that_only_changes_case_is_reverted_and_undone() {
+    for conflicts in [false, true] {
+        let repo = Repo::new();
+        repo.write("Readme.md", "readme\n");
+        repo.write("f.txt", "base\n");
+        repo.commit_all("base");
+        repo.run(&["mv", "Readme.md", "README.md"]);
+        repo.write("f.txt", "changed\n");
+        repo.commit_all("rename");
+        let rename = repo.changes().head.unwrap();
+        if conflicts {
+            repo.write("f.txt", "changed again\n");
+            repo.commit_all("change again");
+        }
+        let (git, path) = (GitCli::from_env(), repo.path());
+        let on_disk = || {
+            let files = fs::read_dir(&path).unwrap();
+            let names = files.map(|file| file.unwrap().file_name().into_string().unwrap());
+            let mut names: Vec<_> = names.filter(|name| name != ".git").collect();
+            names.sort();
+            names
+        };
+        let reverted = git.revert(&path, Trust::Trusted, &rename).unwrap();
+        assert_eq!(reverted.conflicted, conflicts);
+        assert_eq!(on_disk(), ["Readme.md", "f.txt"]);
+        git.undo_revert(&path, Trust::Trusted, &reverted).unwrap();
+        assert_eq!(on_disk(), ["README.md", "f.txt"]);
+        assert!(repo.changes().uncommitted.is_empty());
+    }
+}
+
+/// Where the disk ignores case, Git would write over it.
+#[test]
+fn a_revert_never_goes_over_another_file_whose_name_differs_in_case() {
+    let repo = Repo::new();
+    repo.write("kept", "kept\n");
+    repo.write("Readme.md", "old\n");
+    repo.commit_all("base");
+    repo.run(&["rm", "-q", "Readme.md"]);
+    repo.commit_all("delete");
+    let deleted = repo.changes().head.unwrap();
+    repo.write("README.md", "another\n");
+    repo.commit_all("add another");
+    let (git, path) = (GitCli::from_env(), repo.path());
+    git.revert(&path, Trust::Trusted, &deleted).ok();
+    let another = fs::read_to_string(path.join("README.md")).unwrap();
+    assert_eq!(another, "another\n");
+}
+
 #[test]
 fn a_revert_never_ends_a_run_of_cherry_picks() {
     let repo = Repo::new();
