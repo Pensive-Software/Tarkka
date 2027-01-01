@@ -293,6 +293,8 @@ pub struct Projects {
     made_claims: Claims<operations::Made>,
     /// Held by the controls on screen that show how Git work in a worktree went.
     git_claims: Claims<(PathBuf, GitWork)>,
+    /// Held by the controls on screen that show work while it runs.
+    shown: Claims<Operation>,
     /// The projects remembered for the next launch, once [`Self::launch`] gives a backend.
     recent: Option<recent::Recent>,
     git_check: git_check::GitCheck,
@@ -345,6 +347,7 @@ impl Projects {
             running: HashSet::new(),
             made_claims: Claims::default(),
             git_claims: Claims::default(),
+            shown: Claims::default(),
             recent: None,
             git_check: git_check::GitCheck::default(),
             unsent: Vec::new(),

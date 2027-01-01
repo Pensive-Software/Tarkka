@@ -114,6 +114,8 @@ pub enum RefusedWrite {
     /// Downloading a pull request's commits, for the same reason.
     PullRequest,
     Push,
+    /// Committing, as when a hook fails.
+    Commit,
     Stash,
     /// Keeping a trust key, as on a read-only mount.
     TrustKey,
@@ -345,6 +347,9 @@ impl FakeGit {
             ),
             RefusedWrite::Push => {
                 bail!("`git push --quiet` failed in {worktree}: ! [rejected] (fetch first)")
+            }
+            RefusedWrite::Commit => {
+                bail!("`git commit --quiet` failed in {worktree}: the pre-commit hook failed")
             }
             RefusedWrite::Stash => bail!(
                 "`git stash push --include-untracked` failed in {worktree}: \
@@ -1006,6 +1011,7 @@ impl GitBackend for FakeGit {
 
     fn commit(&self, worktree: &Path, trust: Trust, message: &str) -> Result<()> {
         trust.allow_write()?;
+        self.refuse_write(RefusedWrite::Commit, worktree)?;
         let sha = self.new_sha("fa4e");
         self.in_worktree(worktree, |state| state.commit(sha, message))
     }

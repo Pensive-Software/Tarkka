@@ -221,17 +221,16 @@ impl Operation {
             Operation::DeleteBranch { .. } => "Couldn't delete branch".into(),
         }
     }
-}
 
-impl Operation {
     /// What its toast says while it runs and once it's done, over `about`. `None` for one that's shown
     /// wherever the person is, or where they asked for it.
     fn toasts(&self, about: Option<SharedString>) -> Option<(Notice, Notice)> {
         let (doing, done) = match self {
-            Operation::Git { work, .. } => (capitalized(work.doing()), work.done_to().into()),
-            Operation::Merge { branch, .. } => {
-                (format!("Merging {branch}"), format!("Merged {branch}"))
-            }
+            Operation::Git { work, .. } => (
+                capitalized(work.doing()),
+                Notice::done(work.done_to(), Origin::Git),
+            ),
+            Operation::Merge { branch, .. } => (format!("Merging {branch}"), self.done()),
             _ => return None,
         };
         let detail = about.map(Detail::from);
@@ -239,10 +238,7 @@ impl Operation {
             detail: detail.clone(),
             ..Notice::working(doing, Origin::Git)
         };
-        let done = Notice {
-            detail,
-            ..Notice::done(done, Origin::Git)
-        };
+        let done = Notice { detail, ..done };
         Some((doing, done))
     }
 }
@@ -328,7 +324,8 @@ impl Projects {
             let says = result.as_ref().map(says);
             this.update(cx, |this, cx| {
                 this.running.remove(&operation);
-                progress.end(done.filter(|_| matches!(says, Ok(Says::Done))), cx);
+                let toasts = matches!(says, Ok(Says::Done)) && !this.shown.claimed(&operation);
+                progress.end(done.filter(|_| toasts), cx);
                 let notice = match says {
                     Ok(Says::Done) => Some(operation.done()),
                     Ok(Says::Nothing) => None,
@@ -358,23 +355,19 @@ impl Projects {
         let (operation, progress) = (operation.clone(), progress.clone());
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SLOW).await;
-            this.update(cx, |this, cx| {
-                if !this.is_claimed(&operation) {
-                    progress.start(doing, cx);
+            let shown = this.update(cx, |this, cx| {
+                if this.shown.claimed(&operation) {
+                    return None;
                 }
-            })
-            .ok();
-        })
-    }
-
-    /// Whether a control on screen shows how `operation` goes.
-    fn is_claimed(&self, operation: &Operation) -> bool {
-        match operation {
-            Operation::Git { worktree, work } => {
-                self.git_claims.claimed(&(worktree.clone(), *work))
+                progress.start(doing, cx);
+                Some(this.shown.next(operation))
+            });
+            if let Ok(Some(shown)) = shown
+                && shown.await.is_ok()
+            {
+                cx.update(|cx| progress.hide(cx));
             }
-            _ => false,
-        }
+        })
     }
 
     /// A claim on how every clone went, for a title bar, which shows each one.
@@ -388,9 +381,17 @@ impl Projects {
         self.made_claims.claim(Made::Create(path.to_path_buf()))
     }
 
-    /// A claim on how `work` in `worktree` went, for a control that shows it.
-    pub fn claim(&self, worktree: &Path, work: GitWork) -> Claim {
-        self.git_claims.claim((worktree.to_path_buf(), work))
+    /// Claims on `work` in `worktree`, for a control that shows it running and how it went, a
+    /// failure too.
+    pub fn claim(&self, worktree: &Path, work: GitWork) -> [Claim; 2] {
+        let went = self.git_claims.claim((worktree.to_path_buf(), work));
+        [went, self.claim_running(worktree, work)]
+    }
+
+    /// A claim on `work` in `worktree`, for a control that shows it until it's done, but not why
+    /// it failed.
+    pub fn claim_running(&self, worktree: &Path, work: GitWork) -> Claim {
+        self.shown.claim(Operation::git(worktree, work))
     }
 
     /// How `operation` reports a failure: held without a toast while something claims it.

@@ -501,10 +501,22 @@ impl Projects {
 
     /// Sends `worktree`'s commits to its upstream, setting one up when there's none.
     pub fn push(&mut self, worktree: &Path, cx: &mut Context<Self>) -> Task<Result<()>> {
-        let pushed = self.changes(worktree, cx).and_then(|it| pushed(it));
+        // Work still running there may change how many commits it sends.
+        let pushed = (self.changes(worktree, cx))
+            .filter(|_| !self.is_working(worktree))
+            .and_then(|it| pushed(it));
         let work = GitWork::Push.about(pushed);
         self.write_work(worktree, work, cx, |git, worktree, trust| {
             git.push(worktree, trust)
+        })
+    }
+
+    fn is_working(&self, worktree: &Path) -> bool {
+        self.running.iter().any(|operation| match operation {
+            Operation::Git { worktree: at, .. } | Operation::Merge { worktree: at, .. } => {
+                at == worktree
+            }
+            _ => false,
         })
     }
 

@@ -1,5 +1,5 @@
 //! The app's notices: warnings and errors held until dismissed, and those waiting to show as toasts,
-//! which are errors, successes and the warnings that [`Notices::toast`] posts.
+//! which are errors, successes, work under way and the warnings that [`Notices::toast`] posts.
 
 use std::{
     cmp::Reverse,

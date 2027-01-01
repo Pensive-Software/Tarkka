@@ -905,6 +905,24 @@ fn no_answer_changes_while_git_commits(cx: &mut TestAppContext) {
     assert!(!window.shows("toast"));
 }
 
+#[gpui::test]
+fn a_slow_commit_shows_on_the_last_step_and_toasts_only_why_it_failed(cx: &mut TestAppContext) {
+    for refused in [None, Some(RefusedWrite::Commit)] {
+        let (mut app, mut window) = merging(cx);
+        settle_all(&mut window);
+        app.outside_tarkka(|git| git.refuse_writes(refused));
+        app.while_git_is_slow(|| {
+            window.press(Key::Commit);
+            window.wait(Duration::from_secs(1));
+            assert!(window.shows("next:Committing…") && !window.shows("toast"));
+        });
+        assert_eq!(is_committed(&app), refused.is_none());
+        assert_eq!(window.shows("button:Committed"), refused.is_none());
+        assert_eq!(window.shows("toast:Couldn't commit"), refused.is_some());
+        assert_eq!(window.shows("toast"), refused.is_some());
+    }
+}
+
 /// The box doesn't show on the screen, so nobody would see it go in the merge.
 #[gpui::test]
 fn a_message_typed_before_the_merge_isnt_the_merges(cx: &mut TestAppContext) {
@@ -1046,8 +1064,6 @@ fn an_abort_drops_answers_that_werent_saved_in_an_open_file_too(cx: &mut TestApp
     window.deactivate();
     window.activate();
     assert_eq!(app.file(DOTFILES_ROOT, ".gitconfig"), before);
-    assert!(window.shows("toast:Aborted the merge"));
-    window.click("toast-close");
     assert!(!window.shows("toast"), "the file couldn't be saved");
 }
 

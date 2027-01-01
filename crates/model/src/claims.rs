@@ -14,9 +14,17 @@ use std::{
     rc::{Rc, Weak},
 };
 
+use futures::channel::oneshot;
+
 /// How many claims are held on each `K`, such as a kind of Git work in a worktree. A
 /// [`crate::Failure`] made with one is held without a toast while a claim on its key is held.
-pub struct Claims<K = ()>(Rc<RefCell<HashMap<K, usize>>>);
+pub struct Claims<K = ()>(Rc<RefCell<State<K>>>);
+
+struct State<K> {
+    counts: HashMap<K, usize>,
+    /// What waits for the next claim on each.
+    waiting: HashMap<K, oneshot::Sender<()>>,
+}
 
 impl<K> Clone for Claims<K> {
     fn clone(&self) -> Self {
@@ -26,28 +34,42 @@ impl<K> Clone for Claims<K> {
 
 impl<K> Default for Claims<K> {
     fn default() -> Self {
-        Self(Rc::default())
+        Self(Rc::new(RefCell::new(State {
+            counts: HashMap::new(),
+            waiting: HashMap::new(),
+        })))
     }
 }
 
 impl<K: Eq + Hash + Clone + 'static> Claims<K> {
     /// A claim on `key`, held until it's dropped.
     pub fn claim(&self, key: K) -> Claim {
-        *self.0.borrow_mut().entry(key.clone()).or_default() += 1;
-        let counts = Rc::downgrade(&self.0);
-        Claim(Some(Box::new(move || release(&counts, &key))))
+        let mut state = self.0.borrow_mut();
+        *state.counts.entry(key.clone()).or_default() += 1;
+        if let Some(waiting) = state.waiting.remove(&key) {
+            waiting.send(()).ok();
+        }
+        let state = Rc::downgrade(&self.0);
+        Claim(Some(Box::new(move || release(&state, &key))))
     }
 
     pub fn claimed(&self, key: &K) -> bool {
-        self.0.borrow().contains_key(key)
+        self.0.borrow().counts.contains_key(key)
+    }
+
+    /// Resolves at the next claim on `key`. Only the latest call for a key does.
+    pub(crate) fn next(&self, key: K) -> oneshot::Receiver<()> {
+        let (claimed, next) = oneshot::channel();
+        self.0.borrow_mut().waiting.insert(key, claimed);
+        next
     }
 }
 
-fn release<K: Eq + Hash>(counts: &Weak<RefCell<HashMap<K, usize>>>, key: &K) {
-    let Some(counts) = counts.upgrade() else {
+fn release<K: Eq + Hash>(state: &Weak<RefCell<State<K>>>, key: &K) {
+    let Some(state) = state.upgrade() else {
         return;
     };
-    let mut counts = counts.borrow_mut();
+    let counts = &mut state.borrow_mut().counts;
     if let Some(count) = counts.get_mut(key) {
         *count -= 1;
         if *count == 0 {

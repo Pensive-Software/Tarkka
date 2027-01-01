@@ -242,14 +242,79 @@ fn a_slow_push_whose_button_shows_doesnt_toast(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn the_button_says_how_a_push_went_once_its_panel_opens(cx: &mut TestAppContext) {
-    let (mut app, mut window, _) = on_files(FakeGit::default(), cx);
+fn the_button_takes_over_a_slow_push_while_its_panel_shows(cx: &mut TestAppContext) {
+    for (closes, went) in [(false, "button:Pushed"), (true, "toast:Pushed")] {
+        let (mut app, mut window, _) = on_files(FakeGit::default(), cx);
+        app.while_git_is_slow(|| {
+            window.pick_in_palette("Push");
+            window.wait(SLOW);
+            assert!(window.shows("toast:Pushing"));
+            window.click("rail:Changes");
+            assert!(!window.shows("toast"), "the button shows it too");
+            if closes {
+                window.click("rail:Files");
+            }
+        });
+        assert!(window.shows(went));
+        assert_eq!(window.shows("toast"), closes);
+    }
+}
+
+#[gpui::test]
+fn the_button_takes_over_a_slow_push_once_its_window_is_looked_at(cx: &mut TestAppContext) {
+    let mut app = App::new(cx);
+    let mut window = app.open_changes(TARKKA);
     app.while_git_is_slow(|| {
-        window.pick_in_palette("Push");
+        window.click("Push");
+        window.deactivate();
         window.wait(SLOW);
-        window.click("rail:Changes");
+        assert!(window.shows("toast:Pushing"));
+        window.activate();
+        assert!(!window.shows("toast"));
     });
     assert!(window.shows("button:Pushed") && !window.shows("toast"));
+}
+
+/// Nothing was left to send, so the button didn't show until the push started.
+#[gpui::test]
+fn a_push_or_pull_with_nothing_to_do_shows_on_its_button(cx: &mut TestAppContext) {
+    let mut app = App::new(cx);
+    let mut window = app.open_changes(TARKKA);
+    let upstream = app.changes(TARKKA_ROOT).upstream.unwrap();
+    let (behind, remote) = (commits(upstream.behind), upstream.remote);
+    window.click("Pull");
+    window.click(&format!("menu-item:Merge {behind} from {remote} in"));
+    window.click("Push");
+    window.wait(Duration::from_secs(10));
+    for (work, went) in [("Push", "button:Pushed"), ("Pull", "button:Pulled")] {
+        assert!(!window.shows(work), "{work} is still offered");
+        app.while_git_is_slow(|| {
+            window.pick_in_palette(work);
+            window.wait(SLOW);
+            assert!(window.shows("busy:0") && !window.shows("toast"));
+        });
+        assert!(window.shows(went) && !window.shows("toast"));
+    }
+}
+
+/// The push waits for the commit and sends it too.
+#[gpui::test]
+fn a_push_just_after_a_commit_doesnt_miscount(cx: &mut TestAppContext) {
+    let (mut app, mut window, miscounted) = on_files(FakeGit::default(), cx);
+    window.click("rail:Changes");
+    window.click("input:Commit message");
+    window.type_text("One more");
+    app.while_git_is_slow(|| {
+        window.press(Key::Commit);
+        window.click("rail:Files");
+        window.pick_in_palette("Push");
+        window.wait(SLOW);
+        assert!(window.shows("toast:Pushing") && !window.shows(&miscounted));
+    });
+    assert!(window.shows("toast:Pushed") && !window.shows(&miscounted));
+    let changes = app.changes(TARKKA_ROOT);
+    assert_eq!(changes.commits[0].title, "One more");
+    assert_eq!(changes.ahead_of_upstream(), 0);
 }
 
 #[gpui::test]

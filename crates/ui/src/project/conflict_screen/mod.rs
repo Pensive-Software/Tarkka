@@ -34,11 +34,12 @@ use self::{
     round::{Round, drop_pictures},
     stops::{Stop, Stops},
 };
-use super::{CommitStaged, TrustWanted, shown_worktree::ShownWorktree};
+use super::{CommitStaged, Control, TrustWanted, shown_worktree::ShownWorktree};
 use crate::{
     editor::{ConflictStep, Editor},
     key_binding,
     slow_load::fade_in,
+    while_drawn::keep_while_drawn,
 };
 
 actions!(conflict_screen, [StepForward, StepBack, TakeBack, Leave]);
@@ -289,6 +290,14 @@ impl ConflictScreen {
 
 impl Render for ConflictScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if window.is_window_active() {
+            let projects = self.worktree.projects.read(cx);
+            let shows = [Control::Commit, Control::Abort].map(Control::shows);
+            let claims: Vec<_> = (shows.into_iter().flatten())
+                .map(|work| projects.claim_running(&self.worktree.path, work))
+                .collect();
+            keep_while_drawn("claims", window, |_| claims);
+        }
         let context = match self.is_typing(window, cx) {
             true => format!("{CONTEXT} {TYPING}"),
             false => CONTEXT.to_owned(),

@@ -200,7 +200,7 @@ impl RenderOnce for Claiming {
         if window.is_window_active() {
             let projects = self.worktree.projects.read(cx);
             let claims: Vec<Claim> = (self.control.shows().into_iter())
-                .map(|work| projects.claim(&self.worktree.path, work))
+                .flat_map(|work| projects.claim(&self.worktree.path, work))
                 .collect();
             keep_while_drawn("claims", window, |_| claims);
         }
@@ -225,7 +225,7 @@ impl Control {
     }
 
     /// The Git work whose results it shows. The Stashed row's button shows any stash's.
-    pub(super) fn shows(self) -> Vec<GitWork> {
+    pub(in crate::project) fn shows(self) -> Vec<GitWork> {
         let shows = |work| match (Control::starting(work), self) {
             (Control::Stashed(_), Control::Stashed(_)) => true,
             (starting, control) => starting == control,

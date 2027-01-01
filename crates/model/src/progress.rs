@@ -26,6 +26,13 @@ impl Progress {
         }
     }
 
+    /// Takes the toast away, for a control that shows the work now. How it went can still toast.
+    pub fn hide(&self, cx: &mut App) {
+        if let Some(started) = self.0.toast.take() {
+            Notices::global(cx).update(cx, |it, cx| it.fold(started, cx));
+        }
+    }
+
     /// Says how it went with `notice`, or with `None` leaves that to what else shows it. Only the
     /// first call counts.
     pub fn end(&self, notice: Option<Notice>, cx: &mut App) {

@@ -32,6 +32,7 @@ impl ChangesPanel {
         let density = cx.density();
         // A branch with no upstream yet has every commit to push.
         let ahead = changes.ahead_of_upstream();
+        let pushing = self.worktree.is_running(Control::Push, cx);
         div()
             .relative()
             .flex()
@@ -73,19 +74,22 @@ impl ChangesPanel {
             )
             .children(self.render_abort(cx))
             .children(self.render_pull(changes, cx))
-            .when(self.is_shown(Control::Push, ahead > 0, cx), |header| {
-                header.child(
-                    self.with_notice(
-                        Control::Push,
-                        self.result_button("push", Control::Push, ahead.to_string(), cx)
-                            .icon(IconName::ArrowUpFromLine)
-                            .small()
-                            .busy(self.worktree.is_running(Control::Push, cx))
-                            .on_click(self.on_sync(Control::Push, cx)),
-                        cx,
-                    ),
-                )
-            })
+            .when(
+                self.is_shown(Control::Push, ahead > 0 || pushing, cx),
+                |header| {
+                    header.child(
+                        self.with_notice(
+                            Control::Push,
+                            self.result_button("push", Control::Push, ahead.to_string(), cx)
+                                .icon(IconName::ArrowUpFromLine)
+                                .small()
+                                .busy(pushing)
+                                .on_click(self.on_sync(Control::Push, cx)),
+                            cx,
+                        ),
+                    )
+                },
+            )
             .children(self.header_tooltip(cx))
     }
 
@@ -108,7 +112,8 @@ impl ChangesPanel {
         let behind = upstream.map_or(0, |upstream| upstream.behind);
         let ahead = changes.ahead_of_upstream();
         let offered = behind > 0 && changes.can_merge();
-        if !self.is_shown(Control::Pull, offered, cx) {
+        let pulling = self.worktree.is_running(Control::Pull, cx);
+        if !self.is_shown(Control::Pull, offered || pulling, cx) {
             return None;
         }
         let diverged = offered && ahead > 0;
@@ -117,7 +122,7 @@ impl ChangesPanel {
             .result_button("pull", Control::Pull, behind.to_string(), cx)
             .icon(IconName::ArrowDownToLine)
             .small()
-            .busy(self.worktree.is_running(Control::Pull, cx))
+            .busy(pulling)
             // While it's open, a click here is outside the menu, which closes it.
             .when(opened.is_none(), |button| {
                 button.on_click(view_callback(cx, move |this: &mut Self, window, cx| {

@@ -99,3 +99,29 @@ async fn finishing_says_how_it_went_after_the_changes_are_read(cx: &mut TestAppC
         assert!(!projects.running(&Operation::git(&root, GitWork::Push)))
     });
 }
+
+/// Git is done by then, and the changes are being read again.
+#[gpui::test]
+fn work_claimed_only_as_it_ends_doesnt_toast(cx: &mut TestAppContext) {
+    let projects = projects(cx);
+    let root = PathBuf::from(fixtures::TARKKA_ROOT);
+    let (ended, ends) = oneshot::channel();
+    projects.update(cx, |projects, cx| {
+        let pushes = |_: &mut Projects, _, cx: &mut Context<Projects>| {
+            cx.background_executor().spawn(async move { ends.await? })
+        };
+        let push = Operation::git(&root, GitWork::Push);
+        projects
+            .run(push, None, pushes, |()| Says::Done, cx)
+            .detach();
+    });
+    cx.run_until_parked();
+    let _claims = projects.read_with(cx, |it, _| it.claim(&root, GitWork::Push));
+    ended.send(Ok(())).unwrap();
+    cx.run_until_parked();
+    projects.read_with(cx, |it, _| {
+        assert!(!it.running(&Operation::git(&root, GitWork::Push)));
+    });
+    let notices = cx.update(Notices::global);
+    notices.read_with(cx, |notices, _| assert!(notices.toasts().is_empty()));
+}
