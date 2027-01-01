@@ -16,7 +16,9 @@ use crate::{command::Runner, conflicts, parse, rebase, settling};
 /// left to finish, is Git's error, even when it leaves the merge to finish too.
 pub(crate) fn merge(cli: &Runner<'_>, branch: &str) -> Result<Merged> {
     let conflicted = conflicts::any(cli)?;
+    let has_it = cli.git(&["merge-base", "--is-ancestor", branch, "HEAD"]);
     match cli.git(&["merge", "--no-edit", "--quiet", branch]) {
+        Ok(_) if has_it.is_ok() => Ok(Merged::UpToDate),
         Ok(_) => Ok(Merged::Done),
         Err(_) if merging(cli).is_some() && conflicts::stopped_on(cli, conflicted)? => {
             Ok(Merged::Conflicted)

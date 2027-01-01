@@ -6,7 +6,7 @@ use gpui::{AnyView, App, Context, Entity, Pixels, Point, Task, Window, div, prel
 use mock::Mock;
 use model::{
     Changes, FileKey, GitBackend as _, InProgress, Notice, Operation, Origin, ProjectId, Projects,
-    Source, Trust,
+    Severity, Source, Trust,
     fixtures::{self, CONFLICTED_SAMPLE, DOTFILES, FakeGit, HARBOR, TARKKA},
     skipped_conflicted,
 };
@@ -217,6 +217,22 @@ pub(in crate::project) fn mocks() -> Vec<Mock> {
                 window,
                 cx,
             )
+        }),
+        // Of the two, only the newest says so.
+        mock("nothing_to_push", |window, cx| {
+            let show = |panel: &mut ChangesPanel, _: &mut Window, cx: &mut Context<_>| {
+                for (control, title) in [
+                    (Control::Pull, "Nothing to pull"),
+                    (Control::Push, "Nothing to push"),
+                ] {
+                    let notice = Notice {
+                        severity: Severity::Neutral,
+                        ..Notice::done(title, Origin::Git)
+                    };
+                    panel.show_lasting(control, notice, cx);
+                }
+            };
+            sample(show, window, cx)
         }),
         mock("pull_and_push_failed", |window, cx| {
             let fail = |panel: &mut ChangesPanel, _: &mut Window, cx: &mut Context<_>| {

@@ -187,13 +187,13 @@ pub fn a_merge_that_stops(
         let kept = backend.read_file(worktree, &file.path).unwrap();
         assert_eq!(kept, file.theirs, "{}", file.path.display());
     }
-    assert_eq!(merge().unwrap(), Merged::Done);
+    assert_eq!(merge().unwrap(), Merged::UpToDate);
     assert_eq!(changes(backend, worktree).in_progress, None);
 }
 
-/// Merging the branch the worktree is on brings nothing in, so it's done with no merge left, and
+/// Merging the branch the worktree is on brings nothing in, so no merge is left, and
 /// aborting then fails.
-pub(super) fn a_merge_left_to_finish_is_aborted_and_a_merge_of_nothing_new_is_done(
+pub(super) fn a_merge_left_to_finish_is_aborted_and_a_merge_of_nothing_new_says_so(
     backend: &dyn GitBackend,
     worktree: &Path,
 ) {
@@ -212,7 +212,7 @@ pub(super) fn a_merge_left_to_finish_is_aborted_and_a_merge_of_nothing_new_is_do
     assert!(read().can_merge(), "a merge is refused after the abort");
     assert_eq!(
         backend.merge(worktree, Trusted, &own).unwrap(),
-        Merged::Done
+        Merged::UpToDate
     );
     assert_eq!(read().merging(), None);
     assert!(

@@ -93,6 +93,9 @@ fn warnings(cx: &mut TestAppContext) -> usize {
 #[gpui::test]
 async fn a_stash_applied_after_it_was_popped_is_kept(cx: &mut TestAppContext) {
     let sample = Sample::read(cx).await;
+    let _open = sample
+        .projects
+        .read_with(cx, |it, _| it.claim_open(&sample.root));
     sample.restore(Restore::Pop, cx).await;
     assert_eq!(sample.popped(cx), Some(sample.stash.clone()));
     sample.git.put_back(&sample.root);

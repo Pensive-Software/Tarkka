@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{path::Path, time::Duration};
 
 use gpui::{SharedString, TestAppContext};
 use model::{
@@ -107,6 +107,36 @@ fn a_pop_that_conflicts_opens_the_screen_which_drops_or_keeps_the_stash(cx: &mut
         };
         assert_eq!(stashes(&app), left);
     }
+}
+
+#[gpui::test]
+fn a_slow_pop_and_done_toast_in_another_project(cx: &mut TestAppContext) {
+    let git = FakeGit::default();
+    stashed(&git);
+    let mut app = App::on_git(git, cx);
+    let mut window = app.open_changes(DOTFILES);
+    app.while_git_is_slow(|| {
+        window.click("button:Pop");
+        window.pick_in_palette("project:harbor");
+        window.wait(Duration::from_secs(1));
+        assert!(window.shows("toast:Popping a stash"));
+    });
+    assert!(window.shows("toast:Popped with conflicts"));
+    window.click("toast-close");
+
+    window.pick_in_palette("project:dotfiles");
+    window.click("rail:Changes");
+    window.click("in-progress-card:0 of 1 settled");
+    window.click("accept:answer-0-theirs");
+    window.click("dismiss:answer-0-ours");
+    app.while_git_is_slow(|| {
+        window.click("next:Done");
+        window.pick_in_palette("project:harbor");
+        window.wait(Duration::from_secs(1));
+        assert!(window.shows("toast:Finishing the conflicts"));
+    });
+    assert!(window.shows("toast:Finished the conflicts"));
+    assert!(window.shows("toast-note:In dotfiles"));
 }
 
 /// Tarkka can't tell a stash that was popped in a terminal, or before it last started, from one that

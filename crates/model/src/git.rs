@@ -199,8 +199,9 @@ pub trait GitBackend: Send + Sync + Debug {
     fn fetch(&self, worktree: &Path, trust: Trust, prompts: Prompts) -> Result<bool>;
 
     /// Moves the branch up to its upstream. Fails rather than merge or rebase when both have
-    /// commits the other doesn't, and while a merge is left to finish.
-    fn pull(&self, worktree: &Path, trust: Trust) -> Result<()>;
+    /// commits the other doesn't, and while a merge is left to finish. Returns whether the branch
+    /// moved.
+    fn pull(&self, worktree: &Path, trust: Trust) -> Result<bool>;
 
     /// Brings in an upstream the branch has diverged from, by merging it in with Git's message or
     /// by rebasing the branch's commits onto it. Either stops on conflicts, which it leaves to
@@ -218,8 +219,8 @@ pub trait GitBackend: Send + Sync + Debug {
     fn abort_rebase(&self, worktree: &Path, trust: Trust) -> Result<()>;
 
     /// Sends the branch's commits to its upstream, setting one up on the repository's remote when
-    /// the branch has none.
-    fn push(&self, worktree: &Path, trust: Trust) -> Result<()>;
+    /// the branch has none. Returns false when the upstream had every commit.
+    fn push(&self, worktree: &Path, trust: Trust) -> Result<bool>;
 
     /// Checks out a branch in the worktree. Uncommitted changes come along, and Git refuses when
     /// they'd be overwritten, when the branch is checked out in another worktree, or while a merge
@@ -443,8 +444,9 @@ pub enum Reconcile {
 /// How a merge or a rebase went.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Merged {
-    /// Finished, or there was nothing to bring in.
     Done,
+    /// There was nothing to bring in.
+    UpToDate,
     /// Stopped on conflicts, with the merge or the rebase left to finish.
     Conflicted,
 }

@@ -103,7 +103,7 @@ macro_rules! git_contract {
                 a_clone_and_a_new_repository_open_where_they_were_made,
             },
             merges::{
-                a_merge_left_to_finish_is_aborted_and_a_merge_of_nothing_new_is_done,
+                a_merge_left_to_finish_is_aborted_and_a_merge_of_nothing_new_says_so,
             },
         }
     };

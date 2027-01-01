@@ -97,6 +97,7 @@ impl GitProblem {
             ),
         };
         Detail {
+            plain: false,
             text: text.into(),
             fixes: self.fixes(platform),
         }
@@ -107,6 +108,7 @@ impl GitProblem {
     pub(crate) fn explained(&self) -> Detail {
         let detail = self.detail(Platform::CURRENT);
         Detail {
+            plain: false,
             text: format!("{}. {}", self.title(), detail.text).into(),
             ..detail
         }

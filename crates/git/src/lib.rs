@@ -301,7 +301,7 @@ impl GitBackend for GitCli {
         remote::fetch(&self.writing(worktree, trust)?.prompting(prompts))
     }
 
-    fn pull(&self, worktree: &Path, trust: Trust) -> Result<()> {
+    fn pull(&self, worktree: &Path, trust: Trust) -> Result<bool> {
         remote::pull(&self.writing(worktree, trust)?)
     }
 
@@ -317,7 +317,7 @@ impl GitBackend for GitCli {
         rebase::abort(&self.writing(worktree, trust)?)
     }
 
-    fn push(&self, worktree: &Path, trust: Trust) -> Result<()> {
+    fn push(&self, worktree: &Path, trust: Trust) -> Result<bool> {
         remote::push(&self.writing(worktree, trust)?)
     }
 

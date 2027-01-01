@@ -109,7 +109,7 @@ impl<C: Copy + PartialEq + 'static> ControlNotice<C> {
         showing == Some(control)
     }
 
-    /// A success has no tooltip, since it shows on the control alone.
+    /// One without a failure or a hint has no tooltip, since it shows on the control alone.
     pub(crate) fn tooltip(&self, control: C, cx: &App) -> Option<Tooltip> {
         self.says_why(control)
             .then(|| self.on(control).map(|notice| notices::tooltip(notice, cx)))
@@ -118,7 +118,7 @@ impl<C: Copy + PartialEq + 'static> ControlNotice<C> {
 }
 
 fn has_reason(notice: &Notice) -> bool {
-    notice.severity != Severity::Success
+    notice.severity > Severity::Success
 }
 
 #[cfg(feature = "mocks")]

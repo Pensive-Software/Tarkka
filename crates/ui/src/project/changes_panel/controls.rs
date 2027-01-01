@@ -24,7 +24,7 @@ impl ChangesPanel {
             Control::Push => Projects::push,
             _ => return,
         };
-        self.run_git(control, sync, |_, (), _| {}, cx);
+        self.run_git(control, sync, |_, _, _| {}, cx);
     }
 
     /// Does nothing while the work is already running, and asks for trust first when the repository
@@ -113,10 +113,12 @@ impl ChangesPanel {
         let notices = self.notice.read(cx);
         let notice = notices.on(control);
         let severity = notice.map(|notice| notice.severity);
-        // In the notice's own words, since a control can start more than one kind of work. Only
-        // the failure whose tooltip shows says so, so two fit side by side.
+        let newest = || notices.newest(Control::in_header).map(|(it, _)| it) == Some(control);
+        // In the notice's own words, since a control can start more than one kind of work. Of the
+        // long ones, only the newest or the one whose tooltip shows says so, so two fit side by side.
         let says = match severity {
             Some(Severity::Success) => true,
+            Some(Severity::Neutral) => newest(),
             Some(Severity::Error) => control.work().is_some() && notices.says_why(control),
             _ => false,
         };

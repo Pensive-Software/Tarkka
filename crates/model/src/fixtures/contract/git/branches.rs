@@ -55,7 +55,13 @@ pub(super) fn the_upstream_has_every_commit_after_a_push(
     backend.fetch(worktree, Trusted, Prompts::Never).unwrap();
     let moved = backend.fetch(worktree, Trusted, Prompts::Never).unwrap();
     assert!(!moved, "a second fetch moved a remote branch");
-    backend.push(worktree, Trusted).unwrap();
+    let before = changes(backend, worktree);
+    let lacked = before.upstream.is_none() || before.ahead_of_upstream() > 0;
+    assert_eq!(backend.push(worktree, Trusted).unwrap(), lacked);
+    assert!(
+        !backend.push(worktree, Trusted).unwrap(),
+        "pushed it all twice"
+    );
     let pushed = changes(backend, worktree);
     assert!(pushed.upstream.is_some(), "the push set up no upstream");
     assert_eq!(pushed.ahead_of_upstream(), 0, "commits left unpushed");
@@ -73,6 +79,10 @@ pub(super) fn the_upstream_has_every_commit_after_a_push(
     }
     let upstream = changes(backend, worktree).upstream.unwrap();
     assert_eq!(upstream.behind, 0, "the pull left commits behind");
+    assert!(
+        !backend.pull(worktree, Trusted).unwrap(),
+        "pulled it all twice"
+    );
 }
 
 /// A clone of the repository is on its branch, tracking it on origin, and a new repository opens

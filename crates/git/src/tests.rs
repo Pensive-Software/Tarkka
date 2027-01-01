@@ -2226,12 +2226,16 @@ fn a_diverged_branch_pulls_by_merging_or_by_rebasing() {
     merged.run(&["config", "pull.rebase", "true"]);
     let pulled = cli.pull_with(&merged.path(), Trust::Trusted, Reconcile::Merge);
     assert_eq!(pulled.unwrap(), Merged::Done);
+    let again = cli.pull_with(&merged.path(), Trust::Trusted, Reconcile::Merge);
+    assert_eq!(again.unwrap(), Merged::UpToDate);
     assert_eq!(merged.changes().upstream.unwrap().behind, 0);
     assert_eq!(titles(&merged).len(), 4, "no merge commit was made");
 
     let rebased = diverged(false);
     let pulled = cli.pull_with(&rebased.path(), Trust::Trusted, Reconcile::Rebase);
     assert_eq!(pulled.unwrap(), Merged::Done);
+    let again = cli.pull_with(&rebased.path(), Trust::Trusted, Reconcile::Rebase);
+    assert_eq!(again.unwrap(), Merged::UpToDate);
     assert_eq!(rebased.changes().upstream.unwrap().behind, 0);
     assert_eq!(titles(&rebased), ["ours", "theirs", "first"]);
 }

@@ -10,6 +10,8 @@ use crate::GitProblem;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Severity {
     Working,
+    /// Nothing needed doing.
+    Neutral,
     Success,
     Warning,
     Error,
@@ -65,6 +67,17 @@ pub struct Detail {
     pub text: SharedString,
     /// What the user can do about it.
     pub fixes: Vec<Fix>,
+    /// Whether it reads as part of the notice, with nothing in it to copy, as a success's does.
+    pub plain: bool,
+}
+
+impl Detail {
+    pub fn plain(text: impl Into<SharedString>) -> Self {
+        Self {
+            plain: true,
+            ..text.into().into()
+        }
+    }
 }
 
 /// One way to fix a problem.
@@ -104,6 +117,7 @@ impl From<SharedString> for Detail {
         Self {
             text,
             fixes: Vec::new(),
+            plain: false,
         }
     }
 }

@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use gpui::{AnyView, App, Context, Window};
 use model::{
-    GitProblem, GitVersion, Notice, Notices, Origin, Platform, Severity,
+    Detail, GitProblem, GitVersion, Notice, Notices, Origin, Platform, Severity,
     fixtures::{self, TARKKA},
 };
 
@@ -110,6 +110,31 @@ fn pushing(window: &mut Window, cx: &mut App) -> AnyView {
     mock_window::tarkka(Some(TARKKA), window, cx).into()
 }
 
+/// A merge with nothing to bring in, and one that stopped in another project.
+fn merges(window: &mut Window, cx: &mut App) -> AnyView {
+    let notices = [
+        (
+            Severity::Neutral,
+            "Nothing to merge",
+            "feat/command-palette already has master",
+        ),
+        (
+            Severity::Warning,
+            "Merge stopped on conflicts",
+            "3 files to settle in dotfiles",
+        ),
+    ];
+    for (severity, title, detail) in notices {
+        let notice = Notice {
+            severity,
+            detail: Some(Detail::plain(detail)),
+            ..Notice::done(title, Origin::Git)
+        };
+        Notices::toast(notice, cx);
+    }
+    mock_window::tarkka(Some(TARKKA), window, cx).into()
+}
+
 pub(crate) fn mocks() -> Vec<mock::Mock> {
     vec![
         mock_window::mock("notices", "toasting", |w, cx| window(false, w, cx)),
@@ -117,5 +142,6 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
         mock_window::mock("notices", "git_too_old", git_too_old),
         mock_window::mock("notices", "merged", merged),
         mock_window::mock("notices", "pushing", pushing),
+        mock_window::mock("notices", "merges", merges),
     ]
 }

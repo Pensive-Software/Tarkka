@@ -848,6 +848,28 @@ fn a_pull_that_stops_opens_the_screen(cx: &mut TestAppContext) {
     assert!(window.focus_is_in(Area::ConflictScreen));
 }
 
+/// The screen can't open there.
+#[gpui::test]
+fn a_slow_merge_that_stops_toasts_in_another_project(cx: &mut TestAppContext) {
+    for switches in [false, true] {
+        let mut app = App::new(cx);
+        let mut window = app.open_changes(DOTFILES);
+        app.while_git_is_slow(|| {
+            window.pick_in_palette("merge into");
+            window.type_text(WORK_SETUP);
+            window.press(Key::Confirm);
+            window.wait(Duration::from_secs(1));
+            if switches {
+                window.pick_in_palette("project:harbor");
+            }
+            assert!(window.shows("toast:Merging work-setup"));
+        });
+        assert_eq!(is_open(&mut window), !switches);
+        assert_eq!(window.shows("toast"), switches);
+        assert_eq!(window.shows("toast:Merge stopped on conflicts"), switches);
+    }
+}
+
 /// It opens by itself, so it can come while the palette is typed in.
 #[gpui::test]
 fn the_screen_opening_leaves_the_palette_the_keyboard(cx: &mut TestAppContext) {
@@ -1060,6 +1082,7 @@ fn an_abort_drops_answers_that_werent_saved_in_an_open_file_too(cx: &mut TestApp
     window.click("confirm:Abort merge");
     window.click("confirm:Abort and lose your answers?");
     assert!(app.changes(DOTFILES_ROOT).in_progress.is_none());
+    assert!(window.shows("confirm:Aborted"));
 
     window.deactivate();
     window.activate();

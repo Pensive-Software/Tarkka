@@ -8,6 +8,7 @@ mod conflicts;
 mod create;
 mod discard;
 mod documents;
+mod ended;
 mod git_check;
 mod language_servers;
 mod operations;
@@ -295,6 +296,8 @@ pub struct Projects {
     git_claims: Claims<(PathBuf, GitWork)>,
     /// Held by the controls on screen that show work while it runs.
     shown: Claims<Operation>,
+    /// Held by the views of the worktrees that are open.
+    open: Claims<PathBuf>,
     /// The projects remembered for the next launch, once [`Self::launch`] gives a backend.
     recent: Option<recent::Recent>,
     git_check: git_check::GitCheck,
@@ -348,6 +351,7 @@ impl Projects {
             made_claims: Claims::default(),
             git_claims: Claims::default(),
             shown: Claims::default(),
+            open: Claims::default(),
             recent: None,
             git_check: git_check::GitCheck::default(),
             unsent: Vec::new(),

@@ -29,7 +29,7 @@ use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Subscription, Task,
     Window, div, prelude::*,
 };
-use model::{FileKey, Load, Source, Stopped};
+use model::{Claim, FileKey, Load, Source, Stopped};
 use settings::Settings;
 use theme::ActiveTheme;
 
@@ -120,6 +120,7 @@ pub(crate) struct ChangesPanel {
     pull_menu: Popover<PullMenu>,
     /// What Abort asks about before it aborts it.
     aborting: Option<Stopped>,
+    _open: Claim,
     _subscriptions: [Subscription; 6],
 }
 
@@ -163,6 +164,7 @@ impl ChangesPanel {
                 cx.notify()
             }),
         ];
+        let _open = projects.read(cx).claim_open(&worktree.path);
         Self {
             worktree,
             notice,
@@ -187,6 +189,7 @@ impl ChangesPanel {
             typed_before_merge: SharedString::default(),
             pull_menu: Popover::default(),
             aborting: None,
+            _open,
             _subscriptions,
         }
     }

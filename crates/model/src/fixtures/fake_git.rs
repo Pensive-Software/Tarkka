@@ -170,6 +170,15 @@ impl FakeGit {
         .expect("a sample worktree");
     }
 
+    /// Has `branch` change `files`, which merging it into the worktree at `root` then brings in.
+    pub fn start_behind(&self, root: &Path, branch: &str, files: Vec<super::Incoming>) {
+        self.in_worktree(root, |state| {
+            state.start_behind(branch, files);
+            Ok(())
+        })
+        .expect("a sample worktree");
+    }
+
     /// Has the worktree at `root` follow `upstream`, which has a commit it lacks, so pulling brings
     /// in what merging that branch does.
     pub fn fall_behind(&self, root: &Path, upstream: &str) {
@@ -1052,7 +1061,7 @@ impl GitBackend for FakeGit {
         self.sample(worktree).map(|_| false)
     }
 
-    fn pull(&self, worktree: &Path, trust: Trust) -> Result<()> {
+    fn pull(&self, worktree: &Path, trust: Trust) -> Result<bool> {
         trust.allow_write()?;
         self.reach_remote(RemoteCall::Pull);
         self.refuse_unless(
@@ -1064,8 +1073,7 @@ impl GitBackend for FakeGit {
             let Some(upstream) = &mut state.upstream else {
                 bail!("the branch has no upstream to pull from");
             };
-            upstream.behind = 0;
-            Ok(())
+            Ok(std::mem::take(&mut upstream.behind) > 0)
         })
     }
 
@@ -1083,18 +1091,21 @@ impl GitBackend for FakeGit {
             ),
         };
         self.refuse_unless(worktree, allows, refused)?;
+        let sha = self.new_sha("3e4e");
         self.in_worktree(worktree, |state| {
             let Some(upstream) = &mut state.upstream else {
                 bail!("the branch has no upstream to pull from");
             };
-            match how {
-                Reconcile::Merge => {
-                    upstream.behind = 0;
-                    let branch = upstream.remote.clone();
-                    state.merge(&branch)
-                }
+            let behind = std::mem::take(&mut upstream.behind);
+            let branch = upstream.remote.clone();
+            let merged = match how {
+                Reconcile::Merge => state.merge(&branch, sha),
                 Reconcile::Rebase => state.rebase(),
-            }
+            };
+            merged.map(|merged| match merged {
+                Merged::UpToDate if behind > 0 => Merged::Done,
+                merged => merged,
+            })
         })
     }
 
@@ -1115,19 +1126,20 @@ impl GitBackend for FakeGit {
         })
     }
 
-    fn push(&self, worktree: &Path, trust: Trust) -> Result<()> {
+    fn push(&self, worktree: &Path, trust: Trust) -> Result<bool> {
         trust.allow_write()?;
         self.reach_remote(RemoteCall::Push);
         self.refuse_write(RefusedWrite::Push, worktree)?;
         self.in_worktree(worktree, |state| {
+            let mut sent = state.upstream.is_none();
             for recorded in &mut state.commits {
-                recorded.commit.pushed = true;
+                sent |= !std::mem::replace(&mut recorded.commit.pushed, true);
             }
             state.upstream.get_or_insert(Upstream {
                 remote: "origin".into(),
                 behind: 0,
             });
-            Ok(())
+            Ok(sent)
         })
     }
 
@@ -1160,7 +1172,7 @@ impl GitBackend for FakeGit {
     }
 
     /// The samples share one history, so a merge has nothing to bring in, except
-    /// [`super::WORK_SETUP`]'s, which stops on conflicts.
+    /// [`super::WORK_SETUP`]'s and what [`Self::start_behind`] adds.
     fn merge(&self, worktree: &Path, trust: Trust, branch: &str) -> Result<Merged> {
         trust.allow_write()?;
         self.refuse_unless(
@@ -1174,7 +1186,8 @@ impl GitBackend for FakeGit {
         if !local.any(|it| it.name == branch) && !remote.any(|it| it.full_name() == branch) {
             bail!("merge: {branch} - not something we can merge");
         }
-        self.in_worktree(worktree, |state| state.merge(branch))
+        let sha = self.new_sha("3e4e");
+        self.in_worktree(worktree, |state| state.merge(branch, sha))
     }
 
     fn abort_merge(&self, worktree: &Path, trust: Trust) -> Result<()> {

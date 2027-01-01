@@ -88,8 +88,8 @@ pub(super) fn a_restricted_repository_is_only_read(backend: &dyn GitBackend, wor
                 .fetch(worktree, Restricted, Prompts::Allowed)
                 .map(drop),
         ),
-        ("pulling", backend.pull(worktree, Restricted)),
-        ("pushing", backend.push(worktree, Restricted)),
+        ("pulling", backend.pull(worktree, Restricted).map(drop)),
+        ("pushing", backend.push(worktree, Restricted).map(drop)),
         (
             "switching branch",
             backend.check_out(worktree, Restricted, &branch),

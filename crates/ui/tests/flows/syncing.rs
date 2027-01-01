@@ -1,7 +1,12 @@
-use std::time::Duration;
+use std::{path::Path, time::Duration};
 
 use gpui::TestAppContext;
-use model::fixtures::{FakeGit, RefusedWrite, TARKKA, TARKKA_ROOT};
+use model::{
+    Version,
+    fixtures::{
+        DOTFILES, DOTFILES_ROOT, FakeGit, Incoming, RefusedWrite, TARKKA, TARKKA_ROOT, WORK_SETUP,
+    },
+};
 
 use crate::driver::{App, Key, Window};
 
@@ -286,7 +291,10 @@ fn a_push_or_pull_with_nothing_to_do_shows_on_its_button(cx: &mut TestAppContext
     window.click(&format!("menu-item:Merge {behind} from {remote} in"));
     window.click("Push");
     window.wait(Duration::from_secs(10));
-    for (work, went) in [("Push", "button:Pushed"), ("Pull", "button:Pulled")] {
+    for (work, went) in [
+        ("Push", "button:Nothing to push"),
+        ("Pull", "button:Nothing to pull"),
+    ] {
         assert!(!window.shows(work), "{work} is still offered");
         app.while_git_is_slow(|| {
             window.pick_in_palette(work);
@@ -295,6 +303,7 @@ fn a_push_or_pull_with_nothing_to_do_shows_on_its_button(cx: &mut TestAppContext
         });
         assert!(window.shows(went) && !window.shows("toast"));
     }
+    assert!(!window.shows("button:Nothing to push"), "both don't fit");
 }
 
 /// The push waits for the commit and sends it too.
@@ -319,11 +328,26 @@ fn a_push_just_after_a_commit_doesnt_miscount(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn merging_a_branch_toasts(cx: &mut TestAppContext) {
+    let git = FakeGit::default();
+    let new = Incoming::clean("notes.md", Version::Missing, Version::Text("new\n".into()));
+    git.start_behind(Path::new(DOTFILES_ROOT), WORK_SETUP, vec![new]);
+    let mut app = App::on_git(git, cx);
+    let mut window = app.open_changes(DOTFILES);
+    window.pick_in_palette("merge into");
+    window.type_text(WORK_SETUP);
+    window.press(Key::Confirm);
+    assert!(window.shows("toast:Merged work-setup"));
+    assert!(window.shows("toast-note:Into main"));
+    assert_eq!(app.file(DOTFILES_ROOT, "notes.md"), "new\n");
+}
+
+#[gpui::test]
+fn merging_a_branch_thats_already_in_says_so(cx: &mut TestAppContext) {
     let mut app = App::new(cx);
     let mut window = app.open_changes(TARKKA);
     window.pick_in_palette("merge into");
     window.type_text("master");
     window.press(Key::Confirm);
-    assert!(window.shows("toast:Merged master"));
-    assert!(window.shows("toast-note:Into feat/command-palette"));
+    assert!(window.shows("toast:Nothing to merge"));
+    assert!(window.shows("toast-note:feat/command-palette already has master"));
 }

@@ -50,7 +50,7 @@ impl Projects {
         let says = move |restored: &Restored| match restored {
             Restored::Clean => Says::Done,
             Restored::Conflicted { .. } => {
-                stash_kept(restored, restore, unfinished).map_or(Says::Nothing, Says::Warning)
+                stash_kept(restored, restore, unfinished).map_or(Says::Elsewhere, Says::Warning)
             }
         };
         let popped = (restore == Restore::Pop).then(|| sha.clone());
@@ -104,7 +104,7 @@ impl Projects {
             .and_then(WorktreeState::popped);
         let popped = popped.filter(|_| restore == Restore::Pop).cloned();
         self.write_work_saying(
-            |()| Says::Nothing,
+            |()| Says::Elsewhere,
             worktree,
             GitWork::EndSettling,
             cx,

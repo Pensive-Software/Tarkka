@@ -26,6 +26,10 @@ impl Progress {
         }
     }
 
+    pub fn toasts(&self) -> bool {
+        self.0.toast.get().is_some()
+    }
+
     /// Takes the toast away, for a control that shows the work now. How it went can still toast.
     pub fn hide(&self, cx: &mut App) {
         if let Some(started) = self.0.toast.take() {
@@ -40,11 +44,14 @@ impl Progress {
             return;
         }
         let started = self.0.toast.take();
-        Notices::global(cx).update(cx, |notices, cx| match (started, notice) {
-            (Some(started), Some(notice)) => notices.turn(started, notice, cx),
-            (Some(started), None) => notices.fold(started, cx),
-            (None, Some(notice)) => notices.report(notice, cx),
+        let notices = Notices::global(cx);
+        match (started, notice) {
+            (Some(started), Some(notice)) => {
+                notices.update(cx, |it, cx| it.turn(started, notice, cx))
+            }
+            (Some(started), None) => notices.update(cx, |it, cx| it.fold(started, cx)),
+            (None, Some(notice)) => Notices::toast(notice, cx),
             (None, None) => {}
-        });
+        }
     }
 }

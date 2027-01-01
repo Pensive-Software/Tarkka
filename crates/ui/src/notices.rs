@@ -12,7 +12,7 @@ use crate::{age::age, view_callback, view_callback_with};
 
 pub(crate) fn tone(severity: Severity) -> Tone {
     match severity {
-        Severity::Working => Tone::Neutral,
+        Severity::Working | Severity::Neutral => Tone::Neutral,
         Severity::Success => Tone::Success,
         Severity::Warning => Tone::Warning,
         Severity::Error => Tone::Error,
@@ -221,7 +221,7 @@ impl NoticeOverlay {
             move |this: &mut Self, hovered, _, cx| this.hover(id, hovered, cx),
         ));
         let toast = match &notice.detail {
-            Some(detail) if notice.severity <= Severity::Success => {
+            Some(detail) if detail.plain || notice.severity <= Severity::Success => {
                 toast.note(desktop.shown_in(&detail.text))
             }
             Some(detail) => toast

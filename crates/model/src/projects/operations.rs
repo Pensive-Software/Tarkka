@@ -194,6 +194,14 @@ impl Operation {
         }
     }
 
+    /// Where [`GitWork`] or a merge runs.
+    pub(super) fn worktree(&self) -> Option<&PathBuf> {
+        match self {
+            Operation::Git { worktree, .. } | Operation::Merge { worktree, .. } => Some(worktree),
+            _ => None,
+        }
+    }
+
     pub fn done(&self) -> Notice {
         let title: SharedString = match self {
             Operation::Clone { path, .. } => format!("Cloned {}", folder_name(path)).into(),
@@ -276,8 +284,11 @@ impl EventEmitter<Finished> for Projects {}
 pub(super) enum Says {
     /// [`Operation::done`].
     Done,
-    /// Nothing, since it stopped partway, and the changes show what's left to finish.
+    /// That there was nothing to do.
+    UpToDate,
     Nothing,
+    /// Nothing where the worktree is open, which shows what's left of it. A toast anywhere else.
+    Elsewhere,
     /// This, which is posted too.
     Warning(Notice),
 }
@@ -324,17 +335,25 @@ impl Projects {
             let says = result.as_ref().map(says);
             this.update(cx, |this, cx| {
                 this.running.remove(&operation);
-                let toasts = matches!(says, Ok(Says::Done)) && !this.shown.claimed(&operation);
-                progress.end(done.filter(|_| toasts), cx);
-                let notice = match says {
-                    Ok(Says::Done) => Some(operation.done()),
-                    Ok(Says::Nothing) => None,
+                let shown = this.shown.claimed(&operation);
+                let (notice, toast) = match says {
+                    Ok(Says::Done) => (Some(operation.done()), done.filter(|_| !shown)),
+                    Ok(Says::UpToDate) => {
+                        let notice = this.up_to_date(&operation, cx);
+                        (Some(notice.clone()), (!shown).then_some(notice))
+                    }
+                    Ok(Says::Nothing) => (None, None),
+                    Ok(Says::Elsewhere) => (None, this.elsewhere(&operation, cx)),
+                    Ok(Says::Warning(warning)) if progress.toasts() => {
+                        (Some(warning.clone()), Some(warning))
+                    }
                     Ok(Says::Warning(warning)) => {
                         Notices::post(warning.clone(), cx);
-                        Some(warning)
+                        (Some(warning), None)
                     }
-                    Err(error) => Some(operation.failed(error)),
+                    Err(error) => (Some(operation.failed(error)), None),
                 };
+                progress.end(toast, cx);
                 cx.emit(Finished { operation, notice });
                 cx.notify();
             })
@@ -392,6 +411,12 @@ impl Projects {
     /// it failed.
     pub fn claim_running(&self, worktree: &Path, work: GitWork) -> Claim {
         self.shown.claim(Operation::git(worktree, work))
+    }
+
+    /// A claim on `worktree` for as long as it's open, for the view that shows what Git leaves to
+    /// finish there.
+    pub fn claim_open(&self, worktree: &Path) -> Claim {
+        self.open.claim(worktree.to_path_buf())
     }
 
     /// How `operation` reports a failure: held without a toast while something claims it.

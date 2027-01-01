@@ -75,7 +75,7 @@ pub fn in_folders() -> Vec<Incoming> {
 
 impl Incoming {
     /// A file only the branch coming in changed.
-    fn clean(path: &str, ours: Version, theirs: Version) -> Self {
+    pub fn clean(path: &str, ours: Version, theirs: Version) -> Self {
         Self {
             path: path.into(),
             base: ours.clone(),

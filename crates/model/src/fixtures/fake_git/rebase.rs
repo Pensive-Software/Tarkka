@@ -99,7 +99,7 @@ impl FakeWorktree {
             upstream.behind = 0;
         }
         let Some(diverged) = self.diverged.clone() else {
-            return Ok(Merged::Done);
+            return Ok(Merged::UpToDate);
         };
         let listed = diverged.commits.iter().map(|commit| Replayed {
             sha: short_sha(&commit.sha).to_owned().into(),

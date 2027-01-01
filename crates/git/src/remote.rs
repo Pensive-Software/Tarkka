@@ -7,20 +7,28 @@ use crate::{command::Runner, conflicts, merge};
 
 /// Returns whether a remote branch moved.
 pub(crate) fn fetch(cli: &Runner<'_>) -> Result<bool> {
-    let remote_branches = || {
-        let format = "--format=%(objectname) %(refname)";
-        cli.git(&["for-each-ref", format, "refs/remotes"])
-    };
-    let before = remote_branches()?;
+    let before = remote_branches(cli)?;
     cli.git(&["fetch", "--quiet"])?;
-    Ok(remote_branches()? != before)
+    Ok(remote_branches(cli)? != before)
+}
+
+fn remote_branches(cli: &Runner<'_>) -> Result<Vec<u8>> {
+    let format = "--format=%(objectname) %(refname)";
+    cli.git(&["for-each-ref", format, "refs/remotes"])
+}
+
+/// `None` before the first commit.
+fn head(cli: &Runner<'_>) -> Option<Vec<u8>> {
+    cli.git(&["rev-parse", "-q", "--verify", "HEAD"]).ok()
 }
 
 /// Moves the branch up to its upstream. A branch that has diverged is refused rather than merged
 /// or rebased, whatever `pull.rebase` says, so nothing changes that the user didn't ask for.
-pub(crate) fn pull(cli: &Runner<'_>) -> Result<()> {
-    cli.git(&["pull", "--quiet", "--ff-only", "--no-rebase"])
-        .map(drop)
+/// Returns whether the branch moved.
+pub(crate) fn pull(cli: &Runner<'_>) -> Result<bool> {
+    let before = head(cli);
+    cli.git(&["pull", "--quiet", "--ff-only", "--no-rebase"])?;
+    Ok(head(cli) != before)
 }
 
 /// Brings in an upstream the branch has diverged from, as `how` says and whatever `pull.rebase`
@@ -32,9 +40,11 @@ pub(crate) fn pull_with(cli: &Runner<'_>, how: Reconcile) -> Result<Merged> {
         Reconcile::Rebase => &["--rebase"],
     };
     let conflicted = conflicts::any(cli)?;
+    let before = head(cli);
     // The apply backend keeps a stopped rebase where `rebase::rebasing` doesn't look.
     let pull = ["-c", "rebase.backend=merge", "pull", "--quiet"];
     match cli.git(&[&pull[..], how].concat()) {
+        Ok(_) if head(cli) == before => Ok(Merged::UpToDate),
         Ok(_) => Ok(Merged::Done),
         Err(_) if merge::in_progress(cli).is_some() && conflicts::stopped_on(cli, conflicted)? => {
             Ok(Merged::Conflicted)
@@ -44,8 +54,9 @@ pub(crate) fn pull_with(cli: &Runner<'_>, how: Reconcile) -> Result<Merged> {
 }
 
 /// Sends the branch's commits to its upstream. A branch with none yet gets one of the same name
-/// on `origin`, or on the only remote when there's no `origin`.
-pub(crate) fn push(cli: &Runner<'_>) -> Result<()> {
+/// on `origin`, or on the only remote when there's no `origin`. Returns false when the
+/// upstream had every commit.
+pub(crate) fn push(cli: &Runner<'_>) -> Result<bool> {
     let upstream = [
         "rev-parse",
         "--abbrev-ref",
@@ -53,7 +64,9 @@ pub(crate) fn push(cli: &Runner<'_>) -> Result<()> {
         "@{upstream}",
     ];
     if cli.git(&upstream).is_ok() {
-        return cli.git(&["push", "--quiet"]).map(drop);
+        let before = remote_branches(cli)?;
+        cli.git(&["push", "--quiet"])?;
+        return Ok(remote_branches(cli)? != before);
     }
     let listed = cli.git(&["remote"])?;
     let listed = String::from_utf8_lossy(&listed);
@@ -67,6 +80,6 @@ pub(crate) fn push(cli: &Runner<'_>) -> Result<()> {
             remotes.join(", ")
         ),
     };
-    cli.git(&["push", "--quiet", "--set-upstream", remote, "HEAD"])
-        .map(drop)
+    cli.git(&["push", "--quiet", "--set-upstream", remote, "HEAD"])?;
+    Ok(true)
 }

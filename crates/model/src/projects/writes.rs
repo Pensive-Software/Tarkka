@@ -323,8 +323,8 @@ impl Projects {
     }
 
     /// Downloads what `worktree`'s remotes have, so its changes and its project's branches say
-    /// how far behind they are. Git may ask for a password.
-    pub fn fetch(&mut self, worktree: &Path, cx: &mut Context<Self>) -> Task<Result<()>> {
+    /// how far behind they are. Git may ask for a password. Returns whether a remote branch moved.
+    pub fn fetch(&mut self, worktree: &Path, cx: &mut Context<Self>) -> Task<Result<bool>> {
         let project = self.project_at(worktree);
         let fetch = self.write_work(worktree, GitWork::Fetch, cx, |git, worktree, trust| {
             git.fetch(worktree, trust, Prompts::Allowed)
@@ -332,7 +332,7 @@ impl Projects {
         cx.spawn(async move |this, cx| {
             let moved = fetch.await?;
             let Some(project) = project else {
-                return Ok(());
+                return Ok(moved);
             };
             let read = this.update(cx, |this, cx| {
                 this.note_fetched(project);
@@ -341,7 +341,7 @@ impl Projects {
             if let Some(read) = read {
                 read.await.ok();
             }
-            Ok(())
+            Ok(moved)
         })
     }
 
@@ -444,10 +444,11 @@ impl Projects {
         })
     }
 
-    /// Moves `worktree`'s branch up to its upstream, refusing to merge or rebase.
-    pub fn pull(&mut self, worktree: &Path, cx: &mut Context<Self>) -> Task<Result<()>> {
+    /// Moves `worktree`'s branch up to its upstream, refusing to merge or rebase. Returns whether
+    /// it moved.
+    pub fn pull(&mut self, worktree: &Path, cx: &mut Context<Self>) -> Task<Result<bool>> {
         let work = GitWork::Pull.about(self.pulled_from(worktree, cx));
-        self.write_work(worktree, work, cx, |git, worktree, trust| {
+        self.write_work_saying(moved_says, worktree, work, cx, |git, worktree, trust| {
             git.pull(worktree, trust)
         })
     }
@@ -499,25 +500,22 @@ impl Projects {
         )
     }
 
-    /// Sends `worktree`'s commits to its upstream, setting one up when there's none.
-    pub fn push(&mut self, worktree: &Path, cx: &mut Context<Self>) -> Task<Result<()>> {
+    /// Sends `worktree`'s commits to its upstream, setting one up when there's none. Returns
+    /// false when the upstream had every commit.
+    pub fn push(&mut self, worktree: &Path, cx: &mut Context<Self>) -> Task<Result<bool>> {
         // Work still running there may change how many commits it sends.
         let pushed = (self.changes(worktree, cx))
             .filter(|_| !self.is_working(worktree))
             .and_then(|it| pushed(it));
         let work = GitWork::Push.about(pushed);
-        self.write_work(worktree, work, cx, |git, worktree, trust| {
+        self.write_work_saying(moved_says, worktree, work, cx, |git, worktree, trust| {
             git.push(worktree, trust)
         })
     }
 
     fn is_working(&self, worktree: &Path) -> bool {
-        self.running.iter().any(|operation| match operation {
-            Operation::Git { worktree: at, .. } | Operation::Merge { worktree: at, .. } => {
-                at == worktree
-            }
-            _ => false,
-        })
+        let mut at = self.running.iter().filter_map(Operation::worktree);
+        at.any(|at| at == worktree)
     }
 
     fn pulled_from(&self, worktree: &Path, cx: &App) -> Option<String> {
@@ -854,7 +852,15 @@ fn pushed(changes: &Changes) -> Option<String> {
 fn merge_says(merged: &Merged) -> Says {
     match merged {
         Merged::Done => Says::Done,
-        Merged::Conflicted => Says::Nothing,
+        Merged::UpToDate => Says::UpToDate,
+        Merged::Conflicted => Says::Elsewhere,
+    }
+}
+
+fn moved_says(moved: &bool) -> Says {
+    match moved {
+        true => Says::Done,
+        false => Says::UpToDate,
     }
 }
 
