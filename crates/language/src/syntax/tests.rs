@@ -413,6 +413,10 @@ fn rust_names_are_colored_by_the_declaration_in_scope() {
             "a:param b:local a:param b:local b:local",
         ),
         (
+            "fn f(a: u8) { let Some(b) = a else { return b(a); }; b }",
+            "a:param b:local a:param a:param b:local",
+        ),
+        (
             "fn f() { while let Some(a) = next() { a } for (b, _) in a { b } b }",
             "a:local a:local b:local b:local",
         ),
