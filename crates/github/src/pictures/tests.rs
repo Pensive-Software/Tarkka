@@ -25,7 +25,9 @@ fn an_address_outside_githubs_picture_host_is_refused() {
         "https://avatars.githubusercontent.com@example.invalid/t/1",
         "https://example.invalid/avatars.githubusercontent.com",
     ] {
-        let error = with_team_picture_at(address).read("Deck crew").unwrap_err();
+        let pictures = with_team_picture_at(address);
+        let error = pictures.read("Deck crew", &Downloads::default());
+        let error = error.unwrap_err();
         assert!(error.to_string().contains("isn't one of"), "{error}");
     }
 }

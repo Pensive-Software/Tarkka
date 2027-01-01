@@ -146,6 +146,19 @@ impl PullRequestLists {
         has_one.then(|| backend.try_call(move |forge| forge.picture(&name), cx))
     }
 
+    /// Reads an image as [`ForgeBackend::image`] does. Returns `None` with no forge to read. The task
+    /// gives `None` when reading the image failed.
+    pub fn image(
+        repository: &ForgeRepository,
+        source: &str,
+        cx: &App,
+    ) -> Option<Task<Option<Vec<u8>>>> {
+        let lists = cx.try_global::<GlobalLists>()?.0.read(cx);
+        let backend = lists.backend.as_ref()?;
+        let (repository, source) = (repository.clone(), source.to_owned());
+        Some(backend.try_call(move |forge| forge.image(&repository, &source), cx))
+    }
+
     /// Every pull request that was opened since Tarkka started.
     pub fn opened(cx: &App) -> &[Entity<LivePullRequest>] {
         let lists = cx.try_global::<GlobalLists>();

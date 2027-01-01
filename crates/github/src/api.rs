@@ -18,6 +18,7 @@ use ureq::{
 };
 
 use crate::{
+    downloads::Downloads,
     pictures::Pictures,
     token::{Token, Tokens},
 };
@@ -34,6 +35,8 @@ pub(crate) enum Request {
     Query(String),
     /// Reads this path of the REST API.
     Get(String),
+    /// Has this path of the REST API work something out from the JSON to send. It changes nothing.
+    Post(String, String),
     /// Changes something at this path of the REST API, with the JSON to send.
     Put(String, String),
 }
@@ -99,6 +102,7 @@ pub(crate) struct Api {
     tokens: Tokens,
     transport: Box<dyn Transport>,
     pub pictures: Pictures,
+    pub downloads: Downloads,
 }
 
 /// What GitHub has on a repository, and the name the person looking goes by there.
@@ -184,6 +188,7 @@ impl Api {
             tokens,
             transport: Box::new(transport),
             pictures: Pictures::default(),
+            downloads: Downloads::default(),
         }
     }
 
@@ -423,7 +428,7 @@ impl Transport for Http {
         let mut bearer = bearer.context("the token has characters no token can have")?;
         bearer.set_sensitive(true);
         let body = match &request {
-            Request::Query(body) | Request::Put(_, body) => body.as_str(),
+            Request::Query(body) | Request::Post(_, body) | Request::Put(_, body) => body.as_str(),
             Request::Get(_) => "",
         };
         let mut body = Outgoing {
@@ -434,6 +439,7 @@ impl Transport for Http {
         let write = match &request {
             Request::Get(path) => Err(self.agent.get(address(path))),
             Request::Query(_) => Ok(self.agent.post(address("graphql"))),
+            Request::Post(path, _) => Ok(self.agent.post(address(path))),
             Request::Put(path, _) => Ok(self.agent.put(address(path))),
         };
         let response = match write {

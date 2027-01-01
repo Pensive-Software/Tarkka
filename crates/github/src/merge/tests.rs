@@ -83,6 +83,7 @@ fn asking<T>(
             let data = json!({ "viewer": { "login": "vera" }, "repository": repository });
             Ok(ok(json!({ "data": data })))
         }
+        Request::Post(..) => unreachable!("merging posts nothing"),
         Request::Get(path) if path == "user" => Ok(ok(json!({ "login": "vera" }))),
         Request::Get(path) => {
             assert_eq!(path, "repos/harbor/boats/pulls/12/merge-async/a-merge");

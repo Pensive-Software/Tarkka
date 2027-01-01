@@ -488,6 +488,7 @@ fn github() -> GitHub {
         let mut queued = queued.lock().unwrap();
         let body = match request {
             Request::Query(body) => body,
+            Request::Post(..) => unreachable!("the contract posts nothing"),
             Request::Get(path) => return Ok(discussed.merging(&path)),
             Request::Put(path, input) => {
                 let input: Value = serde_json::from_str(&input)?;

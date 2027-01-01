@@ -10,8 +10,10 @@ mod api;
 mod came_with;
 mod checks;
 mod cli;
+mod downloads;
 mod find;
 mod full;
+mod images;
 mod list;
 mod merge;
 mod merge_queue;
@@ -86,7 +88,11 @@ impl ForgeBackend for GitHub {
     }
 
     fn picture(&self, name: &str) -> Result<Vec<u8>> {
-        self.api.pictures.read(name)
+        self.api.pictures.read(name, &self.api.downloads)
+    }
+
+    fn image(&self, repository: &ForgeRepository, source: &str) -> Result<Vec<u8>> {
+        images::read(&self.api, repository, source)
     }
 
     fn comment_reach(&self) -> usize {

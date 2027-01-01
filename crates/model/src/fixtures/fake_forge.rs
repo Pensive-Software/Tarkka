@@ -40,6 +40,7 @@ pub struct FakeForge {
     failing_reads: Mutex<Option<ForgeProblem>>,
     loses_writes: AtomicBool,
     pictures_read: Mutex<Vec<String>>,
+    images_read: Mutex<Vec<String>>,
     /// What the person merged, and how.
     merges: Mutex<Vec<(usize, Merge)>>,
     merging_by: Mutex<Option<MergeMethod>>,
@@ -180,6 +181,7 @@ impl FakeForge {
             failing_reads: Mutex::default(),
             loses_writes: AtomicBool::default(),
             pictures_read: Mutex::default(),
+            images_read: Mutex::default(),
             merges: Mutex::default(),
             merging_by: Mutex::default(),
             reads: AtomicUsize::default(),
@@ -333,6 +335,11 @@ impl FakeForge {
         self.pictures_read.lock().expect("not poisoned").clone()
     }
 
+    /// The same for images in Markdown, by their address there.
+    pub fn images_read(&self) -> Vec<String> {
+        self.images_read.lock().expect("not poisoned").clone()
+    }
+
     fn refuse(&self) -> Result<()> {
         match self.failing.lock().expect("not poisoned").clone() {
             Some(problem) => Err(problem.into()),
@@ -443,8 +450,7 @@ fn can_merge(full: &PullRequest, plan: &MergePlan) -> Result<()> {
 
 /// A picture of the sun over the sea, as an image file. `name` decides the colors and where the sun is,
 /// so people can be told apart. The file is a PPM, which is only a short header and then the pixels.
-fn invented_picture(name: &str) -> Vec<u8> {
-    const SIDE: usize = 80;
+fn invented_picture(name: &str, (width, height): (usize, usize)) -> Vec<u8> {
     let sum = name.bytes().fold(7_usize, |sum, byte| {
         sum.wrapping_mul(31).wrapping_add(byte.into())
     });
@@ -457,9 +463,10 @@ fn invented_picture(name: &str) -> Vec<u8> {
     let sea = [[30, 70, 110], [20, 110, 120], [60, 50, 90]][sum / 4 % 3];
     let sun = [[255, 240, 200], [240, 90, 70]][sum / 12 % 2];
     let (across, down) = (25 + sum / 24 % 30, 22 + sum / 720 % 18);
-    let mut file = format!("P6 {SIDE} {SIDE} 255\n").into_bytes();
-    for at in 0..SIDE * SIDE {
-        let (x, y) = (at % SIDE, at / SIDE);
+    let mut file = format!("P6 {width} {height} 255\n").into_bytes();
+    for at in 0..width * height {
+        // The places below are on a picture 80 pixels tall.
+        let (x, y) = (at % width * 80 / height, at / width * 80 / height);
         let from_sun = x.abs_diff(across).pow(2) + y.abs_diff(down).pow(2);
         file.extend(match () {
             () if y > 48 => sea,
@@ -588,7 +595,15 @@ impl ForgeBackend for FakeForge {
         pictures_read.push(name.into());
         drop(pictures_read);
         self.refuse()?;
-        Ok(invented_picture(name))
+        Ok(invented_picture(name, (80, 80)))
+    }
+
+    fn image(&self, _: &ForgeRepository, source: &str) -> Result<Vec<u8>> {
+        let mut images_read = self.images_read.lock().expect("not poisoned");
+        images_read.push(source.into());
+        drop(images_read);
+        self.refuse()?;
+        Ok(invented_picture(source, (1200, 750)))
     }
 
     /// It doesn't have the changes themselves, so it takes comments further away too.

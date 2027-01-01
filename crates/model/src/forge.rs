@@ -60,6 +60,10 @@ pub trait ForgeBackend: Send + Sync + fmt::Debug {
     /// Reads the picture of the person or team called `name`, as the bytes of an image file. The forge is
     /// asked for a picture 80 px wide, which is sharp in the largest avatar.
     fn picture(&self, name: &str) -> Result<Vec<u8>>;
+    /// Reads an image that Markdown in `repository` shows, as the bytes of an image file. `source` is the
+    /// address in the Markdown, which can be on anyone's server. That server must not learn that the
+    /// person looked at the image, so only the forge itself is asked for it.
+    fn image(&self, repository: &ForgeRepository, source: &str) -> Result<Vec<u8>>;
 
     /// How many lines from a change a comment can be, where the lines next to one are 1 from it.
     /// Only its first and its last line have to be that near, each to any change in the file. This
