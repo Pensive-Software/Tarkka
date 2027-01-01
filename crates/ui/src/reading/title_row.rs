@@ -42,6 +42,9 @@ impl ReadingView {
             let bounds = noted_bounds(&self.comment_list.button);
             div().relative().child(bounds).child(button)
         });
+        if comments.is_none() {
+            self.comment_list.button.set(None);
+        }
         let blame = self.blame_button(cx).map(IntoElement::into_any_element);
         let comments = comments.map(IntoElement::into_any_element);
         let review = self.review_button(window, cx);

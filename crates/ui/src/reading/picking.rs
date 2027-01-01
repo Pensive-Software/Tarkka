@@ -234,7 +234,6 @@ impl ReadingView {
         let Some(bounds) = self.bounds.get() else {
             return;
         };
-        self.close_comments(false, window, cx);
         self.close_blame_card(cx);
         let file = self.lines.rows[row].file;
         if event.modifiers.shift {
@@ -277,6 +276,8 @@ impl ReadingView {
     }
 
     pub(super) fn let_go(&mut self, _: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // Nothing is written while the comments list is open.
+        self.release(window, cx);
         let Some(drag) = self.drag.take() else {
             return;
         };

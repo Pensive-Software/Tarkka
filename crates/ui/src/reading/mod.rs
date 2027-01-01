@@ -265,6 +265,8 @@ pub(crate) struct ReadingView {
     hovered_title: Option<PathBuf>,
     find: Entity<TextInput>,
     keys_open: bool,
+    /// Whether what's open over the page closes on the release.
+    pressed_outside: bool,
     /// `None` for a page that never says who last changed its lines.
     blame: Option<PageBlame>,
     comments: Comments,
@@ -340,6 +342,7 @@ impl ReadingView {
             hovered_title: None,
             find,
             keys_open: false,
+            pressed_outside: false,
             blame: None,
             comments: Comments::default(),
             comment_list: CommentsList::default(),

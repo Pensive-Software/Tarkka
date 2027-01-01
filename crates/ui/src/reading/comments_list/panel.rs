@@ -10,6 +10,7 @@ use super::{
     super::{
         ReadingView,
         comments::{Comment, Status},
+        review::over_page,
         saving::Saving,
     },
     Copying,
@@ -84,9 +85,6 @@ impl ReadingView {
         let colors = &theme.colors;
         let panel = div()
             .debug_selector(|| "comments".into())
-            .absolute()
-            .top_1()
-            .right_2()
             .flex()
             .flex_col()
             .w(WIDTH)
@@ -104,11 +102,10 @@ impl ReadingView {
             .text_color(colors.text)
             .whitespace_nowrap()
             .occlude()
-            .on_mouse_down_out(cx.listener(Self::press_outside))
             .child(self.comments_bar(empty, cx))
             .child(body)
             .children((!empty && !only_reply).then(|| self.comments_footer(inside, window, cx)));
-        Some(panel.into_any_element())
+        Some(over_page(panel, cx))
     }
 
     /// Has a tick for all of the comments, and the switch between yours and everyone's.

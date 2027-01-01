@@ -1,9 +1,12 @@
-//! What Escape does: it closes one thing at a time, then leaves the page. And what a press outside a
+//! What Escape does: it closes one thing at a time, then leaves the page. And what a click outside a
 //! form or the comments list does, which closes it.
 
 use std::cell::Cell;
 
-use gpui::{App, Bounds, Context, Focusable, MouseDownEvent, Pixels, Point, Window};
+use gpui::{
+    App, Bounds, Context, DispatchPhase, Focusable, MouseButton, MouseDownEvent, MouseUpEvent,
+    Pixels, Point, Window, canvas, prelude::*,
+};
 
 use super::{Dismiss, ReadingEvent, ReadingView, comments::CommentId};
 
@@ -63,35 +66,74 @@ impl ReadingView {
         cx.notify();
     }
 
-    /// For a press outside what's open over the page. The page stays where it is, since the press may
-    /// be on it.
-    pub(super) fn press_outside(
+    /// Goes in what's open over the page, and closes it on a click outside it. The press decides, but
+    /// what it's on may move once that's closed, so it closes on the release.
+    pub(super) fn closes_outside(cx: &Context<Self>) -> impl IntoElement + use<> {
+        let pressed = cx.weak_entity();
+        let released = pressed.clone();
+        canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Capture {
+                        let inside = bounds.contains(&event.position);
+                        pressed
+                            .update(cx, |this, cx| this.press(event, inside, window, cx))
+                            .ok();
+                    }
+                });
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+                        released
+                            .update(cx, |this, cx| this.release(window, cx))
+                            .ok();
+                    }
+                });
+            },
+        )
+        .absolute()
+        .inset_0()
+    }
+
+    fn press(
         &mut self,
         event: &MouseDownEvent,
+        inside: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // An image opens over them.
-        if self.gallery.key().is_some() {
-            return;
-        }
-        self.close_forms(cx);
-        if self.comment_list.is_open() && !self.is_for_comments(event.position) {
+        self.pressed_outside = !inside && self.is_outside(event.position);
+        if self.pressed_outside {
             if self.focused_reply_box(window, cx).is_some() {
                 window.focus(&self.focus_handle, cx);
             }
+            if event.button != MouseButton::Left {
+                self.release(window, cx);
+            }
+        }
+    }
+
+    /// Closes what the press was outside of. The page stays where it is, since the click may be on it.
+    pub(super) fn release(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.pressed_outside) {
+            self.close_forms(cx);
             self.close_comments(false, window, cx);
         }
     }
 
-    /// Whether the comments list's own controls outside it are at `position`: the button that opens it,
-    /// the bar that steps through it and the toasts that offer a comment back.
-    fn is_for_comments(&self, position: Point<Pixels>) -> bool {
+    /// Whether `position`, beside what's open over the page, is on nothing that belongs to it. An image
+    /// opens over all of them. The comments list has its button, the bar that steps through it and the
+    /// toasts that offer a comment back.
+    fn is_outside(&self, position: Point<Pixels>) -> bool {
+        if self.gallery.key().is_some() {
+            return false;
+        }
         let list = &self.comment_list;
         let on = |control: &Cell<Option<Bounds<Pixels>>>| {
             control.get().is_some_and(|it| it.contains(&position))
         };
-        on(&list.button) || on(&list.steps) || self.dropped.is_held()
+        let on_bar = on(&list.steps) && !self.files.is_empty();
+        !(list.is_open() && (on(&list.button) || on_bar || self.dropped.places().any(on)))
     }
 }
 

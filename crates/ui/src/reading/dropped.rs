@@ -1,8 +1,10 @@
 //! Comments that were given up on, deleted or copied away, with toasts that offer them back for a
 //! while.
 
+use std::{cell::Cell, rc::Rc};
+
 use components::{Toast, Tone};
-use gpui::{AnyElement, Context, SharedString, Window, div, prelude::*};
+use gpui::{AnyElement, Bounds, Context, Pixels, SharedString, Window, div, prelude::*};
 use model::{Countdown, DraftReply, PendingId, UNDO_FOR};
 use theme::{ActiveTheme, dp};
 
@@ -10,6 +12,7 @@ use super::{
     ReadingView, UndoDrop,
     comments::{Comment, CommentId, Status},
     lines::RowKind,
+    noted_bounds,
     snippet::numbers,
     step_bar,
     writing::Target,
@@ -41,6 +44,7 @@ struct Drop {
     /// What the toast says under its title.
     note: SharedString,
     countdown: Countdown,
+    bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
 
 #[derive(Default)]
@@ -78,9 +82,9 @@ impl Dropped {
         self.all.retain_mut(|drop| keeps(&mut drop.what));
     }
 
-    /// Whether the pointer is on a toast.
-    pub fn is_held(&self) -> bool {
-        self.all.iter().any(|drop| drop.countdown.held())
+    /// Where the toasts are.
+    pub fn places(&self) -> impl Iterator<Item = &Cell<Option<Bounds<Pixels>>>> {
+        self.all.iter().map(|drop| &*drop.bounds)
     }
 
     fn take(&mut self, id: usize) -> Option<Drop> {
@@ -140,6 +144,7 @@ impl ReadingView {
             what,
             note: note.into(),
             countdown: Countdown::new(UNDO_FOR),
+            bounds: Rc::default(),
         });
         self.hold_drop(id, false, cx);
     }
@@ -257,7 +262,10 @@ impl ReadingView {
                     move |this: &mut Self, hovered, _, cx| this.hold_drop(id, hovered, cx),
                 ));
             // In a row of its own, it gets narrower where there's no room for all of it.
-            div().flex().max_w_full().child(toast)
+            let bounds = noted_bounds(&drop.bounds);
+            (div().relative().flex().max_w_full())
+                .child(bounds)
+                .child(toast)
         });
         let corner = div()
             .absolute()

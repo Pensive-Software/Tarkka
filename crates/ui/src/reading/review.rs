@@ -296,14 +296,14 @@ pub(super) fn room_for_form(page: Bounds<Pixels>, window: &Window) -> Size<Pixel
     page.size.map(|side| (side - around).max(Pixels::ZERO))
 }
 
-/// A press outside it closes it.
+/// A click outside it closes it.
 pub(super) fn over_page(form: impl IntoElement, cx: &Context<ReadingView>) -> AnyElement {
     div()
         .absolute()
         .top_1()
         .right_2()
-        .on_mouse_down_out(cx.listener(ReadingView::press_outside))
         .child(form)
+        .child(ReadingView::closes_outside(cx))
         .into_any_element()
 }
 
