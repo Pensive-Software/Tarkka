@@ -129,7 +129,7 @@ for image in "${images[@]}"; do
 done
 commit=$(git commit-tree "$(git write-tree)" -p "$base" -m "Images for #$pr")
 unset GIT_INDEX_FILE
-git push origin "$commit:refs/heads/pr-assets/shared"
+git push origin "${commit}:refs/heads/pr-assets/shared"
 echo "$commit"
 ```
 
