@@ -5,8 +5,8 @@ mod unseen;
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnyElement, App, Bounds, ElementId, FontWeight, Pixels, Point, Size, Window, canvas,
-    div, img, prelude::*, size,
+    Animation, AnyElement, App, Bounds, Div, ElementId, FontWeight, Pixels, Point, Size, Stateful,
+    Window, canvas, div, img, prelude::*, size,
 };
 use markdown::Image;
 use theme::{ActiveTheme, Dp, dp};
@@ -22,6 +22,9 @@ const TALLEST: Dp = dp(480.);
 const TALLEST_SMALL: Dp = dp(160.);
 /// How tall the box is of one whose size isn't known.
 const NAMED: Dp = dp(36.);
+/// How tall an image may be to share a row with words, as a badge does.
+pub(super) const SMALL: Dp = dp(32.);
+const BADGE_RADIUS: Dp = dp(3.);
 const GROUP: &str = "markdown-image";
 const FADE_IN: Duration = Duration::from_millis(150);
 
@@ -53,7 +56,6 @@ pub trait Images {
 /// How wide `image` is in a table with `room` for it, in the row of titles if it has a `weight`. Until it
 /// loads, that's as wide as it may get.
 pub(super) fn wanted_width(
-    id: ElementId,
     image: &Image,
     text: &MarkdownText,
     weight: Option<FontWeight>,
@@ -64,12 +66,7 @@ pub(super) fn wanted_width(
     let found = find(image, text, cx);
     match (fitted(image, &found, text, room, window), found) {
         (Some(size), _) => size.width,
-        (None, Found::Failed) => {
-            let named = draw(id, image, text, room, window, cx);
-            let named = div().child(named);
-            let named = named.when_some(weight, |named, weight| named.font_weight(weight));
-            natural_width(named, window, cx)
-        }
+        (None, Found::Failed) => named_width(image, text, weight, room, window, cx),
         (None, _) => most_width(image, room, window),
     }
 }
@@ -78,6 +75,68 @@ pub(super) fn wanted_width(
 pub(super) fn most_width(image: &Image, room: Pixels, window: &Window) -> Pixels {
     let given = image.width.map(|width| dp(width as f32));
     given.map_or(room, |given| given.to_pixels(window.rem_size()).min(room))
+}
+
+/// How large an image is drawn.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Drawn {
+    pub width: Pixels,
+    pub height: Pixels,
+    /// Whether it's too tall to share a line with words or other images.
+    pub large: bool,
+}
+
+pub(super) fn drawn_size(
+    image: &Image,
+    text: &MarkdownText,
+    weight: Option<FontWeight>,
+    room: Pixels,
+    window: &mut Window,
+    cx: &mut App,
+) -> Drawn {
+    let rem = window.rem_size();
+    match fitted(image, &find(image, text, cx), text, room, window) {
+        Some(size) => Drawn {
+            width: size.width,
+            height: size.height,
+            large: !is_small(size, rem),
+        },
+        None => Drawn {
+            width: named_width(image, text, weight, room, window, cx).min(room),
+            height: NAMED.to_pixels(rem),
+            large: false,
+        },
+    }
+}
+
+/// Whether `image` is known to be too tall to share a line.
+pub(super) fn is_large(
+    image: &Image,
+    text: &MarkdownText,
+    room: Pixels,
+    window: &Window,
+    cx: &App,
+) -> bool {
+    let size = fitted(image, &find(image, text, cx), text, room, window);
+    size.is_some_and(|size| !is_small(size, window.rem_size()))
+}
+
+fn is_small(size: Size<Pixels>, rem: Pixels) -> bool {
+    size.height <= SMALL.to_pixels(rem)
+}
+
+/// How wide the box with an image's name is.
+fn named_width(
+    image: &Image,
+    text: &MarkdownText,
+    weight: Option<FontWeight>,
+    room: Pixels,
+    window: &mut Window,
+    cx: &mut App,
+) -> Pixels {
+    let named = div().child(draw("measured".into(), image, text, room, window, cx));
+    let named = named.when_some(weight, |named, weight| named.font_weight(weight));
+    natural_width(named, window, cx)
 }
 
 fn find(image: &Image, text: &MarkdownText, cx: &App) -> Found {
@@ -136,14 +195,22 @@ pub(super) fn draw(
     room: Pixels,
     window: &mut Window,
     cx: &mut App,
-) -> AnyElement {
+) -> Stateful<Div> {
     let found = find(image, text, cx);
     let fitted = fitted(image, &found, text, room, window);
+    let is_badge = matches!(found, Found::Loaded { .. })
+        && fitted.is_some_and(|size| is_small(size, window.rem_size()));
     let content = match &found {
         Found::Loaded {
             picture,
             spun_until,
-        } => loaded(child_id(&id, "fade"), picture, *spun_until, cx),
+        } => {
+            let radius = match is_badge {
+                true => BADGE_RADIUS,
+                false => cx.density().radius_md,
+            };
+            loaded(child_id(&id, "fade"), picture, radius, *spun_until)
+        }
         Found::Waiting { slow, .. } => unseen(&id, image, fitted, Some(*slow), window, cx),
         Found::Failed => unseen(&id, image, None, None, window, cx),
     };
@@ -184,9 +251,8 @@ pub(super) fn draw(
             address.map(|address| callback(move |_, cx: &mut App| cx.open_url(&address))),
         )
         .child(content)
-        .child(line)
+        .children((!is_badge).then_some(line))
         .children(note_drawn)
-        .into_any_element()
 }
 
 /// Whether `bounds` are less than a screen away from what shows.
@@ -195,10 +261,13 @@ fn is_close(bounds: Bounds<Pixels>, window: &Window) -> bool {
     bounds.top() < screen * 2. && bounds.bottom() > -screen
 }
 
-fn loaded(fade: ElementId, picture: &Picture, spun_until: Option<Instant>, cx: &App) -> AnyElement {
-    let picture = img(picture.image.clone())
-        .size_full()
-        .rounded(cx.density().radius_md);
+fn loaded(
+    fade: ElementId,
+    picture: &Picture,
+    radius: Dp,
+    spun_until: Option<Instant>,
+) -> AnyElement {
+    let picture = img(picture.image.clone()).size_full().rounded(radius);
     let Some(spun_until) = spun_until else {
         return picture.into_any_element();
     };

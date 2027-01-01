@@ -38,6 +38,9 @@ impl Images for Invented {
 fn loaded(width: u32, height: u32) -> Found {
     let unit = (width.min(height) / 12).max(2);
     let picture = RgbaImage::from_fn(width, height, |x, y| {
+        if height <= 32 {
+            return badge_pixel(x, y, width, height);
+        }
         let (column, row) = (x / unit, y / unit);
         let inside = (1..width / unit - 1).contains(&column);
         let words = row % 2 == 1 && inside && (column + row) % 7 != 0;
@@ -54,6 +57,18 @@ fn loaded(width: u32, height: u32) -> Found {
             height,
         },
         spun_until: None,
+    }
+}
+
+/// Of a word on gray beside one on green.
+fn badge_pixel(x: u32, y: u32, width: u32, height: u32) -> Rgba<u8> {
+    let half = width / 2;
+    let in_words = (height / 3..height - height / 3).contains(&y);
+    let in_word = (5..half - 4).contains(&(x % half));
+    match (in_words && in_word && !x.is_multiple_of(7), x < half) {
+        (true, _) => Rgba([240, 240, 240, 255]),
+        (_, true) => Rgba([90, 85, 85, 255]),
+        (_, false) => Rgba([74, 150, 60, 255]),
     }
 }
 
@@ -235,6 +250,119 @@ fn in_tables() -> AnyElement {
         .into_any_element()
 }
 
+fn badges() -> AnyElement {
+    let badge = |width| unsized_in("Coverage", &format!("{width}x20"));
+    let several = |count| -> String { (0..count).map(|_| badge(90) + " ").collect() };
+    let wide = || unsized_in("The north pier", "1440x900");
+    let title = "**Keep the hold of a boat that's late**";
+    crate::Gallery::new("MarkdownText")
+        .section(
+            "In a row",
+            [
+                sample("A title after one", 340., format!("{} {title}", badge(38))),
+                sample("Several", 340., several(3)),
+                sample("More than fit", 340., several(5)),
+                sample(
+                    "With a lot of words",
+                    340.,
+                    format!("{} {LONG}", badge(60)),
+                ),
+                sample(
+                    "No room for the words",
+                    200.,
+                    format!("{} {title}", badge(120)),
+                ),
+                sample("Of other heights", 340., {
+                    let (low, high) = (unsized_in("", "60x12"), unsized_in("", "60x32"));
+                    format!("{low} {} {high} {LONG}", badge(60))
+                }),
+            ],
+        )
+        .section(
+            "With others",
+            [
+                sample("In a sentence", 340., {
+                    format!("It says {} on the pier, and {} too", badge(38), badge(60))
+                }),
+                sample("A line each", 340., {
+                    format!("{} First\n{} Then\nAnd last", badge(38), badge(60))
+                }),
+                sample("A large one between", 340., {
+                    format!("{} {} {} {title}", badge(38), wide(), badge(38))
+                }),
+                sample(
+                    "Words after a large one",
+                    340.,
+                    format!("{} {title}", wide()),
+                ),
+                sample(
+                    "In a list",
+                    340.,
+                    format!("- {} First\n- {} Then", badge(38), badge(60)),
+                ),
+            ],
+        )
+        .section(
+            "Not all there",
+            [
+                sample("Loading", 340., {
+                    let slow = unsized_in("Coverage", "slow");
+                    format!("{slow} {slow} {title}")
+                }),
+                sample("Its size is known", 340., {
+                    format!("{} {title}", sized("Coverage", (90, 20), "slow"))
+                }),
+                sample("They can't be shown", 340., {
+                    let broken = unsized_in("Coverage", "broken");
+                    format!("{broken} {} {title}", unsized_in(LONG, "broken"))
+                }),
+            ],
+        )
+        .section(
+            "In a table",
+            [
+                sample(
+                    "Small ones",
+                    520.,
+                    table(&[several(2), badge(38) + " " + title]),
+                ),
+                sample("Beside a long text", 760., {
+                    let row = |width, text| format!("| {} | {text} |\n", badge(width));
+                    format!(
+                        "| Check | What it found |\n|---|---|\n{}{}",
+                        row(60, "Every boat that waited for a late train left within ten minutes of its time"),
+                        row(90, "Two screens on the north pier still said the old time after the boat had left")
+                    )
+                }),
+                sample("In four columns", 760., {
+                    let row = |name, text| {
+                        format!("| `{name}` | {} | {text} | 2 min ago |\n", badge(60))
+                    };
+                    format!(
+                        "| Part | Result | What it found | Updated |\n|---|---|---|---|\n{}{}",
+                        row("holds", "Every boat that waited for a late train left within ten minutes"),
+                        row("screens", "Two screens on the north pier still said the old time")
+                    )
+                }),
+                sample("In the middle and at the end", 520., {
+                    let large = |size| unsized_in("The north pier", size);
+                    format!(
+                        "| Checks | How it went |\n|:-:|--:|\n| {} | {} {} |\n| {} | {} |\n| {} Before | {} {} |",
+                        several(3),
+                        badge(38),
+                        "It's three minutes late, so the boat waits for it",
+                        several(1),
+                        several(3),
+                        large("200x80"),
+                        large("200x80"),
+                        large("120x60"),
+                    )
+                }),
+            ],
+        )
+        .into_any_element()
+}
+
 pub(crate) fn mocks() -> Vec<mock::Mock> {
     vec![
         mock::Mock::component("markdown_text", "images", || {
@@ -278,6 +406,7 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                 .into_any_element()
         })
         .size(1120., 1090.),
+        mock::Mock::component("markdown_text", "badges", badges).size(1120., 2175.),
         mock::Mock::component("markdown_text", "images_in_tables", in_tables).size(1120., 1620.),
         mock::Mock::component("markdown_text", "images_loading", loading).size(1120., 1400.),
         mock::Mock::component("markdown_text", "images_loading_light_dense", loading)

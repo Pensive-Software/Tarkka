@@ -77,6 +77,14 @@ pub(crate) fn parts(html: &str) -> Vec<Part<'_>> {
     parts
 }
 
+/// Whether there's anything in `html` but comments and space.
+pub(crate) fn shows(html: &str) -> bool {
+    parts(html).iter().any(|part| match part {
+        Part::Text(text) => !text.trim().is_empty(),
+        Part::Tag(_) => true,
+    })
+}
+
 fn tag(html: &str) -> Option<(Tag<'_>, &str)> {
     let inside = html.strip_prefix('<')?;
     let (closes, inside) = match inside.strip_prefix('/') {

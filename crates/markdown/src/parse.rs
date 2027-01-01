@@ -36,7 +36,14 @@ pub(crate) fn parse(markdown: &str, comment: bool, issues: Option<String>) -> Do
     for event in TextMergeStream::new(Parser::new_ext(markdown, options)) {
         match event {
             Event::Html(line) => html.push_str(&line),
-            Event::End(TagEnd::HtmlBlock) => builder.html(&mem::take(&mut html)),
+            Event::End(TagEnd::HtmlBlock) => {
+                builder.html(&html);
+                // One that only holds comments may be in the middle of a list item's words.
+                if html::shows(&html) {
+                    builder.break_text();
+                }
+                html.clear();
+            }
             event => builder.event(event),
         }
     }
@@ -109,7 +116,9 @@ struct Builder {
     code: Vec<Code>,
     sections: usize,
     reading: Reading,
-    /// The words since the last block.
+    /// The images that start the line being read.
+    images: Vec<Image>,
+    /// The words since the last block, or since those images.
     text: Text,
     /// How many of each style are open around them.
     strong: usize,
@@ -245,9 +254,8 @@ impl Builder {
                 }
             }
             TagEnd::TableCell => {
-                let text = self.take_text();
+                self.end_paragraph();
                 if let Reading::Table { cells, cell, .. } = &mut self.reading {
-                    cell.extend(text.into_paragraph());
                     cells.push(mem::take(cell));
                 }
             }
@@ -414,6 +422,9 @@ impl Builder {
         if let Some(image) = &mut self.image {
             return image.alt.push_str(text);
         }
+        if text == "\n" {
+            self.end_images();
+        }
         let style = Style {
             strong: self.strong > 0,
             emphasis: self.emphasis > 0,
@@ -471,6 +482,7 @@ impl Builder {
     /// Ends the block before or after a tag, which in a cell or a section's title only starts a
     /// line, since those hold no other blocks. So does code.
     fn break_text(&mut self) {
+        self.end_images();
         let text = match &mut self.reading {
             Reading::Blocks => return self.finish_text(),
             Reading::Code(code) => &mut code.text,
@@ -484,23 +496,53 @@ impl Builder {
     /// Ends the block that the words since the last one make, if there are any.
     fn finish_text(&mut self) {
         match &self.reading {
-            Reading::Blocks => {
-                let text = self.take_text();
-                if !text.is_empty() {
-                    self.push(match self.heading {
-                        Some(level) => Block::Heading(level, text),
-                        None => Block::Paragraph(text),
-                    });
-                }
-            }
+            Reading::Blocks => self.end_paragraph(),
             Reading::Code(_) => self.end_code(),
             Reading::Table { .. } => self.break_text(),
             Reading::Summary => self.end_summary(),
         }
     }
 
+    /// Ends the paragraph or heading being read, in a cell too.
+    fn end_paragraph(&mut self) {
+        self.end_images();
+        let text = self.take_text();
+        if !text.is_empty() {
+            self.place(match self.heading() {
+                Some(level) => Block::Heading(level, text),
+                None => Block::Paragraph(text),
+            });
+        }
+    }
+
+    /// Ends the line being read if images start it. A heading's words stay a heading, under them.
+    fn end_images(&mut self) {
+        if self.images.is_empty() {
+            return;
+        }
+        let words = match self.heading() {
+            Some(_) => Text::default(),
+            None => self.take_text(),
+        };
+        let images = mem::take(&mut self.images);
+        self.place(Block::Images(images, words));
+    }
+
+    /// The level of the heading being read. A cell has none.
+    fn heading(&self) -> Option<u8> {
+        self.heading.filter(|_| !self.holds_text())
+    }
+
     fn take_text(&mut self) -> Text {
         mem::take(&mut self.text).trimmed()
+    }
+
+    /// Adds a block of text or images, which is all that a cell holds.
+    fn place(&mut self, block: Block) {
+        match &mut self.reading {
+            Reading::Table { cell, .. } => cell.push(block),
+            _ => self.push(block),
+        }
     }
 
     fn push(&mut self, block: Block) {
@@ -695,14 +737,12 @@ impl Builder {
             Some(Link::Address(address)) => Some(address.clone()),
             _ => image.source.clone(),
         };
-        let image = Block::Image(image);
-        if let Reading::Table { cell, .. } = &mut self.reading {
-            let text = mem::take(&mut self.text).trimmed();
-            cell.extend(text.into_paragraph());
-            cell.push(image);
-        } else {
-            self.add(image);
+        let text = self.take_text();
+        if !text.is_empty() {
+            self.text = text;
+            self.end_paragraph();
         }
+        self.images.push(image);
     }
 
     fn end_summary(&mut self) {

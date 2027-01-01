@@ -605,6 +605,7 @@ impl ForgeBackend for FakeForge {
         self.refuse()?;
         Ok(match source {
             _ if source.ends_with(".zip") => b"PK".to_vec(),
+            _ if source.ends_with("badge.png") => invented_picture(source, (140, 20)),
             _ if source.ends_with("small.png") => invented_picture(source, (120, 80)),
             _ => invented_picture(source, (1200, 750)),
         })

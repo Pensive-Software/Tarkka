@@ -3,6 +3,7 @@
 
 mod code;
 mod image;
+mod images;
 mod table;
 
 use std::{cell::Cell, rc::Rc};
@@ -10,7 +11,7 @@ use std::{cell::Cell, rc::Rc};
 use gpui::{
     AnyElement, App, ElementId, FontWeight, Hsla, Pixels, SharedString, Window, div, prelude::*,
 };
-use markdown::{Alert, Block, Document, Item, Text};
+use markdown::{Alert, Align, Block, Document, Item, Text};
 use theme::{ActiveTheme, Density, Dp, HAIRLINE, IconSize, TextSize, ThemeColors, Typeset, dp};
 
 pub use self::code::{CodeLook, Colored, SuggestedLine};
@@ -18,6 +19,7 @@ pub(crate) use self::image::image_name;
 #[cfg(feature = "mocks")]
 pub(crate) use self::image::mocks as image_mocks;
 pub use self::image::{Found, Images};
+use self::images::Row;
 use crate::{Callback, Icon, IconName, OnClick as _, child_id, prose::Prose};
 
 /// Between blocks, and more above a heading.
@@ -175,7 +177,7 @@ impl Drawing<'_> {
         cx: &mut App,
     ) -> AnyElement {
         let blocks = blocks.iter();
-        let blocks = blocks.take_while(|block| self.goes_on(matches!(block, Block::Image(_))));
+        let blocks = blocks.take_while(|block| self.goes_on(matches!(block, Block::Images(..))));
         let blocks = blocks.filter(|block| self.shows(block)).enumerate();
         let blocks = blocks.map(|(index, block)| {
             let id = child_id(id, index.to_string());
@@ -191,7 +193,6 @@ impl Drawing<'_> {
                 .w_full()
                 .min_w_0()
                 .pt(above)
-                .when(matches!(block, Block::Image(_)), Styled::items_start)
                 .child(self.block(block, id, width, window, cx))
         });
         let blocks: Vec<_> = blocks.collect();
@@ -205,7 +206,10 @@ impl Drawing<'_> {
     }
 
     fn shows(&self, block: &Block) -> bool {
-        !(self.look.only_words && matches!(block, Block::Image(_)))
+        match block {
+            Block::Images(_, words) => !self.look.only_words || !words.is_empty(),
+            _ => true,
+        }
     }
 
     fn block(
@@ -265,7 +269,18 @@ impl Drawing<'_> {
                     .children(content)
                     .into_any_element()
             }
-            Block::Image(image) => image::draw(id, image, self.look, width, window, cx),
+            Block::Images(_, words) if self.look.only_words => {
+                Prose::new(id, words.clone()).into_any_element()
+            }
+            Block::Images(images, words) => {
+                let row = Row {
+                    images,
+                    words,
+                    weight: None,
+                    align: Align::Start,
+                };
+                self.images(row, id, width, window, cx)
+            }
             Block::Rule => div()
                 .h(HAIRLINE)
                 .w_full()

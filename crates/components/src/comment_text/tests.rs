@@ -73,6 +73,7 @@ fn only_lines_of_text_count_towards_folding(cx: &mut TestAppContext) {
     for (markdown, hidden) in [
         (long.clone(), Some(12.)),
         (format!("{IMAGE}\n\n{long}"), Some(12.)),
+        (format!("{IMAGE} {long}"), Some(12.)),
         // The section's title is a line too.
         (format!("{long}\n\n{closed}"), Some(13.)),
         (format!("A line.\n\n{images}"), None),
@@ -91,6 +92,7 @@ fn a_folded_comment_makes_room_for_the_images_between_its_first_lines(cx: &mut T
     for (markdown, images) in [
         (long.clone(), 0.),
         (format!("{IMAGE}\n\n{long}"), 168.),
+        (format!("{IMAGE} {long}"), 168.),
         (format!("{few}\n\n{IMAGE}\n\n{long}"), 168.),
         (format!("{IMAGE}\n\n{few}\n\n{IMAGE}\n\n{long}"), 336.),
         (format!("{long}\n\n{IMAGE}"), 0.),

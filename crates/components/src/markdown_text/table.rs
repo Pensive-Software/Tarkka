@@ -5,7 +5,7 @@ use gpui::{AnyElement, App, Div, ElementId, FontWeight, Pixels, Window, div, pre
 use markdown::{Align, Block, Table, TableCell};
 use theme::{Dp, dp};
 
-use super::{Drawing, GAP, image};
+use super::{Drawing, GAP, images::Row};
 use crate::{child_id, prose::styled_width, scroll_box::ScrollBox};
 
 const PADDING_X: Dp = dp(12.);
@@ -13,7 +13,7 @@ const PADDING_Y: Dp = dp(5.);
 /// How narrow a column may get before the table scrolls instead, unless what's in it is narrower.
 const NARROW: Dp = dp(280.);
 /// How narrow an image may get, so that two or three of them fit side by side.
-const NARROW_IMAGE: Dp = dp(200.);
+pub(super) const NARROW_IMAGE: Dp = dp(200.);
 
 impl Drawing<'_> {
     pub(super) fn table(
@@ -39,8 +39,7 @@ impl Drawing<'_> {
             let weight = titles.then_some(FontWeight::SEMIBOLD);
             for ((column, most), cell) in columns.iter_mut().zip(&mut most).zip(*cells) {
                 for block in cell.iter().filter(|block| self.shows(block)) {
-                    let (wanted, at_most) =
-                        self.content_width(block, weight, &id, width, window, cx);
+                    let (wanted, at_most) = self.content_width(block, weight, width, window, cx);
                     *column = (*column).max(around + wanted);
                     *most = (*most).max(around + at_most);
                 }
@@ -48,7 +47,7 @@ impl Drawing<'_> {
         }
         let has_images = |cells: &[TableCell]| {
             let mut blocks = cells.iter().flatten();
-            blocks.any(|block| matches!(block, Block::Image(_)))
+            blocks.any(|block| matches!(block, Block::Images(..)))
         };
         let widest = share(
             most,
@@ -65,7 +64,11 @@ impl Drawing<'_> {
         let rows = rows.enumerate().map(|(at, (cells, titles))| {
             let cells = cells.iter().enumerate().map(|(column, cell)| {
                 let id = child_id(&id, format!("{at}-{column}"));
-                self.cell(cell, id, columns[column] - around, window, cx)
+                let style = (
+                    titles.then_some(FontWeight::SEMIBOLD),
+                    table.columns[column],
+                );
+                self.cell(cell, style, id, columns[column] - around, window, cx)
                     .w(columns[column])
                     .when(column > 0, |cell| cell.border_l_1())
                     .map(|cell| match table.columns[column] {
@@ -98,7 +101,6 @@ impl Drawing<'_> {
         &self,
         block: &Block,
         weight: Option<FontWeight>,
-        id: &ElementId,
         width: Pixels,
         window: &mut Window,
         cx: &mut App,
@@ -108,10 +110,8 @@ impl Drawing<'_> {
                 let text = styled_width(text, self.text, weight, window, cx);
                 (text, text)
             }
-            Block::Image(image) => {
-                let id = child_id(id, "measured");
-                let wanted = image::wanted_width(id, image, self.look, weight, width, window, cx);
-                (wanted, image::most_width(image, width, window))
+            Block::Images(images, words) => {
+                self.images_width(images, words, weight, width, window, cx)
             }
             _ => Default::default(),
         }
@@ -120,6 +120,7 @@ impl Drawing<'_> {
     fn cell(
         &self,
         cell: &TableCell,
+        (weight, align): (Option<FontWeight>, Align),
         id: ElementId,
         room: Pixels,
         window: &mut Window,
@@ -128,7 +129,20 @@ impl Drawing<'_> {
         let blocks = cell.iter().filter(|block| self.shows(block));
         let blocks = blocks.enumerate().map(|(index, block)| {
             let id = child_id(&id, index.to_string());
-            self.block(block, id, room, window, cx)
+            match block {
+                Block::Images(images, words) if !self.look.only_words => {
+                    let row = Row {
+                        images,
+                        words,
+                        weight,
+                        align,
+                    };
+                    div().w_full().child(self.images(row, id, room, window, cx))
+                }
+                _ => div()
+                    .max_w_full()
+                    .child(self.block(block, id, room, window, cx)),
+            }
         });
         let blocks: Vec<_> = blocks.collect();
         div()

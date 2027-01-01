@@ -16,6 +16,11 @@ fn paragraph(text: &str) -> Block {
     Block::Paragraph(plain(text))
 }
 
+/// `image` with no words after it.
+fn only(image: Image) -> Block {
+    Block::Images(vec![image], Text::default())
+}
+
 /// The styled and linked parts of the first paragraph, with what they cover.
 fn spans(markdown: &str) -> Vec<(String, Style, Option<Link>)> {
     let Some(Block::Paragraph(text)) = comment(markdown).into_iter().next() else {
@@ -248,7 +253,7 @@ fn a_tables_rows_are_all_as_wide() {
 }
 
 #[test]
-fn an_image_is_a_block_that_goes_where_its_link_does() {
+fn an_image_goes_where_its_link_does() {
     let source = Some("https://c.example/d.png".to_string());
     let image = |to: &str| Image {
         alt: "b".into(),
@@ -257,24 +262,106 @@ fn an_image_is_a_block_that_goes_where_its_link_does() {
         ..Image::default()
     };
     assert_eq!(
-        comment("a ![b](https://c.example/d.png) e"),
-        [
-            paragraph("a"),
-            Block::Image(image("https://c.example/d.png")),
-            paragraph("e"),
-        ]
+        comment("![b](https://c.example/d.png)"),
+        [only(image("https://c.example/d.png"))]
     );
     assert_eq!(
         comment("[![b](https://c.example/d.png)](https://e.example)"),
-        [Block::Image(image("https://e.example"))]
+        [only(image("https://e.example"))]
     );
     assert_eq!(
         comment("<img width=\"40\" height=\"50%\" alt=\"b\" src=\"https://c.example/d.png\" />"),
-        [Block::Image(Image {
+        [only(Image {
             width: Some(40),
             ..image("https://c.example/d.png")
         })]
     );
+}
+
+#[test]
+fn the_words_after_an_image_are_on_its_line() {
+    let image = "![b](https://c.example/d.png)";
+    let source = "https://c.example/d.png";
+    let html = format!("<img src=\"{source}\" alt=\"b\">");
+    let images = |count, words: &str| {
+        let image = Document::comment(image).images()[0].clone();
+        Block::Images(vec![image; count], plain(words))
+    };
+    for (markdown, blocks) in [
+        // Badges, and a title after them.
+        (format!("{image} {image}{image}"), vec![images(3, "")]),
+        (format!("{html}\n  {html} a"), vec![images(2, "a")]),
+        (format!("<p>\n{html}\n{html}\n</p>"), vec![images(2, "")]),
+        // Each line starts anew.
+        (
+            format!("{image} a\nb\n{image}\n{image}<br>c"),
+            vec![
+                images(1, "a"),
+                paragraph("b"),
+                images(1, ""),
+                images(1, ""),
+                paragraph("c"),
+            ],
+        ),
+        // One in a sentence starts a line too.
+        (
+            format!("a {image} b {image}"),
+            vec![paragraph("a"), images(1, "b"), images(1, "")],
+        ),
+        (
+            format!("## {image} a"),
+            vec![images(1, ""), Block::Heading(2, plain("a"))],
+        ),
+        (
+            format!("<h2>{html} a<br>b</h2>"),
+            vec![images(1, ""), Block::Heading(2, plain("a\nb"))],
+        ),
+        (
+            format!("{image} a\nb\n==="),
+            vec![images(1, ""), Block::Heading(1, plain("a\nb"))],
+        ),
+        // So does what's after HTML.
+        (
+            format!("{html}\n\na\n\n<a href=\"{source}\">{html}</a>\n\n{html}\n\nb"),
+            vec![
+                images(1, ""),
+                paragraph("a"),
+                images(1, ""),
+                images(1, ""),
+                paragraph("b"),
+            ],
+        ),
+        (
+            "<div>a</div>b\n\nc".into(),
+            ["a", "b", "c"].map(paragraph).into(),
+        ),
+        // A comment isn't shown, so it ends nothing.
+        (
+            "- a\n  <!-- b -->\n  c".into(),
+            vec![Block::List {
+                first: None,
+                items: vec![Item {
+                    done: None,
+                    blocks: vec![paragraph("a c")],
+                }],
+            }],
+        ),
+        (
+            format!("- {image} a\n\nb"),
+            vec![
+                Block::List {
+                    first: None,
+                    items: vec![Item {
+                        done: None,
+                        blocks: vec![images(1, "a")],
+                    }],
+                },
+                paragraph("b"),
+            ],
+        ),
+    ] {
+        assert_eq!(comment(&markdown), blocks, "{markdown}");
+    }
 }
 
 #[test]
@@ -363,7 +450,7 @@ fn characters_are_named_in_html_as_they_are_in_markdown() {
     let image = "<img src=\"https://a.example/?b=1&amp;c=2\" alt=\"d &mdash; e\">";
     assert_eq!(
         comment(image),
-        [Block::Image(Image {
+        [only(Image {
             alt: "d — e".into(),
             source: Some("https://a.example/?b=1&c=2".into()),
             address: Some("https://a.example/?b=1&c=2".into()),
@@ -612,7 +699,7 @@ fn a_tables_cell_keeps_its_images_between_its_text() {
     };
     let block = |markdown: &str| comment(markdown).remove(0);
     assert_eq!(table.titles, [[block(image)]]);
-    let cell = ["a", image, "**c**", image].map(block);
+    let cell = ["a", &format!("{image} **c**"), image].map(block);
     assert_eq!(table.rows, [[cell]]);
     assert_eq!(
         Document::comment(&format!("| a |\n|---|\n| {image} |"))
@@ -623,7 +710,7 @@ fn a_tables_cell_keeps_its_images_between_its_text() {
 
     let image = "<img src=\"https://a.example/b.png\" alt=\"b\">";
     let html = format!(
-        "<table><tr><th>{image}<tr><td><p>a</p><p align=\"center\">{image}</p><b>c</b>{image}</table>"
+        "<table><tr><th>{image}<tr><td><p>a</p><p align=\"center\">{image} <b>c</b></p>{image}</table>"
     );
     assert_eq!(comment(&html), tables);
 }
@@ -719,6 +806,9 @@ fn the_brief_is_the_words_on_one_line() {
     assert_eq!(words.text.spans[0].range, 2..3);
     let suggestion = brief("```suggestion\na\n```\nb");
     assert_eq!(suggestion.holds, Some(Holds::Suggestion));
+    let image = brief("![b](https://c.example/d.png) a");
+    assert_eq!(image.holds, Some(Holds::Image("b".into())));
+    assert_eq!(image.text, plain("a"));
     assert_eq!(suggestion.text.text, "b");
     assert!(brief(&"é ".repeat(4000)).text.text.len() < 500);
 }

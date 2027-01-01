@@ -21,6 +21,15 @@ pub enum Holds {
     Image(String),
 }
 
+impl Brief {
+    fn add_words(&mut self, text: &Text) {
+        if !self.text.is_empty() && !text.is_empty() {
+            self.text.push(" ", Style::default(), None);
+        }
+        self.text.append(text);
+    }
+}
+
 impl Document {
     pub fn brief(&self) -> Brief {
         let mut brief = Brief::default();
@@ -41,21 +50,15 @@ impl Document {
             if brief.text.text.len() > LONGEST {
                 return;
             }
-            let mut words = |text: &Text| {
-                if !brief.text.is_empty() && !text.is_empty() {
-                    brief.text.push(" ", Style::default(), None);
-                }
-                brief.text.append(text);
-            };
             let holds = match block {
                 Block::Heading(_, text) | Block::Paragraph(text) => {
-                    words(text);
+                    brief.add_words(text);
                     continue;
                 }
                 Block::Section {
                     summary, blocks, ..
                 } => {
-                    words(summary);
+                    brief.add_words(summary);
                     self.add(blocks, brief);
                     continue;
                 }
@@ -73,10 +76,13 @@ impl Document {
                 Block::Table(_) => Holds::Table,
                 Block::Code(index) if self.code[*index].is_suggestion() => Holds::Suggestion,
                 Block::Code(_) => Holds::Code,
-                Block::Image(image) => Holds::Image(image.alt.clone()),
+                Block::Images(images, _) => Holds::Image(images[0].alt.clone()),
             };
             if brief.text.is_empty() {
                 brief.holds.get_or_insert(holds);
+            }
+            if let Block::Images(_, text) = block {
+                brief.add_words(text);
             }
         }
     }
