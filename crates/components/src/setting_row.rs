@@ -138,12 +138,15 @@ impl RenderOnce for SettingRow {
             }));
         let line = div()
             .flex()
+            .flex_wrap()
             .items_center()
-            .gap_4()
+            .gap_x_4()
+            .gap_y_2()
             .child(
                 div()
                     .flex_1()
-                    .min_w_0()
+                    // With less room than this beside the control, the control goes below.
+                    .min_w(dp(200.))
                     .child(
                         div()
                             .flex()

@@ -12,7 +12,7 @@ static CATEGORY: Category = Category::new("Storage", "Cache");
 static FOLDER: Setting<Option<Folder>> = Setting {
     key: "cache.folder",
     name: "Cache folder",
-    description: "Where Tarkka keeps what it can download again, such as language servers and plugins",
+    description: "Where downloaded language servers and plugins are kept",
     default: None,
     control: Control::Folder {
         pick: Folder::picked,

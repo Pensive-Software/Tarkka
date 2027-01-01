@@ -10,7 +10,7 @@ use super::ChangesPanel;
 static SHOW_MERGE_COMMITS: Setting<bool> = Setting {
     key: "show_merge_commits",
     name: "Show merge commits",
-    description: "Off, the Changes panel lists the commits a merge brought in, without the merge",
+    description: "Off hides the merge but still lists the commits it brought in",
     default: true,
     control: Control::Toggle,
 };

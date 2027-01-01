@@ -42,30 +42,29 @@ pub enum WrapGutter {
 pub(crate) static SOFT_WRAP: Setting<bool> = Setting {
     key: "editor.soft_wrap",
     name: "Soft wrap",
-    description: "Breaks a line that's wider than the editor onto more rows, so nothing hides past \
-                  its right edge",
+    description: "Wraps long lines instead of hiding what's past the editor's edge",
     default: true,
     control: Control::Toggle,
 };
 
 pub(crate) static WRAP_INDENT: Setting<WrapIndent> = Setting {
     key: "editor.wrap_indent",
-    name: "Continuation indent",
-    description: "Where the rows after a wrapped line's first start",
+    name: "Wrapped line indent",
+    description: "How far in the rest of a wrapped line starts",
     default: WrapIndent::Hanging,
     control: Control::Segmented(&|_, _| {
         vec![
             Choice::new(WrapIndent::Hanging, "Indent + 4"),
             Choice::new(WrapIndent::Indent, "Indent"),
-            Choice::new(WrapIndent::Edge, "Column 0"),
+            Choice::new(WrapIndent::Edge, "None"),
         ]
     }),
 };
 
 pub(crate) static WRAP_GUTTER: Setting<WrapGutter> = Setting {
     key: "editor.wrap_gutter",
-    name: "Continuation gutter",
-    description: "What the line numbers show beside the rows after a wrapped line's first",
+    name: "Wrapped line gutter",
+    description: "What the line numbers show beside the rest of a wrapped line",
     default: WrapGutter::Blank,
     control: Control::Segmented(&|_, _| {
         vec![

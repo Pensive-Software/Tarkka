@@ -22,13 +22,11 @@ pub enum TabsMode {
 pub(crate) static TABS: Setting<TabsMode> = Setting {
     key: "editor.tabs",
     name: "Tabs",
-    description: "A tab per file opens each file and the terminal in a tab of its own. Preview \
-                  opens a file in one tab that the next file replaces, until you type in it or \
-                  double-click its tab. Off shows one thing at a time, with no tab row",
+    description: "Preview reuses one tab until you edit or double-click it",
     default: TabsMode::PerFile,
     control: Control::Segmented(&|_, _| {
         vec![
-            Choice::new(TabsMode::PerFile, "A tab per file"),
+            Choice::new(TabsMode::PerFile, "Per file"),
             Choice::new(TabsMode::Preview, "Preview"),
             Choice::new(TabsMode::Off, "Off"),
         ]
@@ -38,9 +36,7 @@ pub(crate) static TABS: Setting<TabsMode> = Setting {
 pub(crate) static PATH_ROW: Setting<bool> = Setting {
     key: "editor.path_row",
     name: "Path row",
-    description: "Shows the file's folders under the tabs. Without it, \
-                  the file's controls sit at the end of the tab row, and resting on a tab shows \
-                  its path. Always on while tabs are off",
+    description: "Shows the file's folders under the tabs. Always on while tabs are off",
     default: true,
     control: Control::Toggle,
 };
@@ -48,7 +44,7 @@ pub(crate) static PATH_ROW: Setting<bool> = Setting {
 pub(crate) static SHIFT_CLOSES: Setting<bool> = Setting {
     key: "editor.shift_click_closes_tab",
     name: "Shift click closes a tab",
-    description: "Middle click always does. Has no effect while tabs are off",
+    description: "Middle click always does",
     default: true,
     control: Control::Toggle,
 };

@@ -184,7 +184,7 @@ fn code_colors(scope: Scope, cx: &App) -> Vec<Choice<Option<SharedString>>> {
 pub(crate) static DENSITY: Setting<DensityPreset> = Setting {
     key: "density",
     name: "Density",
-    description: "Calm has larger text and 30 px rows",
+    description: "Calm has larger text and taller rows",
     default: DensityPreset::Calm,
     control: Control::Segmented(&|_, _| {
         DensityPreset::VARIANTS

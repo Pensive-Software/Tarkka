@@ -18,8 +18,7 @@ pub(crate) enum FileLayout {
 static FILE_LAYOUT: Setting<Option<FileLayout>> = Setting {
     key: "changed_files",
     name: "Changed files",
-    description: "Flat lists them one under the other. Tree puts them in their folders, as pull \
-                  requests do until you pick one",
+    description: "Tree groups them by folder, as pull requests do until you pick one",
     default: None,
     control: Control::Segmented(&|_, _| {
         let choice = |layout: FileLayout| Choice::new(Some(layout), layout.label());

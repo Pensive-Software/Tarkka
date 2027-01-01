@@ -10,8 +10,7 @@ use settings::{AnySetting, Control, Page, Scope, Setting, Settings};
 static FETCH_IN_BACKGROUND: Setting<bool> = Setting {
     key: "fetch_in_background",
     name: "Fetch in the background",
-    description: "When a project opens and when you come back to its window, at most every five \
-                  minutes. Never in a repository you haven't trusted",
+    description: "When you open a project or return to it. Never in one you haven't trusted",
     default: true,
     control: Control::Toggle,
 };

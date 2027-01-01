@@ -11,9 +11,7 @@ pub(crate) static CATEGORY: Category = Category::new("Updates", "New versions of
 static CHECK: Setting<bool> = Setting {
     key: "updates.check",
     name: "Check for updates",
-    description: "When Tarkka starts and every four hours after that. An Update button shows in \
-                  the title bar when there's a new version, and nothing downloads until you \
-                  click it",
+    description: "On launch and every four hours. Nothing downloads until you click Update",
     default: true,
     control: Control::Toggle,
 };

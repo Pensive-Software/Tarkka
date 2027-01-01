@@ -19,13 +19,13 @@ pub enum SaveMode {
     Manual,
 }
 
-pub(crate) static CATEGORY: Category = Category::new("Editor", "Saving");
+pub(crate) static CATEGORY: Category =
+    Category::new("Editor", "Saving, conflicts, display and tabs");
 
 pub(crate) static SAVE: Setting<SaveMode> = Setting {
     key: "editor.save",
     name: "Save",
-    description: "Auto saves a second after you stop typing and when you leave the file. Manual \
-                  saves only when you ask",
+    description: "Auto saves a second after you stop typing, or when you leave the file",
     default: SaveMode::Auto,
     control: Control::Segmented(&|_, _| {
         vec![

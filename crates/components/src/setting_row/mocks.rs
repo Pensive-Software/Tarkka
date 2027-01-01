@@ -28,7 +28,7 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                         SettingRow::new(
                             "density",
                             "Density",
-                            "Calm has larger text and 30 px rows",
+                            "Calm has larger text and taller rows",
                             SegmentedControl::new("density-control", ["Calm", "Dense"], Some(1)),
                         )
                         .tag(Some("tarkka".into()))
@@ -60,5 +60,34 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                 .into_any_element()
         })
         .size(640., 350.),
+        mock::Mock::component("setting_row", "narrow", || {
+            div()
+                .p_6()
+                .w(dp(400.))
+                .child(
+                    Card::new("rows").rows([
+                        SettingRow::new(
+                            "tabs",
+                            "Tabs",
+                            "Preview reuses one tab until you edit or double-click it",
+                            SegmentedControl::new(
+                                "tabs-control",
+                                ["Per file", "Preview", "Off"],
+                                Some(0),
+                            ),
+                        )
+                        .into_any_element(),
+                        SettingRow::new(
+                            "path-row",
+                            "Path row",
+                            "Shows the file's folders under the tabs. Always on while tabs are off",
+                            Toggle::new("path-row-toggle", true),
+                        )
+                        .into_any_element(),
+                    ]),
+                )
+                .into_any_element()
+        })
+        .size(400., 240.),
     ]
 }

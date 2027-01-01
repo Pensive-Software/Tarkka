@@ -19,9 +19,7 @@ pub enum CtrlKeys {
 pub(crate) static CTRL_KEYS: Setting<CtrlKeys> = Setting {
     key: "terminal.ctrl_keys",
     name: "Ctrl keys",
-    description: "Shell first sends the shell every Ctrl key, such as Ctrl P and Ctrl Enter, as a \
-                  terminal on its own would. Tarkka first keeps Tarkka's shortcuts, and the shell \
-                  gets the rest. Ctrl Shift keys stay with Tarkka either way",
+    description: "Who gets shortcuts like Ctrl P while you're in a terminal",
     default: CtrlKeys::Shell,
     control: Control::Segmented(&|_, _| {
         vec![

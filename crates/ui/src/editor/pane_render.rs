@@ -38,8 +38,7 @@ pub enum EmptyResult {
 pub(crate) static EMPTY_RESULT: Setting<EmptyResult> = Setting {
     key: "editor.empty_result",
     name: "Empty result",
-    description: "In the panes, Closed shuts a conflict's result to a line until a side goes in. \
-                  Open keeps it as tall as the sides, so lines stay level across the panes",
+    description: "Open keeps it as tall as the two sides, so lines stay level",
     default: EmptyResult::Closed,
     control: Control::Segmented(&|_, _| {
         vec![
@@ -53,8 +52,7 @@ pub(crate) static EMPTY_RESULT: Setting<EmptyResult> = Setting {
 pub(crate) static ACCEPTS_ONE: Setting<bool> = Setting {
     key: "editor.accepting_dismisses_other_side",
     name: "Accepting dismisses the other side",
-    description: "Accepting one side of a conflict settles it. The arrow stays on the side that \
-                  was dismissed, to add its lines too",
+    description: "Accepting one side settles the conflict. You can still add the other side",
     default: false,
     control: Control::Toggle,
 };

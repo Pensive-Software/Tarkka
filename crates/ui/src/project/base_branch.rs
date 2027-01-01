@@ -8,7 +8,7 @@ use settings::{AnySetting, Choice, Control, Page, Scope, Setting, Settings};
 static BASE_BRANCH: Setting<Option<SharedString>> = Setting {
     key: "base_branch",
     name: "Base branch",
-    description: "The branch this project's work starts from. Changes lists the commits since it",
+    description: "Changes lists the commits since this branch",
     default: None,
     control: Control::OpenSelect(&choices),
 };

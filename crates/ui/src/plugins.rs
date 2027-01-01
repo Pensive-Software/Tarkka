@@ -19,10 +19,8 @@ use model::{
 use pages::Pages;
 use settings::{Category, Scope, Settings};
 
-pub(crate) static CATEGORY: Category = Category::new(
-    "Plugins",
-    "What adds to Tarkka, such as language servers, and the settings each one has",
-);
+pub(crate) static CATEGORY: Category =
+    Category::new("Plugins", "Language servers and other additions to Tarkka");
 
 /// What earlier versions called the switches for Tarkka's own servers.
 const RENAMED: [(&str, &str); 2] = [

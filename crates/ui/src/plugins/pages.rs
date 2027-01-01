@@ -198,8 +198,7 @@ fn plugin_page(
         forever(Setting {
             key: leak(format!("plugins.{id}.use_own_copy")),
             name: "Use my own copy",
-            description: "Runs the copy in your plugins folder instead of the one that comes with \
-                          Tarkka, for working on the plugin",
+            description: "Runs the one in your plugins folder instead of Tarkka's",
             default: false,
             control: Control::Switch(|_, _| {
                 [
@@ -413,8 +412,8 @@ fn trust_setting(plugin: &PluginSummary) -> &'static Setting<bool> {
         )),
         name: "Trusted",
         description: leak(format!(
-            "{} Only trust a plugin you know: what it does can depend on the project, which a \
-             pull request can change. An update to it is trusted only once you trust it again",
+            "{} Only trust a plugin you know: a project or pull request can affect what it does. \
+             Updates need trusting again",
             asks.join(" ")
         )),
         default: false,
