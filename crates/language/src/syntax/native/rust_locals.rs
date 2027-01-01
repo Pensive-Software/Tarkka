@@ -1,5 +1,6 @@
 //! Which names in Rust code are local variables and parameters, worked out from the scopes that
-//! declare them, since a query can't tell a local from a function, a module or a static.
+//! declare them, since a query can't tell a local from a function, a module or a static. Also the
+//! fields and methods in a macro's input, which isn't parsed.
 
 use std::ops::Range;
 
@@ -19,8 +20,8 @@ enum Step<'tree> {
     Leave(Scope),
 }
 
-/// The names in scope, as a range of `Finder::declared`. A function can't see the locals around
-/// it, so its scope starts after them.
+/// The names in scope, as a range of `Finder::declared`. An item can't see the locals around it,
+/// so its scope starts after them.
 #[derive(Clone, Copy)]
 struct Scope {
     start: usize,
@@ -31,12 +32,12 @@ struct Finder<'a> {
     rope: &'a Rope,
     visible: &'a [Range<usize>],
     declared: Vec<(Vec<u8>, TokenRole)>,
-    /// Where the current function's names start in `declared`.
-    function: usize,
+    /// Where the current item's names start in `declared`.
+    item: usize,
     found: Vec<(Range<usize>, TokenRole)>,
 }
 
-/// Each name in the `visible` ranges that's a local or a parameter, or `None` when cancelled.
+/// The names to color in the `visible` ranges, or `None` when cancelled.
 pub(super) fn find(
     root: Node<'_>,
     rope: &Rope,
@@ -47,7 +48,7 @@ pub(super) fn find(
         rope,
         visible,
         declared: Vec::new(),
-        function: 0,
+        item: 0,
         found: Vec::new(),
     };
     let mut steps = vec![Step::Read(root)];
@@ -59,7 +60,7 @@ pub(super) fn find(
             Step::Read(node) => finder.read(node),
             Step::Bind(node, role) => finder.bind(node, role),
             Step::Leave(scope) => {
-                finder.function = scope.start;
+                finder.item = scope.start;
                 finder.declared.truncate(scope.end);
                 continue;
             }
@@ -78,10 +79,7 @@ impl Finder<'_> {
             node.child_by_field_name(field)
                 .map(|node| Step::Bind(node, role))
         };
-        let leave = Some(Step::Leave(Scope {
-            start: self.function,
-            end: self.declared.len(),
-        }));
+        let leave = Some(self.leave());
         let variable = TokenRole::Variable;
         let steps = match node.kind() {
             // These declare names for the code after them, so they count even when out of view.
@@ -96,16 +94,17 @@ impl Finder<'_> {
             _ if !self.is_visible(node) => return Vec::new(),
             "identifier" => {
                 let name = self.name(node);
-                let declared = self.declared[self.function..].iter().rev();
+                let declared = self.declared[self.item..].iter().rev();
                 if let Some(&(_, role)) = declared.into_iter().find(|(known, _)| *known == name) {
                     self.found.push((node.byte_range(), role));
                 }
                 return Vec::new();
             }
-            "function_item" => {
-                self.function = self.declared.len();
+            "const_item" | "function_item" | "static_item" => {
+                self.item = self.declared.len();
                 vec![
                     bind("parameters", TokenRole::Parameter),
+                    read("value"),
                     read("body"),
                     leave,
                 ]
@@ -146,7 +145,7 @@ impl Finder<'_> {
                 ]
             }
             "macro_invocation" => return children(node).skip(1).map(Step::Read).collect(),
-            "token_tree" => return macro_names(node).map(Step::Read).collect(),
+            "token_tree" => return self.read_tokens(node),
             // The names in these are never locals. A shorthand field is colored as the field.
             "attribute_item"
             | "inner_attribute_item"
@@ -160,6 +159,50 @@ impl Finder<'_> {
             _ => return children(node).map(Step::Read).collect(),
         };
         steps.into_iter().flatten().collect()
+    }
+
+    /// What's left to do for a macro's tokens. Its input isn't parsed, so the tokens beside a name
+    /// are all that tell what it is. Only a closure's parameters are known to declare names.
+    fn read_tokens<'tree>(&mut self, tree: Node<'tree>) -> Vec<Step<'tree>> {
+        let mut cursor = tree.walk();
+        let tokens: Vec<_> = tree.children(&mut cursor).collect();
+        let kind = |index: usize| tokens.get(index).map_or("", Node::kind);
+        let mut in_parameters = false;
+        let mut steps = Vec::new();
+        for (index, &node) in tokens.iter().enumerate().skip(1) {
+            let (before, after) = (kind(index - 1), kind(index + 1));
+            match node.kind() {
+                "|" => {
+                    // After a value it's an "or". The grammar reads `move` here as a name.
+                    let before = tokens[index - 1];
+                    in_parameters =
+                        !in_parameters && (!before.is_named() || self.name(before) == b"move");
+                }
+                // Where a closure's body ends, if there was one.
+                "," | ";" if !in_parameters => steps.push(self.leave()),
+                "identifier" if before == "." => {
+                    let next = tokens.get(index + 1).and_then(|next| next.child(0));
+                    let called = after == "::" || next.is_some_and(|next| next.kind() == "(");
+                    let role = if called {
+                        TokenRole::Function
+                    } else {
+                        TokenRole::Property
+                    };
+                    self.found.push((node.byte_range(), role));
+                }
+                "identifier" if before == "::" || matches!(after, "::" | "!") => {}
+                "identifier" | "token_tree" if in_parameters => {
+                    steps.push(Step::Bind(node, TokenRole::Parameter));
+                }
+                "identifier" if after == ":" => {}
+                // Names an argument, as in `info!(order = order.id)`.
+                "identifier" if after == "=" && matches!(before, "(" | ",") => {}
+                "identifier" | "token_tree" => steps.push(Step::Read(node)),
+                _ => {}
+            }
+        }
+        steps.push(self.leave());
+        steps
     }
 
     fn bind<'tree>(&mut self, node: Node<'tree>, role: TokenRole) -> Vec<Step<'tree>> {
@@ -183,9 +226,10 @@ impl Finder<'_> {
                 Vec::new()
             }
             "parameter" => field("pattern").map(bind).into_iter().collect(),
+            // rust-analyzer calls these variables even in a parameter.
             "field_pattern" => field("pattern")
                 .or(field("name"))
-                .map(bind)
+                .map(|node| Step::Bind(node, TokenRole::Variable))
                 .into_iter()
                 .collect(),
             "box_pattern"
@@ -199,6 +243,7 @@ impl Finder<'_> {
             | "reference_pattern"
             | "slice_pattern"
             | "struct_pattern"
+            | "token_tree"
             | "tuple_pattern"
             | "tuple_struct_pattern" => {
                 let other = [field("type"), field("condition")];
@@ -209,6 +254,14 @@ impl Finder<'_> {
             }
             _ => Vec::new(),
         }
+    }
+
+    /// Ends the scope that starts here.
+    fn leave<'tree>(&self) -> Step<'tree> {
+        Step::Leave(Scope {
+            start: self.item,
+            end: self.declared.len(),
+        })
     }
 
     fn name(&self, node: Node<'_>) -> Vec<u8> {
@@ -227,29 +280,4 @@ fn children(node: Node<'_>) -> impl Iterator<Item = Node<'_>> {
     let mut cursor = node.walk();
     let children: Vec<_> = node.named_children(&mut cursor).collect();
     children.into_iter()
-}
-
-/// The names in a macro's tokens that could be locals, and the groups of tokens in it. A macro's
-/// input isn't parsed, so the tokens beside a name are all that tell it from a field, a method or
-/// a path.
-fn macro_names(tokens: Node<'_>) -> impl Iterator<Item = Node<'_>> {
-    let mut cursor = tokens.walk();
-    let all: Vec<_> = tokens.children(&mut cursor).collect();
-    let kind = |index: Option<usize>| {
-        index
-            .and_then(|index| all.get(index))
-            .map_or("", |node: &Node<'_>| node.kind())
-    };
-    let names: Vec<_> = (0..all.len())
-        .filter(|&index| match all[index].kind() {
-            "token_tree" => true,
-            "identifier" => {
-                !matches!(kind(index.checked_sub(1)), "." | "::")
-                    && !matches!(kind(Some(index + 1)), "::" | ":" | "!")
-            }
-            _ => false,
-        })
-        .map(|index| all[index])
-        .collect();
-    names.into_iter()
 }

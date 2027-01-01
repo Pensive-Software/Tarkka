@@ -425,6 +425,14 @@ fn rust_names_are_colored_by_the_declaration_in_scope() {
             "a:local b:param c:param d:param b:param c:param d:param a:local",
         ),
         ("fn f() { let a = 1; fn g() { a } a }", "a:local a:local"),
+        (
+            "fn f() { let a = 1; const B: u8 = a(); static C: u8 = a(); a }",
+            "a:local a:local",
+        ),
+        (
+            "fn f(S { x, y: z }: S, (a, _): T) { x + z + a }",
+            "x:field y:field z:local a:param x:local z:local a:param",
+        ),
         ("fn f() { let a = 1; 'a: loop { break 'a; } }", "a:local"),
     ] {
         assert_eq!(rust_names(source, 0..source.len()), names, "{source}");
@@ -433,7 +441,7 @@ fn rust_names_are_colored_by_the_declaration_in_scope() {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
-fn rust_fields_are_colored_in_shorthands_and_macros() {
+fn rust_names_are_colored_in_shorthands_and_macros() {
     for (source, names) in [
         (
             "struct S { x: u8 } fn f(s: S) { let S { x } = s; S { x }; S { x: x }; s.x; s.x() }",
@@ -442,6 +450,14 @@ fn rust_fields_are_colored_in_shorthands_and_macros() {
         (
             "fn f(a: S) { p!(\"{}\", a, a.x, a.x(), a.x::<u8>(), a::x, S { a: 1 }, [a]); }",
             "a:param a:param a:param x:field a:param a:param a:param",
+        ),
+        (
+            "fn f(a: S) { p!(a = a.x.y, a.x[0], a.x.await, NONE); }",
+            "a:param a:param x:field y:field a:param x:field a:param x:field",
+        ),
+        (
+            "fn f() { let a = 1; p!(g(|a, (b, _)| a + b, a), move |a: u8| a, a | b | a); }",
+            "a:local a:param b:param a:param b:param a:local a:param a:param a:local a:local",
         ),
     ] {
         assert_eq!(rust_names(source, 0..source.len()), names, "{source}");
