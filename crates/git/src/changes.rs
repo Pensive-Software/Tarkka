@@ -103,6 +103,14 @@ pub(crate) fn changes(
         for file in &mut uncommitted {
             let brought_in = brought_in.contains(&file.path);
             file.merged_in = in_progress.joining().filter(|_| brought_in);
+            // Git leaves a submodule's folder at its old commit, which staging it would put back.
+            // Until the user moves it to another, it has no lines that differ from HEAD.
+            let unmoved = file.index == Some(FileStatus::Deleted)
+                || file.index.is_some() && (file.added, file.removed) == (0, 0);
+            let at = cli.dir().join(&file.path);
+            if brought_in && unmoved && at.symlink_metadata().is_ok_and(|it| it.is_dir()) {
+                file.worktree = None;
+            }
         }
     }
     Ok(Changes {

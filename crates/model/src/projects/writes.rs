@@ -67,8 +67,8 @@ impl Projects {
 
     /// [`Self::set_staged`] for every uncommitted file but the ones that
     /// [stage by settling](Changes::stages_by_settling), one by one. Returns those still
-    /// conflicted when staging. Unstaging leaves out what the merge or the rebase brought in too,
-    /// which its commit needs.
+    /// conflicted when staging. Leaves out what's [held](FileChange::is_held) too, and when
+    /// unstaging, everything else that the merge or the rebase brought in.
     pub fn set_all_staged(
         &mut self,
         worktree: &Path,
@@ -80,7 +80,7 @@ impl Projects {
         };
         let files = changes.uncommitted.iter();
         let (stopped_on, others): (Vec<_>, Vec<_>) = files
-            .filter(|file| staged || file.merged_in.is_none())
+            .filter(|file| file.merged_in.is_none() || staged && !file.is_held())
             .partition(|file| changes.stages_by_settling(&file.path));
         let paths = |files: Vec<&FileChange>| files.iter().map(|it| it.path.clone()).collect();
         let others: Vec<_> = paths(others);

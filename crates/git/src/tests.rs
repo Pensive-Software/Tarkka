@@ -2760,6 +2760,42 @@ fn a_revert_and_its_undo_never_take_an_ignored_file_with_its_folder() {
     assert!(path.join("deps").is_file());
 }
 
+#[test]
+fn a_submodule_that_came_in_is_held() {
+    let repo = in_state(State::Clean);
+    let sub = |args: &[&str]| repo.run(&[&["-C", "sub"], args].concat());
+    repo.run(&["init", "-q", "sub"]);
+    sub(&["commit", "-q", "--allow-empty", "-m", "Old"]);
+    repo.run(&["add", "sub"]);
+    repo.run(&["commit", "-q", "-m", "Add it"]);
+    repo.run(&["switch", "-q", "-c", "other"]);
+    sub(&["commit", "-q", "--allow-empty", "-m", "New"]);
+    repo.write("f.txt", "other\n");
+    repo.run(&["commit", "-q", "-am", "Move it"]);
+    sub(&["reset", "-q", "--hard", "HEAD~1"]);
+    repo.run(&["switch", "-q", "main"]);
+    repo.write("f.txt", "moved on\n");
+    repo.run(&["commit", "-q", "-am", "Move on"]);
+    let stopped = repo.command().args(["merge", "other"]).output().unwrap();
+    assert!(!stopped.status.success(), "it didn't stop");
+    let changes = repo.changes();
+    let held = changes.file(Path::new("sub")).unwrap().is_held();
+    assert!(held, "{:?}", changes.uncommitted);
+
+    // Moved to a commit of the user's own, it can be staged.
+    sub(&["commit", "-q", "--allow-empty", "-m", "Theirs"]);
+    let changes = repo.changes();
+    let moved = changes.file(Path::new("sub")).unwrap();
+    assert_eq!(moved.staging(), Staging::Partly);
+
+    // Unstaged in a terminal, it's what the user has there that shows.
+    repo.run(&["reset", "-q", "--", "sub"]);
+    let changes = repo.changes();
+    let sub = changes.file(Path::new("sub")).unwrap();
+    assert_eq!(sub.staging(), Staging::Unstaged);
+    assert_eq!(sub.worktree, Some(FileStatus::Modified));
+}
+
 /// Git leaves a submodule's folder as it is through all of it.
 #[test]
 fn a_revert_that_adds_or_moves_a_submodule_is_undone() {
