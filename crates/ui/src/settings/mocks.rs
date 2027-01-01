@@ -230,6 +230,13 @@ pub(crate) fn mocks() -> Vec<Mock> {
                 cx,
             )
         }),
+        mock_window::mock("settings", "plugins_trusted", |w, cx| {
+            let trusted = format!(
+                "[plugins.soopy-java.trusted]\n{} = true\n",
+                plugins::SamplePlugins::FINGERPRINT
+            );
+            plugins(&trusted, w, cx)
+        }),
         mock_window::mock("settings", "long_project_name_notice", |w, cx| {
             window(
                 |view, cx| {

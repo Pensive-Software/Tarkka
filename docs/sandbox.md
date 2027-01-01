@@ -1,6 +1,6 @@
 # Sandboxes
 
-Tarkka runs every language server, and every plugin host, in a sandbox: it can read only the folders it's given, write only to folders of its own, and reach no network, but for rust-analyzer, which may reach the internet. The `sandbox` crate makes one.
+Tarkka runs every language server, and every plugin host, in a sandbox: it can read only the folders it's given, write only to folders of its own, and reach no network, but for rust-analyzer and a project's build, which may reach the internet. The `sandbox` crate makes one.
 
 A server starts only in a trusted repository, but trust is for a repository, not for each pull request in it. rust-analyzer runs a repository's build scripts and proc macros, and Cargo runs what its `rust-toolchain.toml` and `.cargo/config.toml` name. Opening a pull request for review runs whatever it changed them to. The sandbox is what keeps that code from reading the user's keys and tokens, changing their other files, or sending anything anywhere.
 
@@ -11,6 +11,7 @@ A server starts only in a trusted repository, but trust is for a repository, not
 | rust-analyzer | The worktree, its own install, the Rust toolchains in `RUSTUP_HOME`, and rustup's commands in `CARGO_HOME/bin` | The repository's Cargo home and temporary folder, and the worktree's target folder | The internet |
 | tsgo | The worktree and its own install | The repository's temporary folder | None |
 | A plugin host | Tarkka's executable, the plugin's folder and module, the worktree, and the folders lent to the plugin | The plugin's `/data` folder and its compiled modules | None |
+| A build a plugin runs | The JDKs on this machine and `~/.m2/repository` | A copy of the worktree, and the repository's Gradle home and temporary folder | The internet, and its own processes on this machine |
 
 Each server's folders of its own are in `language-servers/sandbox/<server>` in the cache folder: one in `repositories` for each repository, which its worktrees share, and for rust-analyzer one in `targets` for each worktree. A file beside each names what it's for, outside the folder so the sandbox can't change it, and once that's gone, as when a pull request's worktree is removed after review, the next server to start removes the folder. A worktree on a drive or share that isn't there for now, as when it's unplugged, keeps its folder on Windows. On Linux and macOS, where that can't be told from its being removed, the folder goes.
 
@@ -24,11 +25,15 @@ Its `Cargo.lock` is a copy in its target folder, which Cargo uses through `CARGO
 
 It may reach the internet, to download the crates a workspace needs into its registry, the first time and whenever a pull request adds one. So a pull request's code could send what's in the worktree somewhere, files Git ignores, such as a `.env`, included. It still can't read anything else of the user's.
 
+A plugin host never reaches the network. A trusted plugin with the `network` permission downloads files through Tarkka's own process instead, which downloads only plain HTTPS URLs, never from an address on this machine or its network, and without a proxy. See [plugins.md](plugins.md#downloading-files).
+
+A trusted plugin with the `build-tools` permission has Tarkka run the project's Gradle build, which is the project's own code, in a sandbox that isn't the plugin's. The build has no access to the worktree, only to a copy without the files Git ignores, and none to the user's Gradle home, so it can send no more anywhere than what's in the repository. Gradle's processes talk to each other over the loopback interface, so this sandbox alone may listen there. See [plugins.md](plugins.md#running-the-projects-build).
+
 When the system can't make a sandbox, the server doesn't start, and its notice says why. Nothing runs outside one.
 
 ## Windows
 
-A sandbox is an AppContainer. A process in one can open only what grants its container, a capability it holds, or every app package, as Program Files does. rust-analyzer's holds the capability to reach the internet, and the others hold none. None can reach the machine's own ports or the local network.
+A sandbox is an AppContainer. A process in one can open only what grants its container, a capability it holds, or every app package, as Program Files does. rust-analyzer's holds the capability to reach the internet, and a build's does too, and the others hold none. None can reach the machine's own ports or the local network.
 
 Tarkka grants each folder a sandbox needs to a capability named from that folder's path, so the sandboxes given one folder share the grant. Windows writes the grant onto every file under the folder, about a tenth of a millisecond for each file, the first time a sandbox needs it. A small repository takes moments, a toolchain about 7 seconds, and a repository of 270,000 files about 35. Meanwhile the title bar shows the server setting up its sandbox, with how far it's got. Windows doesn't say how far a grant has got, so Tarkka counts the folder's files first, keeping a random 256 of them, and checks how many of those have the grant every quarter of a second. Later starts see the grant is there and skip it, and files made later inherit it. A folder every app package may read already, such as a JDK in Program Files, where only an administrator could write a grant, isn't granted at all. `language-servers/sandbox/grants` lists the grants that finished, so one cut short, as when Tarkka closed while it ran, is done again. A folder only an administrator could grant that app packages can't read, as a JDK an installer unpacked elsewhere can be, isn't granted either, which Tarkka checks at each start before counting anything, and a plugin asking for it isn't lent it. Nor is a folder with no list of who may open it, a null DACL: anyone may open it but a sandbox, and giving it a list would shut everyone else out. A sandbox that needs to write to one doesn't start, and says how to give it a list.
 
@@ -56,9 +61,10 @@ Landlock keeps the process to its folders and the system's own, such as `/usr` a
 
 ## Not done yet
 
+- A pull request's build can change its repository's Gradle home, as it can the Cargo home below.
 - A pull request's build script can change its repository's Cargo home, such as by adding a `rustc-wrapper` to its `config.toml`, and that stays for the repository's later worktrees, the user's own checkout included, though not for other repositories. A Cargo home for each worktree would end that, at the cost of downloading every crate again for each pull request.
 - On Linux and macOS, a process that leaves its process group, as `setsid` does, isn't stopped with its server. It stays in the sandbox. Refusing `setsid` would also refuse rust-analyzer, which starts `cargo check` in a group of its own.
-- On Linux and macOS, rust-analyzer can reach the machine's own ports and the local network, which on Windows it can't. Landlock can keep it to ports such as 443 from Linux 6.7.
+- On Linux and macOS, rust-analyzer and a project's build can reach the machine's own ports and the local network, which on Windows it can't. Landlock can keep it to ports such as 443 from Linux 6.7.
 - On Linux, Landlock can't keep a process from changing the permissions, owner or times of files it can't write, such as making `~/.ssh` readable by every user. A mount namespace with the rest read-only would.
 - On macOS, a build script that keeps replacing one of its folders with a link, as it can, could win a race with Tarkka's check before it writes there or makes a link there, leading the write, or the removal of what's in the way, to wherever the link leads. Doing these through an open handle to the folder's parent would end that.
 - On Linux, rust-analyzer doesn't start for a worktree under a folder whose Cargo settings may hold a secret. A mount namespace could hide them, but Ubuntu keeps apps from making one.

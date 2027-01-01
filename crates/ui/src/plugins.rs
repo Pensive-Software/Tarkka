@@ -14,7 +14,7 @@ use futures::{StreamExt as _, channel::mpsc};
 use gpui::{App, BorrowAppContext as _, Entity, Global, Task};
 use model::{
     FoldersOff, LanguageServerBackend, Notice, Notices, Origin, PluginChoices, PluginSource,
-    PluginSummary, Projects, ServerProvider, Severity,
+    PluginSummary, Projects, ServerProvider, Severity, Trusted,
 };
 use pages::Pages;
 use settings::{Category, Scope, Settings};
@@ -48,6 +48,8 @@ struct Plugins {
     started: bool,
     /// Which kinds of folder the backend was last told are off.
     told: Option<FoldersOff>,
+    /// Which plugins the backend was last told are trusted.
+    told_trusted: Option<Trusted>,
     /// What the plugins were last found with.
     found_with: PluginChoices,
     finding: bool,
@@ -86,6 +88,7 @@ pub fn declare_settings(backend: Arc<dyn LanguageServerBackend>, cx: &mut App) {
         pages,
         started: false,
         told: None,
+        told_trusted: None,
         found_with: PluginChoices::default(),
         finding: false,
         find_again: false,
@@ -138,15 +141,21 @@ pub fn start_plugins(cx: &mut App) {
     .detach();
 }
 
-/// Tells the backend which kinds of folder are off, and finds the plugins again when others are
-/// wanted.
+/// Tells the backend which kinds of folder are off and which plugins are trusted, and finds the
+/// plugins again when others are wanted.
 fn apply_everywhere(cx: &mut App) {
     let plugins = cx.global::<Plugins>();
     let off = plugins.pages.folders_off(cx);
+    let trusted = plugins.pages.trusted(cx);
     let wanted = plugins.pages.plugin_choices(cx);
     if plugins.told.as_ref() != Some(&off) {
         plugins.backend.set_plugin_folders_off(off.clone());
         cx.global_mut::<Plugins>().told = Some(off);
+    }
+    let plugins = cx.global_mut::<Plugins>();
+    if plugins.told_trusted.as_ref() != Some(&trusted) {
+        plugins.backend.set_plugin_trusted(trusted.clone());
+        plugins.told_trusted = Some(trusted);
     }
     if cx.global::<Plugins>().found_with != wanted {
         refresh_plugins(cx);

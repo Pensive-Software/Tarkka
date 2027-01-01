@@ -31,11 +31,15 @@ use std::{
 };
 
 use anyhow::{Context as _, Result, anyhow, bail};
-use plugin_protocol::{Call, FileError, LogLevel, calls, decode, encode, host};
+use plugin_protocol::{
+    BuildError, Call, DownloadError, FileError, LogLevel, calls, decode, encode, host,
+};
 use sandbox::{Child, Policy};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::{
+    download::Downloads,
+    gradle::{Builds, Mirror},
     language::Shared,
     wasm::{self, Sandbox, THREAD_STACK},
 };
@@ -52,6 +56,9 @@ const MAX_PART: usize = 256 << 20;
 /// The largest file a plugin's server is given, well within [`MAX_PART`] with the rest of its
 /// call.
 pub(crate) const MAX_TEXT: usize = MAX_PART / 2;
+/// The most a plugin downloads in one call, well within [`MAX_PART`] with how the reply is
+/// written.
+const MAX_DOWNLOADED: u64 = MAX_PART as u64 / 4 * 3;
 /// How long a host's output has to end after its process does, before Tarkka stops waiting for
 /// it, as another program may hold its pipe open.
 const OUTPUT_ENDS: Duration = Duration::from_secs(1);
@@ -84,6 +91,9 @@ enum ToHost {
     Call,
     /// Tarkka's answer to the plugin's request `id`.
     HostReply { id: u64 },
+    /// Copy a worktree for its builds, rather than start a plugin. The first frame, and the only
+    /// one, which a [`FromHost::Reply`] answers.
+    Mirror(Mirror),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -241,8 +251,16 @@ pub fn run_host() -> i32 {
         .name("plugin host".into())
         .stack_size(THREAD_STACK)
         .spawn(move || {
-            let Ok((ToHost::Launch(launch), _)) = received.recv() else {
-                fail("Tarkka didn't say which plugin to start".into());
+            let launch = match received.recv() {
+                Ok((ToHost::Launch(launch), _)) => launch,
+                Ok((ToHost::Mirror(mirror), _)) => {
+                    if let Err(error) = mirror.copy() {
+                        fail(format!("{error:#}"));
+                    }
+                    write_frame(&mut *lock(&output), &FromHost::Reply, &[]).ok();
+                    std::process::exit(0)
+                }
+                _ => fail("Tarkka didn't say which plugin to start".into()),
             };
             let mut instance = match wasm::instantiate(
                 &launch.module,
@@ -298,6 +316,10 @@ pub(crate) struct Start<'a> {
     pub failed: Box<dyn Fn(String) + Send + Sync>,
     /// Stops the host if whoever waits for it stops waiting.
     pub abandoned: Abandon,
+    /// Whether it may download files, and how.
+    pub downloads: Downloads,
+    /// Whether it may run the worktree's build, and how.
+    pub builds: Builds,
 }
 
 /// Lets whoever waits for a plugin to start stop its host, should they stop waiting, as a plugin
@@ -377,6 +399,11 @@ struct Process {
 }
 
 impl Process {
+    /// Whether Tarkka stopped it or it failed, so nothing it asked for is wanted any more.
+    fn is_over(&self) -> bool {
+        self.stopping.load(Ordering::Acquire) || lock(&self.failure).is_some()
+    }
+
     /// Records that the host ended for `reason`, and says so, unless Tarkka stopped it or it was
     /// said already.
     fn ended(&self, reason: String) {
@@ -486,6 +513,8 @@ pub(crate) fn start(mut start: Start<'_>) -> Result<Started> {
     };
     let reader = Reader {
         name: start.name.to_owned(),
+        downloads: start.downloads,
+        builds: start.builds,
         language: start.language,
         input: input.clone(),
         process: process.clone(),
@@ -525,6 +554,7 @@ fn policy(start: &Start<'_>) -> Policy {
         write: start.compiled.iter().cloned().collect(),
         state: start.sandbox_state.clone(),
         network: false,
+        listen: false,
     };
     for mount in &start.sandbox.mounts {
         let paths = if mount.writable {
@@ -535,6 +565,27 @@ fn policy(start: &Start<'_>) -> Policy {
         paths.push(mount.host.clone());
     }
     policy
+}
+
+/// Has a host, in the sandbox `policy` describes, copy a worktree as `mirror` says.
+pub(crate) fn mirror(host: &HostCommand, policy: Policy, mirror: Mirror) -> Result<()> {
+    let mut command = sandbox::Command::new(&host.program, policy);
+    command.args(&host.args).stderr(sandbox::Stderr::Inherit);
+    for (key, value) in &host.env {
+        command.env(key, value);
+    }
+    let mut child = command.spawn()?;
+    let (Some(mut input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
+        bail!("the process has no input or output");
+    };
+    let mut output = BufReader::new(output);
+    skip_preamble(&mut output)?;
+    write_frame(&mut input, &ToHost::Mirror(mirror), &[])?;
+    match read_frame(&mut output)? {
+        (FromHost::Reply, _) => Ok(()),
+        (FromHost::Failed(reason), _) => bail!(reason),
+        _ => bail!("the process answered something else"),
+    }
 }
 
 /// Reads past whatever the host printed before [`MAGIC`].
@@ -556,6 +607,8 @@ fn skip_preamble(output: &mut impl Read) -> Result<()> {
 /// Reads what a host writes, answering the plugin's requests, until it ends.
 struct Reader {
     name: String,
+    downloads: Downloads,
+    builds: Builds,
     language: Option<Arc<Shared>>,
     input: Frames,
     process: Arc<Process>,
@@ -573,6 +626,15 @@ impl Reader {
                 }
                 Ok((FromHost::HostCall { id }, request)) => {
                     let answer = match decode::<host::Request>(&request) {
+                        // Downloads take a while, and the plugin's other calls go on meanwhile.
+                        Ok(host::Request::Download(call)) => {
+                            self.download(id, call.urls);
+                            continue;
+                        }
+                        Ok(host::Request::RunGradle(call)) => {
+                            self.build(id, call);
+                            continue;
+                        }
                         Ok(request) => request.answer(&mut HostCalls { reader: &self }),
                         Err(error) => {
                             break format!("it asked for something Tarkka couldn't read: {error}");
@@ -593,6 +655,55 @@ impl Reader {
         self.process.ended(reason);
         // Ends a call waiting on it.
         self.replies.send(None).ok();
+    }
+
+    /// Answers host call `id` once the build `call` asks for ends, on a thread of its own, giving
+    /// up once the host stops or fails.
+    fn build(&self, id: u64, call: host::RunGradle) {
+        let (builds, input, process) = (
+            self.builds.clone(),
+            self.input.clone(),
+            self.process.clone(),
+        );
+        let spawned = thread::Builder::new()
+            .name(format!("{} plugin build", self.name))
+            .spawn(move || {
+                let built = builds.run(call, &|| process.is_over());
+                input.send((ToHost::HostReply { id }, encode(&built))).ok();
+            });
+        if let Err(error) = spawned {
+            let failed: Result<(), BuildError> = Err(BuildError::Failed(format!(
+                "Tarkka couldn't start it: {error}"
+            )));
+            self.input
+                .send((ToHost::HostReply { id }, encode(&failed)))
+                .ok();
+        }
+    }
+
+    /// Answers host call `id` with the bytes at `urls`, once they're downloaded, on a thread of
+    /// its own, giving up once the host stops or fails.
+    fn download(&self, id: u64, urls: Vec<String>) {
+        let count = urls.len();
+        let (downloads, input, process) = (
+            self.downloads.clone(),
+            self.input.clone(),
+            self.process.clone(),
+        );
+        let spawned = thread::Builder::new()
+            .name(format!("{} plugin downloads", self.name))
+            .spawn(move || {
+                let files = downloads.download(&urls, MAX_DOWNLOADED, &|| process.is_over());
+                input.send((ToHost::HostReply { id }, encode(&files))).ok();
+            });
+        if let Err(error) = spawned {
+            let failed =
+                DownloadError::Failed(format!("Tarkka couldn't start downloading: {error}"));
+            let files: Vec<Result<Vec<u8>, DownloadError>> = vec![Err(failed); count];
+            self.input
+                .send((ToHost::HostReply { id }, encode(&files)))
+                .ok();
+        }
     }
 }
 
@@ -650,6 +761,18 @@ impl host::Handler for HostCalls<'_> {
 
     fn read_files(&mut self, call: host::ReadFiles) -> Vec<Result<Vec<u8>, FileError>> {
         vec![Err(FileError::Refused); call.paths.len()]
+    }
+
+    // Answered on a thread of its own, by `Reader::download`.
+
+    fn download(&mut self, call: host::Download) -> Vec<Result<Vec<u8>, DownloadError>> {
+        vec![Err(DownloadError::Failed("it wasn't downloaded".into())); call.urls.len()]
+    }
+
+    // Nor by this, but by `Reader::build`.
+
+    fn run_gradle(&mut self, _: host::RunGradle) -> Result<(), BuildError> {
+        Err(BuildError::NotAllowed)
     }
 }
 

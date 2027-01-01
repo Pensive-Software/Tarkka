@@ -1,0 +1,4 @@
+Premain-Class: tarkka.sandbox.Agent
+Can-Retransform-Classes: true
+Can-Redefine-Classes: true
+Boot-Class-Path: sandbox-agent.jar

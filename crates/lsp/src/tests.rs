@@ -196,7 +196,7 @@ fn a_folder_is_removed_once_what_it_is_for_is_gone() {
     ] {
         std::fs::create_dir_all(targets.join(target).join("debug")).unwrap();
         if let Some(worktree) = worktree {
-            let record = targets.join(format!("{target}.{}", policy::RECORD));
+            let record = targets.join(format!("{target}.{}", sandbox::folders::RECORD));
             std::fs::write(record, worktree.to_str().unwrap()).unwrap();
         }
     }
@@ -206,7 +206,7 @@ fn a_folder_is_removed_once_what_it_is_for_is_gone() {
     std::fs::create_dir_all(&old).unwrap();
     let gone = folder.path().join("gone too");
     std::fs::write(old.join("worktree"), gone.to_str().unwrap()).unwrap();
-    policy::prune(&targets);
+    sandbox::folders::prune(&targets);
     let mut left: Vec<_> = std::fs::read_dir(&targets)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
@@ -228,9 +228,9 @@ fn a_folder_is_kept_while_the_drive_it_is_for_is_not_there() {
         .rev()
         .find(|letter| !Path::new(&format!("{letter}:\\")).exists())
         .unwrap();
-    let record = targets.join(format!("away.{}", policy::RECORD));
+    let record = targets.join(format!("away.{}", sandbox::folders::RECORD));
     std::fs::write(&record, format!("{letter}:\\worktree")).unwrap();
-    policy::prune(&targets);
+    sandbox::folders::prune(&targets);
     assert!(targets.join("away").exists());
 }
 
@@ -1023,6 +1023,7 @@ fn source(folder: &Path) -> Plugins {
         host: test_host(),
         // Nothing answers there.
         server: "http://127.0.0.1:9".into(),
+        files: std::sync::Arc::new(|_| Ok(Vec::new())),
     }
 }
 

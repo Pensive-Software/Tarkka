@@ -101,6 +101,20 @@ pub fn read_files(paths: Vec<String>) -> Vec<Result<Vec<u8>, crate::FileError>> 
     call(host::ReadFiles { paths })
 }
 
+/// The bytes at each of `urls`, in order, for a plugin with the `network` permission.
+pub fn download(urls: Vec<String>) -> Vec<Result<Vec<u8>, crate::DownloadError>> {
+    call(host::Download { urls })
+}
+
+/// Runs the worktree's Gradle wrapper, for a plugin with the `build-tools` permission, as
+/// [`host::RunGradle`] says.
+pub fn run_gradle(
+    files: Vec<crate::BuildFile>,
+    args: Vec<String>,
+) -> Result<(), crate::BuildError> {
+    call(host::RunGradle { files, args })
+}
+
 /// Shows `title` in Tarkka's title bar as work going on, such as indexing, until [`Progress`]
 /// is dropped.
 pub fn progress(title: impl Into<String>) -> Progress {

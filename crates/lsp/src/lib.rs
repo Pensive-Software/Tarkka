@@ -30,7 +30,7 @@ use futures::{FutureExt, channel::oneshot, future};
 use model::{
     FoldersOff, LanguageGroup, LanguageServerBackend, Notice, Origin, PluginChoices, PluginSource,
     PluginSummary, ProgressSender, ServerOptions, ServerProvider, SetupProgress, Severity, Started,
-    Starting,
+    Starting, Trusted,
 };
 pub use plugin::{
     HOST_FLAG as PLUGIN_HOST_FLAG, HostCommand as PluginHost, run_host as run_plugin_host,
@@ -42,7 +42,7 @@ use servers::{ServerCommand, ServerKind};
 use session::Session;
 
 /// Where plugins come from.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Plugins {
     /// The folder the user installs them in.
     pub folder: PathBuf,
@@ -50,6 +50,16 @@ pub struct Plugins {
     pub host: PluginHost,
     /// The URL of the server those that come with Tarkka are downloaded from.
     pub server: String,
+    /// Lists a worktree's files, those Git ignores left out, for a plugin that runs its build.
+    pub files: plugin::ListFiles,
+}
+
+impl std::fmt::Debug for Plugins {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Plugins")
+            .field("folder", &self.folder)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Default)]
@@ -91,6 +101,7 @@ impl LanguageServers {
     fn with_plugins_and_pins(mut self, source: Plugins, pins: Vec<Pin>) -> Self {
         let mut servers = PluginServers::default();
         servers.set_host(source.host.clone());
+        servers.set_files(source.files.clone());
         self.found = RwLock::new(Found {
             servers,
             local_copies: Vec::new(),
@@ -306,6 +317,8 @@ impl LanguageServerBackend for LanguageServers {
             has_local_copy: false,
             servers: vec![kind.program().into()],
             folders: Vec::new(),
+            permissions: Vec::new(),
+            fingerprint: String::new(),
         });
         let mut plugins: Vec<_> = own.collect();
         for pin in &self.pins {
@@ -318,6 +331,8 @@ impl LanguageServerBackend for LanguageServers {
                 has_local_copy: false,
                 servers: Vec::new(),
                 folders: Vec::new(),
+                permissions: Vec::new(),
+                fingerprint: String::new(),
             });
             plugin.has_local_copy = local_copies.contains(&pin.id);
             plugins.push(plugin);
@@ -391,6 +406,12 @@ impl LanguageServerBackend for LanguageServers {
         (self.found.write().unwrap_or_else(PoisonError::into_inner))
             .servers
             .set_folders_off(&off);
+    }
+
+    fn set_plugin_trusted(&self, trusted: Trusted) {
+        (self.found.write().unwrap_or_else(PoisonError::into_inner))
+            .servers
+            .set_trusted(trusted);
     }
 }
 

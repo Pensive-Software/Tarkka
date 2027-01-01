@@ -81,9 +81,9 @@ pub use language::{Comment, LanguageHint, TokenRole, TokenSpan, highlight};
 pub use language_server::{
     Definition, Diagnostic, DiagnosticSeverity, FileEvent, FoldersOff, Hover, InlayHint,
     InlayHintKind, LanguageGroup, LanguageServerBackend, LanguageSession, PluginChoices,
-    PluginFolder, PluginSource, PluginSummary, ProgressSender, ProgressUpdate, Reply, ServerOption,
-    ServerOptions, ServerProgress, ServerProvider, SessionFile, SetupProgress, Stamped, Started,
-    Starting,
+    PluginFolder, PluginPermission, PluginSource, PluginSummary, ProgressSender, ProgressUpdate,
+    Reply, ServerOption, ServerOptions, ServerProgress, ServerProvider, SessionFile, SetupProgress,
+    Stamped, Started, Starting, Trusted,
 };
 pub use live_pull_request::{
     Asked, Changing, DraftReply, DraftReview, EarlierTextArrived, KnownPullRequest,

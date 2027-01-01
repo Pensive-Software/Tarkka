@@ -15,6 +15,11 @@ pub(crate) fn modules(cache: &Path, key: &str) -> PathBuf {
     cache.join("plugins").join("modules").join(key)
 }
 
+/// The builds run for the plugin whose key is `key`, which they may change what's in.
+pub(crate) fn builds(cache: &Path, key: &str) -> PathBuf {
+    cache.join("plugins").join("builds").join(key)
+}
+
 /// Holds each plugin the user installed as a zip, unpacked in a folder named by its hash.
 pub(crate) fn unpacked(cache: &Path) -> PathBuf {
     cache.join("plugins").join("unpacked")

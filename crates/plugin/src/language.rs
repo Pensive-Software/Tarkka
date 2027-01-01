@@ -10,17 +10,21 @@
 //! - `/data`, a folder of its own in the cache folder, which it can write, for indexes it keeps
 //!   between runs. Its servers in every worktree share it.
 //!
+//! With the `build-tools` permission, it also sees two folders in `/build`, read-only, with what
+//! the worktree's builds made, as [`plugin_protocol::build_folder`] says.
+//!
 //! And, read-only, the folders of each kind its manifest asks for that [`Places::find`] finds,
 //! unless the user turned the kind off.
 
 use std::{
     collections::{BTreeSet, HashMap, VecDeque},
+    fmt::Debug,
     fs,
     num::NonZeroUsize,
     ops::Range,
     path::{Component as PathComponent, Path, PathBuf},
     sync::{
-        Arc, Mutex, MutexGuard, PoisonError,
+        Arc, Mutex, MutexGuard, OnceLock, PoisonError,
         atomic::{AtomicBool, Ordering},
         mpsc as std_mpsc,
     },
@@ -35,16 +39,19 @@ use futures::{
 };
 use model::{
     Definition, Diagnostic, DiagnosticSeverity, FileEvent, FoldersOff, Hover, InlayHint,
-    InlayHintKind, LanguageGroup, LanguageSession, PluginFolder, PluginSource, PluginSummary,
-    ProgressSender, ProgressUpdate, Reply, ServerOption, ServerOptions, ServerProgress,
-    ServerProvider, SessionFile, SetupProgress, Stamped, Started, Starting, TokenRole, TokenSpan,
+    InlayHintKind, LanguageGroup, LanguageSession, PluginFolder, PluginPermission, PluginSource,
+    PluginSummary, ProgressSender, ProgressUpdate, Reply, ServerOption, ServerOptions,
+    ServerProgress, ServerProvider, SessionFile, SetupProgress, Stamped, Started, Starting,
+    TokenRole, TokenSpan, Trusted,
 };
 use plugin_protocol::{self as protocol, DocumentId, ServerId, calls, host};
 use text::{Rope, TextSnapshot};
 
 use crate::{
-    FolderKind, FolderRequest, LanguageServer, Plugin, cache,
+    FolderKind, FolderRequest, LanguageServer, PermissionKind, Plugin, cache,
+    download::{Downloads, Fetch, Https},
     folders::Places,
+    gradle::{Builds, Gradle, ListFiles},
     process::{self, HostCommand, Instance, Stop},
     wasm::{Mount, Sandbox},
     watch::{self, Watch},
@@ -56,7 +63,7 @@ pub(crate) const PLUGIN_PROGRESS: &str = "plugin:";
 const VERSIONS_KEPT: usize = 8;
 
 /// The language servers of the plugins installed.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct PluginServers {
     plugins: Vec<Arc<Plugin>>,
     servers: Vec<PluginServer>,
@@ -67,6 +74,22 @@ pub struct PluginServers {
     folders_off: Option<BTreeSet<(String, FolderKind)>>,
     /// Where folders are looked for, when not this machine's own places.
     places: Option<Places>,
+    /// The plugins the user trusts, by ID and fingerprint, once Settings has said. Until then
+    /// only those bundled with Tarkka have the permissions they ask for.
+    trusted: Option<Trusted>,
+    /// What downloads files for plugins, made once one is first started.
+    fetch: OnceLock<Arc<dyn Fetch>>,
+    /// Lists a worktree's files, without which no build runs.
+    files: Option<ListFiles>,
+}
+
+impl Debug for PluginServers {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PluginServers")
+            .field("plugins", &self.plugins)
+            .field("servers", &self.servers)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -79,6 +102,12 @@ impl PluginServers {
     /// Starts each server's process with `host`, which no server can start without.
     pub fn set_host(&mut self, host: HostCommand) {
         self.host = Some(host);
+    }
+
+    /// Lists a worktree's files with `files`, to run its build on a copy of them. Without it, no
+    /// plugin can run one.
+    pub fn set_files(&mut self, files: ListFiles) {
+        self.files = Some(files);
     }
 
     /// Offers the servers of `plugins`, instead of any it did, except those whose ID is taken, as
@@ -176,6 +205,14 @@ impl PluginServers {
                                 .collect(),
                         })
                         .collect(),
+                    permissions: (manifest.permissions.iter())
+                        .map(|permission| PluginPermission {
+                            kind: permission.kind.key().to_owned(),
+                            label: permission.kind.label().to_owned(),
+                            why: permission.why.clone(),
+                        })
+                        .collect(),
+                    fingerprint: plugin.fingerprint.clone(),
                 }
             })
             .collect()
@@ -192,6 +229,47 @@ impl PluginServers {
                 })
                 .collect(),
         );
+    }
+
+    /// Grants the permissions they ask for to the plugins `trusted` names, by ID and
+    /// fingerprint, for servers that start from now on.
+    pub fn set_trusted(&mut self, trusted: Trusted) {
+        self.trusted = Some(trusted);
+    }
+
+    /// Downloads files for plugins with `fetch`, rather than over HTTPS, as tests do.
+    #[cfg(test)]
+    pub(crate) fn set_fetch(&mut self, fetch: Arc<dyn Fetch>) {
+        self.fetch = OnceLock::from(fetch);
+    }
+
+    /// Each permission `plugin` asks for, and why it's withheld, if it is, in whole sentences
+    /// the server shows the user as they are.
+    fn permissions(&self, plugin: &Plugin) -> Vec<(PermissionKind, Option<String>)> {
+        let name = &plugin.manifest.name;
+        let key = (plugin.manifest.id.clone(), plugin.fingerprint.clone());
+        let withheld = |kind: PermissionKind| {
+            let label = kind.label();
+            let does = label[..1].to_lowercase() + &label[1..];
+            match &self.trusted {
+                _ if plugin.bundled => None,
+                Some(trusted) if trusted.contains(&key) => None,
+                Some(_) => Some(format!(
+                    "{name} may not {does}, as Tarkka doesn't trust it. To trust it, turn on \
+                     Trusted on its page in Settings > Plugins. Its servers that start after \
+                     that may."
+                )),
+                // Settings says once it has found the plugins, which can take a moment as Tarkka
+                // starts.
+                None => Some(format!(
+                    "{name} may not {does} yet, as Tarkka hadn't read whether you trust it when \
+                     this server started. Its servers that start from now on will know."
+                )),
+            }
+        };
+        (plugin.manifest.permissions.iter())
+            .map(|permission| (permission.kind, withheld(permission.kind)))
+            .collect()
     }
 
     fn places(&self) -> Places {
@@ -240,6 +318,16 @@ impl PluginServers {
             None => (Vec::new(), Vec::new()),
         };
         let places = self.places();
+        let permissions = self.permissions(&found.plugin);
+        let granted = |wanted: PermissionKind| {
+            (permissions.iter()).any(|(kind, withheld)| *kind == wanted && withheld.is_none())
+        };
+        let network = granted(PermissionKind::Network);
+        let files = (self.files.clone()).filter(|_| granted(PermissionKind::BuildTools));
+        let fetch = (self.fetch)
+            .get_or_init(|| Arc::new(Https::default()))
+            .clone();
+        let downloads = Downloads::new(network, fetch);
         let options: Vec<_> = options
             .iter()
             .map(|(key, value)| protocol::OptionValue {
@@ -255,9 +343,13 @@ impl PluginServers {
             .name(format!("{name} plugin"))
             .spawn(move || {
                 let lent = lend(&places, &folders_on, &folders_off);
+                let builds = files.map(|files| (files, places));
                 let asked = Asked {
                     lent,
                     options,
+                    permissions,
+                    downloads,
+                    builds,
                     progress,
                     abandoned: abandoned.clone(),
                 };
@@ -295,6 +387,12 @@ struct Asked {
     /// The folders lent to it.
     lent: Lent,
     options: Vec<protocol::OptionValue>,
+    /// Each permission its plugin asks for, and why it's withheld, if it is.
+    permissions: Vec<(PermissionKind, Option<String>)>,
+    /// Whether it may download files, and how.
+    downloads: Downloads,
+    /// What running its worktree's build needs, if it may.
+    builds: Option<(ListFiles, Places)>,
     /// Where the work it reports goes.
     progress: ProgressSender,
     /// Stops it if nothing waits for it any more.
@@ -316,6 +414,9 @@ fn start(
     let Asked {
         mut lent,
         options,
+        permissions,
+        downloads,
+        builds,
         progress,
         abandoned,
     } = asked;
@@ -343,6 +444,19 @@ fn start(
         });
     }
     mounts.extend(lent.mounts);
+    let gradle = match (builds, cache) {
+        (Some((files, places)), Some(cache)) => Some(Gradle::new(
+            worktree,
+            &cache::builds(cache, &plugin.key()),
+            plugin.key(),
+            host.clone(),
+            places,
+            cache::sandbox(&cache::servers(cache)),
+            files,
+        )?),
+        _ => None,
+    };
+    mounts.extend(gradle.iter().flat_map(Gradle::mounts));
     let (stopped, stopped_receiver) = oneshot::channel();
     let shared = Arc::new(Shared {
         running: AtomicBool::new(true),
@@ -372,6 +486,8 @@ fn start(
             failed.send(Message::Failed(reason)).ok();
         }),
         abandoned,
+        downloads,
+        builds: Builds(gradle.map(|gradle| Arc::new(gradle) as _)),
     })
     .with_context(|| format!("Couldn't start {}", server.name))?;
     if let Some(needed) =
@@ -389,6 +505,12 @@ fn start(
         threads: u32::try_from(threads).unwrap_or(u32::MAX),
         folders: lent.folders,
         folders_off: lent.off,
+        permissions: (permissions.into_iter())
+            .map(|(kind, withheld)| protocol::AskedPermission {
+                kind: kind.key().to_owned(),
+                withheld,
+            })
+            .collect(),
     });
     let id = match started {
         Ok(Ok(id)) => id,

@@ -31,14 +31,16 @@ pub(crate) fn std_command(
 ) -> io::Result<(process::Command, PipeWriter, PipeReader)> {
     let (stdin, stdin_writer) = io::pipe()?;
     let (stdout_reader, stdout) = io::pipe()?;
+    let stderr = match command.stderr {
+        Stderr::Null => Stdio::null(),
+        Stderr::Inherit => Stdio::inherit(),
+        Stderr::Output => Stdio::from(stdout.try_clone()?),
+    };
     let mut std = process::Command::new(program);
     std.args(args)
         .stdin(Stdio::from(stdin))
         .stdout(Stdio::from(stdout))
-        .stderr(match command.stderr {
-            Stderr::Null => Stdio::null(),
-            Stderr::Inherit => Stdio::inherit(),
-        })
+        .stderr(stderr)
         .process_group(0);
     std.env_clear().envs(command.environment());
     if let Some(dir) = &command.current_dir {

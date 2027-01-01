@@ -656,6 +656,7 @@ pub(crate) fn spawn(
     let stderr = match command.stderr {
         Stderr::Inherit => own_stderr().map_or_else(null_device, Ok)?,
         Stderr::Null => null_device()?,
+        Stderr::Output => stdout.try_clone()?.into(),
     };
     let (stdin, stdout): (OwnedHandle, OwnedHandle) = (stdin.into(), stdout.into());
     let job = job()?;

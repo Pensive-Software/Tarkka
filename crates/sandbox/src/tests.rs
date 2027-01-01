@@ -29,6 +29,17 @@ fn probe() {
                 std::time::Duration::from_secs(3),
             )
             .is_ok(),
+            // Takes a connection from itself, as two programs of one build would.
+            "listen" => TcpListener::bind(target).is_ok_and(|listener| {
+                let address = listener.local_addr().unwrap();
+                let timeout = std::time::Duration::from_secs(3);
+                std::net::TcpStream::connect_timeout(&address, timeout).is_ok()
+                    && listener.accept().is_ok()
+            }),
+            "complain" => {
+                eprintln!("probe: complained of {target}");
+                true
+            }
             "env" => std::env::var_os(target).is_some(),
             "lookup" => std::net::ToSocketAddrs::to_socket_addrs(target).is_ok(),
             #[cfg(unix)]
@@ -121,6 +132,7 @@ fn a_sandboxed_program_reaches_only_what_it_is_given() {
         write: vec![writable.clone()],
         state: Some(root.path().join("state")),
         network: false,
+        listen: false,
     };
     let steps = [
         step("read", &readable.join("file.txt")),
@@ -329,6 +341,45 @@ fn a_killed_program_ends() {
 }
 
 #[test]
+fn a_sandboxed_program_that_may_listen_takes_connections_from_this_machine() {
+    let policy = Policy {
+        name: "tarkka-sandbox-test".into(),
+        network: true,
+        listen: true,
+        ..Policy::default()
+    };
+    let steps = ["listen 127.0.0.1:0".to_owned()];
+    assert_eq!(run_probe(policy, &steps), ["listen worked"]);
+}
+
+#[test]
+fn a_sandboxed_programs_errors_can_come_with_its_output() {
+    let mut command = Command::new(
+        std::env::current_exe().unwrap(),
+        Policy {
+            name: "tarkka-sandbox-test".into(),
+            ..Policy::default()
+        },
+    );
+    command
+        .args(["tests::probe", "--exact", "--nocapture", "--test-threads=1"])
+        .stderr(Stderr::Output)
+        .env(PROBE, "complain it");
+    let mut child = command.spawn().unwrap();
+    let mut output = String::new();
+    (child.stdout.take().unwrap())
+        .read_to_string(&mut output)
+        .unwrap();
+    assert!(child.wait().unwrap().success());
+    let at = |line: &str| {
+        output
+            .find(line)
+            .unwrap_or_else(|| panic!("no {line} in {output}"))
+    };
+    assert!(at("probe: complained of it") < at("probe: complain worked"));
+}
+
+#[test]
 fn a_program_that_isnt_there_fails_to_start() {
     let missing = std::env::temp_dir().join("tarkka-no-such-program");
     let command = Command::new(&missing, Policy::default());
@@ -448,6 +499,7 @@ fn a_folder_every_app_container_may_read_is_lent_without_setting_it_up() {
         write: Vec::new(),
         state: Some(root.path().join("state")),
         network: false,
+        listen: false,
     };
     let steps = [step("read", &etc.join("hosts"))];
     // The first start grants the probe's own executable, which every start is lent.
@@ -499,6 +551,7 @@ fn a_folder_anyone_may_open_is_left_as_it_is() {
         write: Vec::new(),
         state: Some(root.path().join("state")),
         network: false,
+        listen: false,
     };
     let mut command = Command::new(std::env::current_exe().unwrap(), read);
     command.args(["tests::probe", "--exact"]);
@@ -511,6 +564,7 @@ fn a_folder_anyone_may_open_is_left_as_it_is() {
         write: vec![open.clone()],
         state: Some(root.path().join("state")),
         network: false,
+        listen: false,
     };
     assert!(
         Command::new(std::env::current_exe().unwrap(), write)
@@ -537,6 +591,7 @@ fn a_file_placed_in_a_lent_folder_is_used_as_one_made_there() {
         write: vec![lent.clone()],
         state: Some(root.path().join("state")),
         network: false,
+        listen: false,
     };
     let placed = lent.join("Cargo.lock");
     let steps = [step("read", &placed), step("write", &placed)];

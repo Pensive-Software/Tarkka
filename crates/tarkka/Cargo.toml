@@ -24,6 +24,7 @@ ui.workspace = true
 
 # The browser has no `git` command, config folder, language servers or shell, and no way to GitHub.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
+anyhow.workspace = true
 config.workspace = true
 git.workspace = true
 github.workspace = true
@@ -59,7 +60,6 @@ embed-resource.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
-anyhow.workspace = true
 image.workspace = true
 mock.workspace = true
 ui = { workspace = true, features = ["mocks"] }

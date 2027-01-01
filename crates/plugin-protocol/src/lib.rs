@@ -61,7 +61,7 @@ use std::ops::Range;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 /// The protocol's version, which a plugin exports as `tarkka_protocol`.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 /// The names in the calling convention.
 pub mod abi {
@@ -620,6 +620,80 @@ pub mod folder_kind {
     pub const GRADLE_CACHES: &str = "gradle-caches";
 }
 
+/// The kinds of permission a `[[permission]]` in `plugin.toml` asks for, which Tarkka grants only
+/// to a plugin it trusts.
+pub mod permission_kind {
+    /// Downloading files over HTTPS, through [`host::Download`](crate::host::Download).
+    pub const NETWORK: &str = "network";
+    /// Running the worktree's own build tool in a sandbox, through
+    /// [`host::RunGradle`](crate::host::RunGradle).
+    pub const BUILD_TOOLS: &str = "build-tools";
+}
+
+/// Where a server with the `build-tools` permission sees what its builds made, read-only. Neither
+/// is there without the permission.
+pub mod build_folder {
+    /// The worktree's own: `project`, the copy of the worktree a build runs in, `files`, those the
+    /// last [`host::RunGradle`](crate::host::RunGradle) gave, and `out`, which starts empty and is
+    /// for what the build writes for the plugin. They stay between runs of Tarkka.
+    pub const WORKTREE: &str = "/build/worktree";
+    /// The one every worktree of the repository shares, with Gradle's home in `home`, where the
+    /// libraries it downloads are.
+    pub const GRADLE: &str = "/build/gradle";
+}
+
+/// A file a plugin gives a build.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BuildFile {
+    /// Its name in the build folder's `files`, without any folder.
+    pub name: String,
+    pub contents: Vec<u8>,
+}
+
+/// Why a build didn't succeed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BuildError {
+    /// The plugin doesn't have the `build-tools` permission.
+    NotAllowed,
+    /// The worktree has no `gradle/wrapper/gradle-wrapper.jar`, which is what's run.
+    NoWrapper,
+    /// No JDK here can run the Gradle the worktree uses, with a sentence saying which could.
+    NoJdk(String),
+    /// It couldn't be run, or it failed, with what it said was wrong.
+    Failed(String),
+}
+
+/// A permission `plugin.toml` asks for, and whether the server has it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AskedPermission {
+    /// One of [`permission_kind`]'s.
+    pub kind: String,
+    /// `None` when it's granted. Otherwise one or more whole sentences saying why, and what the
+    /// user can do to grant it, such as which switch in Settings turns it on, for the server to
+    /// show them as they are.
+    pub withheld: Option<String>,
+}
+
+/// Why a file couldn't be downloaded.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DownloadError {
+    /// The server said there's nothing there, or that it's kept out, as 401, 403, 404 or 410,
+    /// which it will likely say again. Tarkka never sends credentials, so a server keeping it out
+    /// has nothing for it, and some, such as JitPack, answer 401 for what they don't have.
+    NotFound,
+    /// It isn't a plain HTTPS URL, or it leads to an address on this machine or its network,
+    /// directly or by a redirect.
+    Refused,
+    /// The plugin doesn't have the `network` permission.
+    NotAllowed,
+    /// It's larger than Tarkka downloads in one file, 128 MiB, or than fits in the reply with the
+    /// others, which together may be up to 192 MiB.
+    TooLarge,
+    /// It couldn't be downloaded for now, as when offline, or the server failed, with why. It
+    /// may work another time.
+    Failed(String),
+}
+
 /// A folder lent to a server for a `[[folder]]` in `plugin.toml`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LentFolder {
@@ -730,6 +804,8 @@ pub mod calls {
             /// The kinds `plugin.toml` asks for that the user turned off in Settings, which lend
             /// nothing either.
             folders_off: Vec<String>,
+            /// Each permission `plugin.toml` asks for, and whether it's granted.
+            permissions: Vec<AskedPermission>,
         } -> Result<ServerId, String>;
 
         /// Files in the worktree may have changed on disk, as by a checkout or another editor:
@@ -886,6 +962,26 @@ pub mod host {
         /// them all at once, so a plugin reading a whole project asks for a few hundred files at a
         /// time.
         read_files => ReadFiles { paths: Vec<String> } -> Vec<Result<Vec<u8>, FileError>>;
+
+        /// The bytes at each of `urls`, plain HTTPS URLs, in order, for a plugin with the
+        /// `network` permission. Tarkka downloads several at once, and other calls go on
+        /// meanwhile. It follows redirects, but only to HTTPS, and never to an address on this
+        /// machine or its network. It sends nothing that says who the user is or what project
+        /// it's for, no cookies or credentials among it. The reply holds every file at once, so
+        /// a plugin downloading many asks for a few at a time.
+        download => Download { urls: Vec<String> } -> Vec<Result<Vec<u8>, DownloadError>>;
+
+        /// Runs the worktree's Gradle wrapper with `args`, for a plugin with the `build-tools`
+        /// permission, and answers once it ends, while other calls go on. In `args`, `{build}`
+        /// stands for the path the build knows the [`build_folder::WORKTREE`](crate::build_folder::WORKTREE)
+        /// folder by, such as in `--init-script {build}/files/model.gradle`.
+        ///
+        /// It runs in a sandbox of its own, in a copy of the worktree without what Git ignores
+        /// and without the repository, with a Gradle home of the repository's own. It can reach
+        /// the internet, but read nothing else of the user's, such as the credentials in their
+        /// `gradle.properties`. One build of a worktree runs at a time.
+        run_gradle => RunGradle { files: Vec<BuildFile>, args: Vec<String> }
+            -> Result<(), BuildError>;
     }
 }
 

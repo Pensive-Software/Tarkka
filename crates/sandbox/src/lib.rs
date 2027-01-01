@@ -28,6 +28,7 @@ use std::{
 use anyhow::{Context as _, Result};
 use sha2::{Digest, Sha256};
 
+pub mod folders;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
@@ -61,6 +62,10 @@ pub struct Policy {
     /// ports or the local network, and on Linux it still can't reach another program's Unix
     /// socket.
     pub network: bool,
+    /// Whether it may take connections from this machine, as two programs of one build do to
+    /// talk. It matters on macOS, as elsewhere what may reach the internet, or on Windows what
+    /// shares its sandbox, can anyway.
+    pub listen: bool,
 }
 
 /// Told how far setting up a sandbox has got: `None` until it knows, then the fraction done.
@@ -73,6 +78,8 @@ pub enum Stderr {
     Null,
     /// Tarkka's own.
     Inherit,
+    /// With its output, in the order it wrote both.
+    Output,
 }
 
 /// A program to run in a sandbox, with its standard input and output piped to Tarkka.
@@ -114,6 +121,12 @@ impl Command {
             self.arg(arg);
         }
         self
+    }
+
+    /// Gives it `args` alone, rather than any it had.
+    pub fn set_args(&mut self, args: impl IntoIterator<Item = impl AsRef<OsStr>>) -> &mut Self {
+        self.args.clear();
+        self.args(args)
     }
 
     pub fn env(&mut self, key: impl AsRef<OsStr>, value: impl AsRef<OsStr>) -> &mut Self {

@@ -18,6 +18,13 @@
 //!   - `folders`: each folder it was lent beyond its own, with its kind and what's in it, one
 //!     per line, then the kinds turned off.
 //!   - `reopened`: the revision the file was opened at, and the one it's at.
+//!   - `permissions`: each permission asked for, one per line, as `kind: granted` or `kind:` and
+//!     why it's withheld.
+//!   - `gradle` and arguments: runs the worktree's build with them, then says how it went and
+//!     whether it sees the folders builds have.
+//!   - `download` and URLs: downloads them, then says what came for each, one per line.
+//!   - `download-behind` and URLs: downloads them on another thread, which it leaves to it, then
+//!     logs, which Tarkka answers meanwhile, and answers.
 //! - Refuses a change that leaves the file starting with `diverge`, as a server whose copy went
 //!   wrong would.
 //! - Puts every definition at the start of `b.txt`, or outside the worktree for `escape`.
@@ -27,8 +34,9 @@
 use std::{collections::HashMap, fs, thread};
 
 use plugin_protocol::{
-    CodeLens, Completion, Diagnostic, DocumentId, Edit, FileEdit, Hover, InlayHint, InlayHintKind,
-    LentFolder, Location, LogLevel, Reference, ServerId, Severity, Span, Token, TokenRole,
+    AskedPermission, CodeLens, Completion, Diagnostic, DocumentId, Edit, FileEdit, Hover,
+    InlayHint, InlayHintKind, LentFolder, Location, LogLevel, Reference, ServerId, Severity, Span,
+    Token, TokenRole, build_folder,
     calls::{self, Handler},
     guest, host,
 };
@@ -50,6 +58,7 @@ struct Server {
     folders: Vec<LentFolder>,
     /// The kinds turned off.
     folders_off: Vec<String>,
+    permissions: Vec<AskedPermission>,
     /// Each `files_changed` it heard.
     changes: Vec<String>,
 }
@@ -99,6 +108,7 @@ impl Handler for Plugin {
             threads: call.threads,
             folders: call.folders,
             folders_off: call.folders_off,
+            permissions: call.permissions,
             changes: Vec::new(),
         });
         Ok(ServerId(0))
@@ -196,7 +206,10 @@ impl Handler for Plugin {
         } else if text.starts_with("bulk") {
             // Lists the worktree, then reads what it found and a path out of it.
             let listed = guest::list_files("/workspace", &["skipped"]).unwrap();
-            let mut paths: Vec<_> = listed.iter().map(|path| format!("/workspace/{path}")).collect();
+            let mut paths: Vec<_> = listed
+                .iter()
+                .map(|path| format!("/workspace/{path}"))
+                .collect();
             paths.push("/workspace/../plugin.toml".into());
             let read: Vec<_> = guest::read_files(paths)
                 .into_iter()
@@ -213,7 +226,10 @@ impl Handler for Plugin {
             "reported".into()
         } else if text.starts_with("reopened") {
             let document = &self.documents[&call.document];
-            format!("opened at {}, now {}", document.opened_at, document.revision)
+            format!(
+                "opened at {}, now {}",
+                document.opened_at, document.revision
+            )
         } else if text.starts_with("folders") {
             let server = self.server();
             (server.folders.iter())
@@ -228,6 +244,34 @@ impl Handler for Plugin {
                     format!("{} {}: {}", folder.kind, folder.guest, names.join(","))
                 })
                 .chain([format!("off: {}", server.folders_off.join(","))])
+                .collect::<Vec<_>>()
+                .join("\n")
+        } else if text.starts_with("permissions") {
+            (self.server().permissions.iter())
+                .map(|permission| match &permission.withheld {
+                    None => format!("{}: granted", permission.kind),
+                    Some(why) => format!("{}: {why}", permission.kind),
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        } else if let Some(args) = text.strip_prefix("gradle") {
+            let built = guest::run_gradle(Vec::new(), words(args));
+            let seen =
+                [build_folder::WORKTREE, build_folder::GRADLE].map(|at| fs::read_dir(at).is_ok());
+            format!("{built:?}, sees {seen:?}")
+        } else if let Some(urls) = text.strip_prefix("download-behind") {
+            let urls = words(urls);
+            thread::spawn(move || guest::download(urls));
+            guest::log(LogLevel::Info, "downloading");
+            "logged while downloading".into()
+        } else if let Some(urls) = text.strip_prefix("download") {
+            (guest::download(words(urls)).into_iter())
+                .map(|downloaded| match downloaded {
+                    Ok(bytes) => {
+                        format!("{} bytes: {}", bytes.len(), String::from_utf8_lossy(&bytes))
+                    }
+                    Err(error) => format!("{error:?}"),
+                })
                 .collect::<Vec<_>>()
                 .join("\n")
         } else if text.starts_with("changes") {
@@ -348,4 +392,9 @@ fn probe(path: &str) -> String {
         format!("env: {}\n", std::env::vars().count()),
     ]
     .concat()
+}
+
+/// The words in `text`.
+fn words(text: &str) -> Vec<String> {
+    text.split_whitespace().map(str::to_owned).collect()
 }

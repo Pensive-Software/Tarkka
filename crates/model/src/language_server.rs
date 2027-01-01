@@ -97,7 +97,8 @@ pub struct PluginChoices {
     pub local: BTreeSet<String>,
 }
 
-/// A plugin, which Settings lists with its servers and the folders it reads.
+/// A plugin, which Settings lists with its servers, the folders it reads and the
+/// permissions it asks for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PluginSummary {
     /// Its ID, such as `java`, which its settings are keyed by.
@@ -113,6 +114,22 @@ pub struct PluginSummary {
     pub servers: Vec<String>,
     /// The folders outside the worktree its servers read.
     pub folders: Vec<PluginFolder>,
+    /// What it asks to do beyond reading, which only a plugin trusted may.
+    pub permissions: Vec<PluginPermission>,
+    /// Names this build of it, its manifest and modules, so trusting it trusts only them, and an
+    /// update must be trusted again.
+    pub fingerprint: String,
+}
+
+/// A permission a plugin asks for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginPermission {
+    /// The kind's key, such as `network`.
+    pub kind: String,
+    /// What the kind lets it do, such as "Download files".
+    pub label: String,
+    /// What the plugin says it needs it for.
+    pub why: String,
 }
 
 /// A kind of folder a plugin's servers read, such as the JDKs installed.
@@ -130,6 +147,9 @@ pub struct PluginFolder {
 
 /// Kinds of folder turned off, each as a plugin's ID and the kind's key.
 pub type FoldersOff = BTreeSet<(String, String)>;
+
+/// The plugins the user trusts, each as its ID and the fingerprint of the build trusted.
+pub type Trusted = BTreeSet<(String, String)>;
 
 /// Nothing it does blocks: starting a server answers once it's running, and a running session's
 /// replies and events arrive on channels.
@@ -177,6 +197,10 @@ pub trait LanguageServerBackend: Send + Sync + Debug {
 
     /// Lends no folder of the kinds `off` names to servers that start from now on.
     fn set_plugin_folders_off(&self, _off: FoldersOff) {}
+
+    /// Grants the permissions they ask for to the plugins in `trusted`, for servers that start
+    /// from now on. Until it's first called, only plugins bundled with Tarkka have them.
+    fn set_plugin_trusted(&self, _trusted: Trusted) {}
 }
 
 impl PluginSummary {
@@ -190,6 +214,8 @@ impl PluginSummary {
             has_local_copy: false,
             servers: vec![server.id.clone()],
             folders: Vec::new(),
+            permissions: Vec::new(),
+            fingerprint: String::new(),
             id: server.id,
         }
     }

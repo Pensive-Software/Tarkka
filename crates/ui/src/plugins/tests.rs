@@ -48,12 +48,14 @@ fn each_plugin_has_a_page_and_only_its_switch_is_a_projects_too(cx: &mut TestApp
         ("Markdown lint", "plugins.markdown-lint.enabled"),
         (JAVA, "plugins.soopy-java.enabled"),
     ];
+    let trusted = format!("plugins.soopy-java.trusted.{}", SamplePlugins::FINGERPRINT);
     assert_eq!(
         listed(Scope::Everywhere, cx),
         [
             switches[0],
             ("Markdown lint", "plugins.markdown-lint.use_own_copy"),
             switches[1],
+            (JAVA, trusted.as_str()),
             (JAVA, "plugins.soopy-java.folders.jdks"),
             (JAVA, "plugins.soopy-java.folders.maven-repository"),
             (JAVA, "plugins.soopy-java.folders.gradle-caches"),
@@ -77,11 +79,47 @@ fn turning_a_kind_of_folder_off_tells_the_backend_once(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn trusting_a_plugin_tells_the_backend_which_build_is_trusted(cx: &mut TestAppContext) {
+    let backend = started(SamplePlugins::default(), "", cx);
+    let fingerprint = SamplePlugins::FINGERPRINT;
+    let trusted = format!("[plugins.soopy-java.trusted]\n{fingerprint} = true\n");
+    cx.update(|cx| {
+        Settings::load(&trusted, cx);
+        // Loading the same again tells it nothing new.
+        Settings::load(&trusted, cx);
+    });
+    // Trusting another build of it trusts nothing installed.
+    cx.update(|cx| Settings::load("[plugins.soopy-java.trusted]\nfeedface = true\n", cx));
+    let trusted = Trusted::from([(SamplePlugins::ID.to_owned(), fingerprint.to_owned())]);
+    assert_eq!(
+        *backend.told_trusted.lock().unwrap(),
+        [Trusted::new(), trusted, Trusted::new()]
+    );
+    // Trusting changed nothing about the folders.
+    assert_eq!(*backend.told.lock().unwrap(), [FoldersOff::new()]);
+}
+
+#[gpui::test]
+fn a_repository_cant_trust_a_plugin(cx: &mut TestAppContext) {
+    let backend = started(SamplePlugins::default(), "", cx);
+    let refused = cx.update(|cx| {
+        let source = format!(
+            "plugins.soopy-java.trusted.{} = true\n",
+            SamplePlugins::FINGERPRINT
+        );
+        Settings::load_project(model::ProjectId(1), &source, cx)
+    });
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    assert_eq!(*backend.told_trusted.lock().unwrap(), [Trusted::new()]);
+}
+
+#[gpui::test]
 fn nothing_is_lent_or_looked_for_before_the_settings_are_read(cx: &mut TestAppContext) {
     let backend = Arc::new(SamplePlugins::default());
     cx.update(|cx| declare_settings(backend.clone(), cx));
     cx.run_until_parked();
     assert!(backend.told.lock().unwrap().is_empty());
+    assert!(backend.told_trusted.lock().unwrap().is_empty());
     assert!(backend.refreshed.lock().unwrap().is_empty());
 }
 

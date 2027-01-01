@@ -3,7 +3,7 @@
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Result, bail};
-use plugin_protocol::folder_kind;
+use plugin_protocol::{build_folder, folder_kind, permission_kind};
 use serde::Deserialize;
 
 /// What a plugin's `plugin.toml` declares.
@@ -23,6 +23,47 @@ pub struct Manifest {
     /// tables.
     #[serde(default, rename = "folder")]
     pub folders: Vec<FolderRequest>,
+    /// What its servers may do beyond reading, such as download files, written as
+    /// `[[permission]]` tables. Tarkka grants them only to a plugin it trusts. One it doesn't
+    /// still runs, without them.
+    #[serde(default, rename = "permission")]
+    pub permissions: Vec<PermissionRequest>,
+}
+
+/// A permission a plugin asks for.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PermissionRequest {
+    pub kind: PermissionKind,
+    /// What the plugin does with it, which the plugins page shows.
+    pub why: String,
+}
+
+/// A kind of permission, which a plugin Tarkka trusts may be granted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PermissionKind {
+    /// Downloading files over HTTPS, from anywhere but this machine and its network.
+    Network,
+    /// Running the worktree's own build tool, in a sandbox of its own.
+    BuildTools,
+}
+
+impl PermissionKind {
+    /// Its name in `plugin.toml` and the protocol.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Network => permission_kind::NETWORK,
+            Self::BuildTools => permission_kind::BUILD_TOOLS,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Network => "Download files",
+            Self::BuildTools => "Run the project's build",
+        }
+    }
 }
 
 /// A folder of the user's a plugin asks to read. It names a kind, and Tarkka finds the folders of
@@ -131,7 +172,13 @@ impl Manifest {
 
     fn validate(&self) -> Result<()> {
         check_id("id", &self.id)?;
-        let mut guests: Vec<&str> = vec!["/workspace", "/plugin", "/data"];
+        let mut guests: Vec<&str> = vec![
+            "/workspace",
+            "/plugin",
+            "/data",
+            build_folder::WORKTREE,
+            build_folder::GRADLE,
+        ];
         for folder in &self.folders {
             let guest = folder.guest.as_str();
             let parts: Vec<&str> = guest.split('/').skip(1).collect();
@@ -155,6 +202,14 @@ impl Manifest {
                 );
             }
             guests.push(guest);
+        }
+        for (index, permission) in self.permissions.iter().enumerate() {
+            if self.permissions[..index]
+                .iter()
+                .any(|asked| asked.kind == permission.kind)
+            {
+                bail!("permission {} is asked for twice", permission.kind.key());
+            }
         }
         for server in &self.language_servers {
             check_id("language_server.id", &server.id)?;

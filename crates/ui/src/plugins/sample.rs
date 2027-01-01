@@ -7,7 +7,8 @@ use std::{
 
 use model::{
     FoldersOff, LanguageGroup, LanguageServerBackend, Notice, Origin, PluginChoices, PluginFolder,
-    PluginSource, PluginSummary, ProgressSender, ServerOptions, ServerProvider, Starting,
+    PluginPermission, PluginSource, PluginSummary, ProgressSender, ServerOptions, ServerProvider,
+    Starting, Trusted,
 };
 
 /// Lists the sample plugins, starts nothing, and remembers what it's told.
@@ -15,6 +16,8 @@ pub(crate) struct SamplePlugins {
     pub installed: Mutex<Vec<PluginSummary>>,
     /// Each time it's told which folders are off.
     pub told: Mutex<Vec<FoldersOff>>,
+    /// Each time it's told which plugins are trusted.
+    pub told_trusted: Mutex<Vec<Trusted>>,
     /// Each time it's asked to find the plugins.
     pub refreshed: Mutex<Vec<PluginChoices>>,
     /// How many downloads fail before one works, and how many there were.
@@ -29,6 +32,7 @@ impl Default for SamplePlugins {
         Self {
             installed: Mutex::new(plugins()),
             told: Mutex::default(),
+            told_trusted: Mutex::default(),
             refreshed: Mutex::default(),
             failing: Mutex::default(),
             downloads: Mutex::default(),
@@ -39,6 +43,7 @@ impl Default for SamplePlugins {
 
 impl SamplePlugins {
     pub const ID: &str = "soopy-java";
+    pub const FINGERPRINT: &str = "3f2a9c41d07be5a8c6e1f0b94d2a7e53";
 }
 
 impl std::fmt::Debug for SamplePlugins {
@@ -100,9 +105,13 @@ impl LanguageServerBackend for SamplePlugins {
     fn set_plugin_folders_off(&self, off: FoldersOff) {
         self.told.lock().unwrap().push(off);
     }
+
+    fn set_plugin_trusted(&self, trusted: Trusted) {
+        self.told_trusted.lock().unwrap().push(trusted);
+    }
 }
 
-/// One that reads nothing, and one that reads folders.
+/// One that reads nothing, and one that reads folders and asks for a permission.
 fn plugins() -> Vec<PluginSummary> {
     let folder = |kind: &str, label: &str, why: &str, found: &[&str]| PluginFolder {
         kind: kind.into(),
@@ -119,6 +128,8 @@ fn plugins() -> Vec<PluginSummary> {
         has_local_copy: true,
         servers: Vec::new(),
         folders: Vec::new(),
+        permissions: Vec::new(),
+        fingerprint: "a0".repeat(16),
     };
     let java = PluginSummary {
         id: SamplePlugins::ID.into(),
@@ -152,6 +163,13 @@ fn plugins() -> Vec<PluginSummary> {
                 &[],
             ),
         ],
+        permissions: vec![PluginPermission {
+            kind: "network".into(),
+            label: "Download files".into(),
+            why: "To download the libraries a build file names that aren't on this machine yet"
+                .into(),
+        }],
+        fingerprint: SamplePlugins::FINGERPRINT.into(),
     };
     vec![reads_nothing, java]
 }

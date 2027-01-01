@@ -576,3 +576,169 @@ fn a_file_opened_again_goes_on_from_the_revision_it_had() {
     );
     assert_eq!(hover(file.as_ref()), "opened at 2, now 2");
 }
+
+/// Answers each URL with its last part, except `missing`, and waits on those on `slow.example`
+/// until the server stops.
+#[derive(Debug, Default)]
+struct Repository {
+    /// Set once a download on `slow.example` began.
+    waiting: AtomicBool,
+    /// Set once one saw the server had stopped.
+    gave_up: AtomicBool,
+}
+
+impl Fetch for Repository {
+    fn fetch(
+        &self,
+        url: &str,
+        _: u64,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Vec<u8>, protocol::DownloadError> {
+        if url.starts_with("https://slow.example/") {
+            self.waiting.store(true, Ordering::Release);
+            while !cancelled() {
+                thread::sleep(Duration::from_millis(10));
+            }
+            self.gave_up.store(true, Ordering::Release);
+            return Err(protocol::DownloadError::Failed("stopped".into()));
+        }
+        match url.rsplit('/').next().unwrap() {
+            "missing" => Err(protocol::DownloadError::NotFound),
+            name => Ok(format!("file {name}").into_bytes()),
+        }
+    }
+}
+
+const ASKS_FOR_NETWORK: &str =
+    "[[permission]]\nkind = \"network\"\nwhy = \"To download libraries\"\n";
+
+impl Fixture {
+    /// Downloads from `repository` rather than the internet.
+    fn downloading_from(mut self, repository: Arc<Repository>) -> Self {
+        self.servers.set_fetch(repository);
+        self
+    }
+
+    /// What the server answers to a hover on a file holding `text`.
+    fn hover(&self, text: &str) -> String {
+        let Started { session, .. } = self.start();
+        let text = snapshot(&SourceId::default(), 0, text);
+        let (file, _events) = open(session.as_ref(), "src/main.rs", &text);
+        block_on(file.hover(0)).unwrap().value.unwrap().markdown
+    }
+
+    /// Trusts the test plugin as it is.
+    fn trust(&mut self) {
+        let [plugin] = self.servers.plugins().try_into().unwrap();
+        self.servers
+            .set_trusted(Trusted::from([(plugin.id, plugin.fingerprint)]));
+    }
+}
+
+#[test]
+fn a_plugin_has_the_permissions_it_asks_for_only_once_it_is_trusted() {
+    let mut fixture = Fixture::with_manifest(ASKS_FOR_NETWORK).downloading_from(Arc::default());
+    let [plugin] = fixture.servers.plugins().try_into().unwrap();
+    assert_eq!(plugin.permissions[0].label, "Download files");
+    assert_eq!(plugin.permissions[0].why, "To download libraries");
+    assert_eq!(plugin.source, PluginSource::Installed);
+    let download = "download https://repo.example/a.jar https://repo.example/missing \
+                    http://repo.example/b.jar";
+    // Until Settings says which are trusted, none is, as it might not be.
+    assert_eq!(
+        fixture.hover("permissions"),
+        "network: Test plugin may not download files yet, as Tarkka hadn't read whether you \
+         trust it when this server started. Its servers that start from now on will know."
+    );
+    assert_eq!(
+        fixture.hover(download),
+        "NotAllowed\nNotAllowed\nNotAllowed"
+    );
+    fixture.servers.set_trusted(Trusted::new());
+    let untrusted = "network: Test plugin may not download files, as Tarkka doesn't trust it. To \
+                     trust it, turn on Trusted on its page in Settings > Plugins. Its servers \
+                     that start after that may.";
+    assert_eq!(fixture.hover("permissions"), untrusted);
+    // Trusting another build of it doesn't trust this one.
+    fixture
+        .servers
+        .set_trusted(Trusted::from([(plugin.id.clone(), "0".repeat(32))]));
+    assert_eq!(fixture.hover("permissions"), untrusted);
+    fixture.trust();
+    assert_eq!(fixture.hover("permissions"), "network: granted");
+    assert_eq!(
+        fixture.hover(download),
+        "10 bytes: file a.jar\nNotFound\nRefused"
+    );
+}
+
+#[test]
+fn a_trusted_plugin_that_asks_for_no_permission_downloads_nothing() {
+    let mut fixture = Fixture::new().downloading_from(Arc::default());
+    fixture.trust();
+    assert_eq!(fixture.hover("permissions"), "");
+    assert_eq!(
+        fixture.hover("download https://repo.example/a.jar"),
+        "NotAllowed"
+    );
+}
+
+#[test]
+fn only_a_trusted_plugin_runs_a_build_and_sees_what_it_made() {
+    let mut fixture =
+        Fixture::with_manifest("[[permission]]\nkind = \"build-tools\"\nwhy = \"To ask it\"\n");
+    fixture.servers.set_files(Arc::new(|_| Ok(Vec::new())));
+    fixture.servers.set_trusted(Trusted::new());
+    assert!((fixture.hover("permissions")).starts_with(
+        "build-tools: Test plugin may not run the project's build, as Tarkka doesn't trust it."
+    ));
+    assert_eq!(
+        fixture.hover("gradle help"),
+        "Err(NotAllowed), sees [false, false]"
+    );
+    fixture.trust();
+    // It's asked, though the worktree has none.
+    assert_eq!(
+        fixture.hover("gradle help"),
+        "Err(NoWrapper), sees [true, true]"
+    );
+}
+
+#[test]
+fn a_plugin_changed_since_it_was_trusted_is_not_trusted() {
+    let first = Fixture::with_manifest(ASKS_FOR_NETWORK);
+    let changed = Fixture::with_manifest(&format!("{ASKS_FOR_NETWORK}# changed\n"));
+    let fingerprint = |fixture: &Fixture| fixture.servers.plugins()[0].fingerprint.clone();
+    assert_ne!(fingerprint(&first), fingerprint(&changed));
+    assert_eq!(
+        fingerprint(&first),
+        fingerprint(&Fixture::with_manifest(ASKS_FOR_NETWORK))
+    );
+}
+
+#[test]
+fn a_download_lets_the_plugin_go_on_and_ends_as_its_server_stops() {
+    let repository = Arc::new(Repository::default());
+    let mut fixture = Fixture::with_manifest(ASKS_FOR_NETWORK).downloading_from(repository.clone());
+    fixture.trust();
+    let Started { session, .. } = fixture.start();
+    let text = snapshot(
+        &SourceId::default(),
+        0,
+        "download-behind https://slow.example/a.jar",
+    );
+    let (file, _events) = open(session.as_ref(), "src/main.rs", &text);
+    // It logs while the download waits, which Tarkka answers meanwhile.
+    let hover = block_on(file.hover(0)).unwrap().value.unwrap();
+    assert_eq!(hover.markdown, "logged while downloading");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !repository.waiting.load(Ordering::Acquire) {
+        assert!(Instant::now() < deadline, "it never downloaded");
+        thread::sleep(Duration::from_millis(10));
+    }
+    drop((file, session));
+    while !repository.gave_up.load(Ordering::Acquire) {
+        assert!(Instant::now() < deadline, "the download went on");
+        thread::sleep(Duration::from_millis(10));
+    }
+}

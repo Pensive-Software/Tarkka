@@ -10,10 +10,12 @@
 mod archive;
 pub mod bundled;
 pub mod cache;
+mod download;
 mod files;
 #[cfg(any(test, feature = "fixtures"))]
 pub mod fixtures;
 mod folders;
+mod gradle;
 pub mod install;
 mod language;
 mod manifest;
@@ -30,9 +32,12 @@ use anyhow::{Context as _, Result, bail};
 use install::{Held, LOCK_WAIT, named_by_hash, once_held, prune};
 use sha2::{Digest as _, Sha256};
 
+pub use download::{Fetch, Https};
+pub use gradle::ListFiles;
 pub use language::PluginServers;
 pub use manifest::{
-    Choice, FolderKind, FolderRequest, Group, LanguageServer, Manifest, ServerOption,
+    Choice, FolderKind, FolderRequest, Group, LanguageServer, Manifest, PermissionKind,
+    PermissionRequest, ServerOption,
 };
 pub use process::{HOST_FLAG, HostCommand, run_host};
 pub use wasm::{Mount, Sandbox};
@@ -52,6 +57,9 @@ pub struct Plugin {
     pub manifest: Manifest,
     /// Changes whenever any of its files do, so a server knows when it's running an old one.
     pub revision: String,
+    /// A hash of its manifest and modules, which the user's trust in it is for, so another
+    /// plugin installed later with the same ID, or a changed one, isn't trusted for it.
+    pub fingerprint: String,
     /// Whether it's one that comes with Tarkka, matching its pin. What it asks for is accepted
     /// without asking the user. A copy of one in the plugins folder isn't, whatever its ID.
     pub bundled: bool,
@@ -67,9 +75,11 @@ impl Plugin {
             .with_context(|| format!("Couldn't read {}", path.display()))?;
         let manifest =
             Manifest::parse(&text).with_context(|| format!("{} isn't valid", path.display()))?;
+        let fingerprint = fingerprint(folder, &text, &manifest);
         Ok(Self {
             folder: folder.to_path_buf(),
             manifest,
+            fingerprint,
             revision: String::new(),
             bundled: false,
             held: None,
@@ -141,6 +151,25 @@ fn check_whole(folder: &Path) -> Result<()> {
 
 fn is_whole(folder: &Path) -> bool {
     check_whole(folder).is_ok()
+}
+
+/// A hash of `manifest`, whose text is `text`, and of each module it names in `folder`, as hex.
+fn fingerprint(folder: &Path, text: &str, manifest: &Manifest) -> String {
+    let mut hash = Sha256::new();
+    let mut add = |bytes: &[u8]| {
+        hash.update((bytes.len() as u64).to_le_bytes());
+        hash.update(bytes);
+    };
+    add(text.as_bytes());
+    for server in &manifest.language_servers {
+        add(server.module.as_os_str().as_encoded_bytes());
+        // One that can't be read is hashed as nothing, and won't run anyway.
+        add(&fs::read(folder.join(&server.module)).unwrap_or_default());
+    }
+    hash.finalize()[..16]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 /// What [`discover`] found.

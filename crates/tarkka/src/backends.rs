@@ -1,6 +1,8 @@
 //! The Git, config, language server, terminal, update and forge backends Tarkka starts with: the
 //! real ones on the desktop, and the sample ones in the browser and in a demo build.
 
+#[cfg(not(feature = "demo"))]
+use std::path::Path;
 use std::{path::PathBuf, sync::Arc};
 
 use gpui::App;
@@ -52,6 +54,10 @@ pub fn startup() -> Startup {
                     folder: config.plugins_dir(),
                     host,
                     server: update::SERVER.into(),
+                    files: Arc::new({
+                        let git = git.clone();
+                        move |worktree| project_files(&*git, worktree)
+                    }),
                 });
             }
             Err(error) => eprintln!("Tarkka can't run plugins: {error:#}"),
@@ -69,6 +75,29 @@ pub fn startup() -> Startup {
         forge: Some(Arc::new(github::GitHub::from_env())),
         settings: Box::new(move |cx| crate::cache_folder::init(language_servers, cx)),
     }
+}
+
+/// The files of `worktree`, those of its submodules among them, those Git ignores left out. A
+/// language server starts only in a repository the user trusts.
+#[cfg(not(feature = "demo"))]
+fn project_files(git: &dyn model::GitBackend, worktree: &Path) -> anyhow::Result<Vec<PathBuf>> {
+    let mut files = Vec::new();
+    let mut folders = vec![PathBuf::new()];
+    while let Some(folder) = folders.pop() {
+        for file in git
+            .files(&worktree.join(&folder), model::Trust::Trusted)?
+            .files
+        {
+            let file = folder.join(file);
+            // Git lists a submodule as one entry, its folder.
+            if worktree.join(&file).join(".git").exists() {
+                folders.push(file);
+            } else {
+                files.push(file);
+            }
+        }
+    }
+    Ok(files)
 }
 
 /// The sample projects, with settings kept in memory until the app closes, remembering nothing

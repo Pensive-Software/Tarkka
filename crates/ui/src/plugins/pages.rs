@@ -1,6 +1,9 @@
-//! A page of settings for each plugin: whether it runs, its servers' options, and which folders
-//! outside the project it may read. When plugins have servers for the same languages, one more
+//! A page of settings for each plugin: whether it runs, its servers' options, which folders
+//! outside the project it may read, and whether it's trusted with the permissions it asks for. When plugins have servers for the same languages, one more
 //! page chooses between them.
+//!
+//! Trusting a plugin trusts the build of it installed, by its fingerprint, so an update, or
+//! another plugin installed with its ID, isn't trusted until the user says so again.
 //!
 //! The settings store keeps a setting for as long as the app runs, so each time the plugins change
 //! their settings are leaked. That's a few kilobytes, and only when one was really changed.
@@ -10,7 +13,7 @@ use std::collections::{BTreeSet, HashMap};
 use gpui::App;
 use model::{
     FoldersOff, PluginChoices, PluginFolder, PluginSource, PluginSummary, ServerChoices,
-    ServerOption, ServerProvider,
+    ServerOption, ServerProvider, Trusted,
 };
 use settings::{
     AnySetting, Choice, Choices, Control, Page, Scope, Scopes, Setting, Settings, ShownWhen,
@@ -38,6 +41,9 @@ struct PluginPage {
     local: Option<&'static Setting<bool>>,
     /// By the kind of folder.
     folders: Vec<(String, &'static Setting<bool>)>,
+    /// Whether the build of it installed is trusted, by its fingerprint, for one that asks for
+    /// permissions and didn't come with Tarkka, which trusts what does.
+    trusted: Option<(String, &'static Setting<bool>)>,
     /// Each with the server and the key it's for.
     options: Vec<(String, String, &'static Setting<String>)>,
 }
@@ -95,6 +101,15 @@ impl Pages {
         folders
             .filter(|(.., on)| !on.get_in(Scope::Everywhere, cx))
             .map(|(plugin, kind, _)| (plugin, kind))
+            .collect()
+    }
+
+    pub fn trusted(&self, cx: &App) -> Trusted {
+        let asking = (self.plugins.iter())
+            .filter_map(|plugin| plugin.trusted.as_ref().map(|trusted| (&plugin.id, trusted)));
+        asking
+            .filter(|(_, (_, on))| on.get_in(Scope::Everywhere, cx))
+            .map(|(id, (fingerprint, _))| (id.clone(), fingerprint.clone()))
             .collect()
     }
 
@@ -175,6 +190,13 @@ fn plugin_page(
         cards.push((page, Scopes::EverywhereOnly, vec![local]));
     }
 
+    let asks = plugin.source == PluginSource::Installed && !plugin.permissions.is_empty();
+    let trusted = asks.then(|| (plugin.fingerprint.clone(), trust_setting(plugin)));
+    if let Some((_, trusted)) = &trusted {
+        let listed: Vec<&'static dyn AnySetting> = vec![while_on(trusted, on)];
+        cards.push((page, Scopes::EverywhereOnly, listed));
+    }
+
     let mut options = Vec::new();
     for server in providers {
         if !plugin.servers.contains(&server.id) || server.options.is_empty() {
@@ -206,6 +228,7 @@ fn plugin_page(
         on,
         local,
         folders,
+        trusted,
         options,
     }
 }
@@ -273,6 +296,35 @@ fn folder_setting(plugin: &str, folder: &PluginFolder) -> &'static Setting<bool>
             [
                 Choice::new(false, "Off").note("Servers that start from now on can't read them"),
                 Choice::new(true, "On"),
+            ]
+        }),
+    })
+}
+
+/// Whether the build of `plugin` installed may do what it asks.
+fn trust_setting(plugin: &PluginSummary) -> &'static Setting<bool> {
+    let asks: Vec<_> = (plugin.permissions.iter())
+        .map(|permission| {
+            let why = permission.why.trim_end_matches('.');
+            format!("{}: {why}.", permission.label)
+        })
+        .collect();
+    forever(Setting {
+        key: leak(format!(
+            "plugins.{}.trusted.{}",
+            plugin.id, plugin.fingerprint
+        )),
+        name: "Trusted",
+        description: leak(format!(
+            "{} Only trust a plugin you know: what it does can depend on the project, which a \
+             pull request can change. An update to it is trusted only once you trust it again",
+            asks.join(" ")
+        )),
+        default: false,
+        control: Control::Switch(|_, _| {
+            [
+                Choice::new(false, "Off"),
+                Choice::new(true, "On").note("Servers that start from now on may do what it asks"),
             ]
         }),
     })

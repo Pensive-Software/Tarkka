@@ -67,6 +67,11 @@ const NETWORK: &str = r#"(allow system-socket)
   (subpath "/private/var/db/mds"))
 "#;
 
+/// What a program that may listen needs, on the loopback interface alone.
+const LISTEN: &str = r#"(allow network-bind (local ip "localhost:*"))
+(allow network-inbound (local ip "localhost:*"))
+"#;
+
 /// Nothing takes long to set up here, so `_report` is never told anything.
 pub(crate) fn spawn(
     command: &Command,
@@ -83,6 +88,9 @@ pub(crate) fn spawn(
     let mut profile = BASE.to_owned();
     if policy.network {
         profile.push_str(NETWORK);
+    }
+    if policy.listen {
+        profile.push_str(LISTEN);
     }
     let mut args: Vec<OsString> = Vec::new();
     let mut add = |rule: &str, key: &str, path: &PathBuf| {

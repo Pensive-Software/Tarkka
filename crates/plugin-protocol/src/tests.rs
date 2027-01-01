@@ -91,6 +91,10 @@ fn a_call_is_answered_with_its_own_reply() {
             guest: "/jdks/jdk-21".into(),
         }],
         folders_off: vec!["maven-repository".into()],
+        permissions: vec![AskedPermission {
+            kind: permission_kind::NETWORK.into(),
+            withheld: Some("Not trusted.".into()),
+        }],
     });
     assert_eq!(started, Err("java".into()));
     let hover = round_trip(calls::Hover {
