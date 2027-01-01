@@ -96,8 +96,8 @@ pub(in crate::project) struct FileTab {
     /// Whether the file had changes while the tab was open, so the tab closes once they're
     /// committed.
     pub changed: bool,
-    /// Whether the next file opened takes the tab, under the Preview setting, until it's typed in
-    /// or its tab is double-clicked.
+    /// Whether the next file opened takes the tab, until it's typed in or its tab is double-clicked.
+    /// True under the Preview setting, and for a README that opened by itself.
     pub preview: bool,
     /// Where the editor was in the file when another tab showed, to show it there again.
     pub place: Option<Box<Place>>,
