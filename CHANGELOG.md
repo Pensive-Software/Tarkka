@@ -2,6 +2,42 @@
 
 What each version changes, for the people who use Tarkka. The Update button shows a version's section before it's installed.
 
+## 0.1.4
+
+**New on pull requests**
+
+- Images show in descriptions, reviews and comments, in tables too. Click one to open it large, and go through the others with Left and Right. SVG images still show as a box with their name.
+- Right-click a line to comment on it or copy it. Ctrl C, or Cmd C on a Mac, copies the lines you picked, without their `+` and `-`.
+
+**New for files**
+
+- See who last changed each line, and when, in a file or a review. Press Ctrl Alt B, or Cmd Option B on a Mac. Rest the pointer on the column to see the commit, and open it or its pull request from there.
+- Right-click code for a menu with Cut, Copy and Paste.
+- Right-click a file to delete it, or a folder in the Files panel. Deleting a folder also deletes the new and ignored files in it, and those can't be brought back.
+- Open folders that Git ignores in the Files panel.
+
+**New for commits**
+
+- Search every commit of the branch in the Changes panel with Ctrl F, or Cmd F on a Mac.
+- Expand lists every commit of the branch, back to the first one.
+- Right-click a commit to revert it. The revert is staged for you to look over and commit, and you can undo it until then.
+
+**Changed**
+
+- The review form, the merge form and the list of comments close when you click outside them. What you wrote stays.
+- The icons in the menu beside Merge have colors.
+- Tooltips have the same font as the rest of Tarkka.
+- The notes of an update fade at the edge when there's more to scroll to, and menus and forms now fade at the top too.
+
+**Fixed**
+
+- Clicking a line or a file just as the page changes no longer crashes Tarkka or lands on another one.
+- On Mac and Linux, Git hooks find the programs your terminal does, such as `npx`, when you open Tarkka from the Dock or the desktop.
+- On a Mac, changes load in repositories that use Git LFS from Homebrew.
+- On Mac and Linux, Run finds the same programs, functions and aliases as the terminal.
+- Double-clicking an answer to a conflict no longer undoes it, and double-clicking Undo no longer gives the other answer.
+- Clicking an ignored file in the Files panel opens it instead of a blank tab.
+
 ## 0.1.3
 
 **New on pull requests**
