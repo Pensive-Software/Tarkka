@@ -38,6 +38,9 @@ pub const ROOT: &str = "~/code/ferry";
 /// The one to read first.
 pub const PAYMENTS: usize = 412;
 
+/// Under our own organization, so a link to it never leads to a stranger's account.
+const REMOTE: &str = "github.com/Pensive-Software/ferry";
+
 /// The two that change the same file, the lower one first.
 const BERTHS: [usize; 2] = [405, 407];
 
@@ -67,6 +70,7 @@ fn sample(
         lines = (lines.0 + added, lines.1 + removed);
     }
     let summary = PullRequestSummary {
+        url: format!("https://{REMOTE}/pull/{number}"),
         head: branch.into(),
         files: head.len(),
         paths: head.into_keys().collect(),
@@ -299,9 +303,9 @@ fn mergeable(pull: &PullRequestSummary) -> Mergeable {
 
 fn repository() -> ForgeRepository {
     ForgeRepository {
-        remote: "github.com/ferry/ferry".into(),
-        path: "ferry/ferry".into(),
-        issues: "https://github.com/ferry/ferry/issues/".into(),
+        remote: REMOTE.into(),
+        path: "Pensive-Software/ferry".into(),
+        issues: format!("https://{REMOTE}/issues/"),
     }
 }
 

@@ -46,3 +46,23 @@ fn the_project_has_every_file_and_is_partway_through_a_branch() {
     assert_eq!(pushed, [false, true]);
     assert_eq!(changes.earlier.len(), 8);
 }
+
+#[test]
+fn every_address_is_under_our_organization() {
+    let project = git().repository(Path::new(ROOT), Trust::Trusted).unwrap();
+    let forge = FakeForge::with_all(open(), full());
+    let found = forge.find(&project.identity.remotes).unwrap().unwrap();
+    assert_eq!(found, repository());
+
+    let shown = format!("{found:?} {:?}", full());
+    let addresses: Vec<_> = shown.split("://").skip(1).collect();
+    assert!(addresses.len() > full().len());
+    for address in addresses {
+        let end = address.find('"').unwrap_or(address.len());
+        assert!(
+            address.starts_with("github.com/Pensive-Software/"),
+            "{}",
+            &address[..end]
+        );
+    }
+}
