@@ -28,7 +28,7 @@ pub struct Style {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Link {
-    /// A page or a mail address.
+    /// A page or a mail address. In a file, it can also be the path of another one or a `#heading`.
     Address(String),
     /// Another issue or pull request in the same repository.
     Reference(u64),
@@ -41,6 +41,16 @@ impl Link {
         ["https", "http", "mailto"]
             .contains(&scheme.as_str())
             .then(|| Self::Address(address.into()))
+    }
+
+    /// The same for a file, which can lead to others beside it, as `docs/design.md` does.
+    pub(crate) fn in_file(address: &str) -> Option<Self> {
+        let first = address.split(['/', '?', '#']).next()?;
+        let has_host = address.starts_with("//");
+        match first.contains(':') || has_host || address.is_empty() {
+            true => Self::to(address),
+            false => Some(Self::Address(address.into())),
+        }
     }
 }
 

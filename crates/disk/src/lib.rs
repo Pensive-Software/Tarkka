@@ -3,7 +3,7 @@
 use std::{
     ffi::OsStr,
     fs,
-    io::{self, Write as _},
+    io::{self, Read as _, Write as _},
     path::{Component, Path, PathBuf},
 };
 
@@ -123,6 +123,17 @@ pub fn linked_file(root: &Path, path: &Path) -> Result<PathBuf> {
     anyhow::ensure!(!inside.iter().any(is_git), "It's in Git's own folder");
     anyhow::ensure!(found.is_file(), "It isn't a file");
     Ok(inside.to_path_buf())
+}
+
+/// The bytes of the file that [`linked_file`] finds. Fails without reading it when it has more than
+/// `most`.
+pub fn read_linked(root: &Path, path: &Path, most: u64) -> Result<Vec<u8>> {
+    let file = fs::File::open(root.join(linked_file(root, path)?))?;
+    anyhow::ensure!(file.metadata()?.len() <= most, "It's too large");
+    let mut bytes = Vec::new();
+    // It can grow meanwhile.
+    file.take(most).read_to_end(&mut bytes)?;
+    Ok(bytes)
 }
 
 /// Follows the links in `path` without asking for anything outside `root`. On Windows, only asking

@@ -140,6 +140,10 @@ pub trait GitBackend: Send + Sync + Debug {
     /// worktree or into a `.git`. Nothing outside the worktree is asked for.
     fn linked_file(&self, worktree: &Path, path: &Path) -> Result<PathBuf>;
 
+    /// The bytes of the file that [`Self::linked_file`] finds. Fails without reading it when it has
+    /// more than `most`.
+    fn read_linked(&self, worktree: &Path, path: &Path, most: u64) -> Result<Vec<u8>>;
+
     /// Each `.toml` file in the worktree's `folder`, sorted by name. Unreadable files are left out, and a folder that doesn't exist has none.
     fn toml_files(&self, worktree: &Path, folder: &Path) -> Result<Vec<TomlFile>>;
 

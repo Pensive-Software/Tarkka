@@ -12,10 +12,7 @@ use super::{
     image::{self, Drawn, SMALL},
     table::NARROW_IMAGE,
 };
-use crate::{
-    child_id,
-    prose::{Prose, styled_width},
-};
+use crate::{child_id, prose::styled_width};
 
 const BETWEEN: Dp = dp(6.);
 /// How narrow words may get beside images before they go under them.
@@ -82,7 +79,7 @@ impl Drawing<'_> {
                     .max_w(words.ceil() + dp(1.).to_pixels(rem))
                     // Their first line is in the middle of the line, as the images are.
                     .pt((height - text) / 2.)
-                    .child(Prose::new(child_id(&id, "words"), row.words.clone()))
+                    .child(self.prose(child_id(&id, "words"), row.words))
             });
             div()
                 .flex()

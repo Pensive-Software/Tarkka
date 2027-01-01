@@ -271,6 +271,17 @@ impl PullRequestList {
         self.repository.as_ref()
     }
 
+    /// Finds the repository without reading its pull requests, or `None` when it's on no forge.
+    pub fn find_repository(&self, cx: &App) -> Task<Option<ForgeRepository>> {
+        if let Some(known) = &self.repository {
+            return Task::ready(Some(known.clone()));
+        }
+        let remotes = self.remotes.clone();
+        let found = (self.backend).try_call(move |forge| forge.find(&remotes), cx);
+        cx.background_executor()
+            .spawn(async move { found.await.flatten() })
+    }
+
     /// How to sign in to the forge.
     pub fn sign_in(&self) -> ForgeSignIn {
         self.backend.known(ForgeBackend::sign_in)

@@ -2,7 +2,7 @@
 
 mod unseen;
 
-use std::{rc::Rc, time::Duration};
+use std::time::Duration;
 
 use gpui::{
     Animation, AnyElement, App, Bounds, Div, ElementId, FontWeight, Pixels, Point, Size, Stateful,
@@ -14,7 +14,10 @@ use web_time::Instant;
 
 use self::unseen::unseen;
 use super::MarkdownText;
-use crate::{Animate as _, Callback, OnClick as _, Picture, callback, child_id, natural_width};
+use crate::{
+    Animate as _, Callback, OnClick as _, Picture, callback, child_id, natural_width,
+    prose::follow_link,
+};
 
 /// How tall an image gets, so it leaves room for the words around it.
 const TALLEST: Dp = dp(480.);
@@ -260,7 +263,7 @@ pub(super) fn draw(
             Some(size) => frame.w(size.width).h(size.height),
             None => frame.h(NAMED),
         })
-        .on_click_callback(on_click(image, text.images.as_ref(), &found))
+        .on_click_callback(on_click(image, text, &found))
         .child(content)
         .children((!is_badge).then_some(line))
         .children(note_drawn)
@@ -268,7 +271,7 @@ pub(super) fn draw(
 
 /// Follows its link if it's in one. A badge or one that can't be shown opens in the browser, and any other
 /// is for `images` to show.
-fn on_click(image: &Image, images: Option<&Rc<dyn Images>>, found: &Found) -> Option<Callback<()>> {
+fn on_click(image: &Image, text: &MarkdownText, found: &Found) -> Option<Callback<()>> {
     let size = match found {
         Found::Waiting { size, .. } => *size,
         Found::Loaded { picture, .. } => Some((picture.width, picture.height)),
@@ -276,14 +279,17 @@ fn on_click(image: &Image, images: Option<&Rc<dyn Images>>, found: &Found) -> Op
     };
     let is_linked = image.address != image.source;
     let opens = is_linked || matches!(found, Found::Failed) || is_badge(image, size);
-    if let Some(images) = images.filter(|_| !opens) {
+    if let Some(images) = text.images.as_ref().filter(|_| !opens) {
         let (image, images) = (image.clone(), images.clone());
         return Some(callback(move |window, cx| {
             images.clicked(&image, window, cx)
         }));
     }
     let address = image.address.clone()?;
-    Some(callback(move |_, cx| cx.open_url(&address)))
+    let on_link = text.on_link.clone();
+    Some(callback(move |window, cx| {
+        follow_link(address.clone(), on_link.as_ref(), window, cx)
+    }))
 }
 
 /// Whether `bounds` are less than a screen away from what shows.

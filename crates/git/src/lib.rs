@@ -251,6 +251,10 @@ impl GitBackend for GitCli {
         disk::linked_file(worktree, path)
     }
 
+    fn read_linked(&self, worktree: &Path, path: &Path, most: u64) -> Result<Vec<u8>> {
+        disk::read_linked(worktree, path, most)
+    }
+
     fn write_file(&self, worktree: &Path, path: &Path, contents: &[u8]) -> Result<()> {
         disk::replace_file(&worktree.join(path), contents)
     }

@@ -71,6 +71,13 @@ pub(super) fn a_linked_file_is_one_in_the_worktree(backend: &dyn GitBackend, wor
     }
 }
 
+pub(super) fn a_linked_file_is_read_up_to_a_size(backend: &dyn GitBackend, worktree: &Path) {
+    let file = Path::new("contract-linked.bin");
+    backend.write_file(worktree, file, b"four").unwrap();
+    assert_eq!(backend.read_linked(worktree, file, 4).unwrap(), b"four");
+    assert!(backend.read_linked(worktree, file, 3).is_err());
+}
+
 /// A created file is listed, untracked and empty, along with the folder it made. Creating it again,
 /// over a modified file, over a folder or inside a file fails and leaves them alone.
 pub(super) fn a_created_file_is_untracked_and_empty(backend: &dyn GitBackend, worktree: &Path) {

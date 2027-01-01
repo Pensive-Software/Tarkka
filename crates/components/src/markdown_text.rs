@@ -49,6 +49,7 @@ pub struct MarkdownText {
     only_words: bool,
     before_image: usize,
     on_section: Option<Callback<usize>>,
+    on_link: Option<Callback<String>>,
 }
 
 impl MarkdownText {
@@ -67,6 +68,7 @@ impl MarkdownText {
             only_words: false,
             before_image: usize::MAX,
             on_section: None,
+            on_link: None,
         }
     }
 
@@ -98,6 +100,12 @@ impl MarkdownText {
     /// Called with the section whose title was clicked.
     pub fn on_section(mut self, handler: Callback<usize>) -> Self {
         self.on_section = Some(handler);
+        self
+    }
+
+    /// Called with the address of a link that was clicked, which opens in the browser without this.
+    pub fn on_link(mut self, handler: Callback<String>) -> Self {
+        self.on_link = Some(handler);
         self
     }
 
@@ -225,6 +233,11 @@ impl Drawing<'_> {
         }
     }
 
+    /// Text whose links go where the look says.
+    fn prose(&self, id: impl Into<ElementId>, text: &Text) -> Prose {
+        Prose::new(id, text.clone()).on_link(self.look.on_link.clone())
+    }
+
     fn shows(&self, block: &Block) -> bool {
         match block {
             Block::Images(_, words) => !self.look.only_words || !words.is_empty(),
@@ -241,7 +254,7 @@ impl Drawing<'_> {
         cx: &mut App,
     ) -> AnyElement {
         match block {
-            Block::Paragraph(text) => Prose::new(id, text.clone()).into_any_element(),
+            Block::Paragraph(text) => self.prose(id, text).into_any_element(),
             Block::Heading(level, text) => self.heading(*level, text, id),
             Block::List { first, items } => self.list(*first, items, id, width, window, cx),
             Block::Quote(blocks) => {
@@ -290,7 +303,7 @@ impl Drawing<'_> {
                     .into_any_element()
             }
             Block::Images(_, words) if self.look.only_words => {
-                Prose::new(id, words.clone()).into_any_element()
+                self.prose(id, words).into_any_element()
             }
             Block::Images(images, words) => {
                 let row = Row {
@@ -327,7 +340,7 @@ impl Drawing<'_> {
         div()
             .typeset(size)
             .text_color(self.colors.text_strong)
-            .child(Prose::new(id, text.clone()))
+            .child(self.prose(id, text))
             .into_any_element()
     }
 
@@ -478,7 +491,7 @@ impl Drawing<'_> {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(Prose::new(child_id(id, "summary"), text)),
+                    .child(self.prose(child_id(id, "summary"), &text)),
             )
             .into_any_element()
     }

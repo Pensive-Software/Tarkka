@@ -1,18 +1,21 @@
 use std::sync::Arc;
 
 use gpui::TestAppContext;
-use model::{DrawnSvg, ForgeProblem, Notices, fixtures::FakeForge};
+use model::{
+    DrawnSvg, ForgeProblem, GitBackend as _, Notices,
+    fixtures::{self, FakeForge, FakeGit, TARKKA_ROOT},
+};
 
 use super::*;
 use crate::test_support::init;
 
 fn key(at: usize) -> ImageKey {
     ImageKey {
-        repository: ForgeRepository {
+        from: ImagesFrom::Forge(ForgeRepository {
             remote: "github.com/harbor/ferry".into(),
             path: "harbor/ferry".into(),
             issues: "https://github.com/harbor/ferry/issues/".into(),
-        },
+        }),
         source: format!("https://harbor.example/{at}.png"),
     }
 }
@@ -182,4 +185,29 @@ fn an_svg_that_couldnt_be_drawn_is_tried_again_and_shows_at_its_own_size(cx: &mu
         assert_eq!(picture.image.as_bytes(0).unwrap()[..4], [0, 128, 255, 255]);
         assert_eq!(store.facts(&badge).unwrap(), "2 × 1, 6 B, SVG");
     });
+}
+
+#[gpui::test]
+fn a_worktrees_images_are_read_from_it_and_never_from_outside(cx: &mut TestAppContext) {
+    let store = store(&Arc::new(FakeForge::default()), cx);
+    let git = FakeGit::default();
+    let image = include_bytes!("../../../model/src/fixtures/pictures/ours.png");
+    for path in ["ferry.png", "../ferry.png"] {
+        git.write_file(TARKKA_ROOT.as_ref(), path.as_ref(), image)
+            .unwrap();
+    }
+    let projects = cx.new(|cx| fixtures::projects_with_first(git, Vec::new(), cx));
+    let mut shows = |source: &str| {
+        let key = ImageKey {
+            from: ImagesFrom::Worktree(projects.downgrade(), TARKKA_ROOT.into()),
+            source: source.into(),
+        };
+        store.update(cx, |store, cx| store.drawn(key.clone(), cx));
+        cx.run_until_parked();
+        store.read_with(cx, |store, _| {
+            matches!(store.find(&key), Found::Loaded { .. })
+        })
+    };
+    assert!(shows("ferry.png"));
+    assert!(!shows("../ferry.png"));
 }

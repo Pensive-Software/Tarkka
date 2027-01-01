@@ -222,10 +222,10 @@ impl Builder {
             Tag::Strong => self.strong += 1,
             Tag::Emphasis => self.emphasis += 1,
             Tag::Strikethrough => self.struck += 1,
-            Tag::Link { dest_url, .. } => self.links.push(Link::to(&dest_url)),
+            Tag::Link { dest_url, .. } => self.links.push(self.link(&dest_url)),
             Tag::Image { dest_url, .. } => {
                 self.image = Some(Image {
-                    source: address(&dest_url),
+                    source: self.address(&dest_url),
                     ..Image::default()
                 });
             }
@@ -311,7 +311,7 @@ impl Builder {
                 }
                 ("a", false) => {
                     let to = tag.attribute("href");
-                    self.links.push(to.and_then(|to| Link::to(&to)));
+                    self.links.push(to.and_then(|to| self.link(&to)));
                 }
                 ("a", true) => {
                     self.links.pop();
@@ -325,7 +325,9 @@ impl Builder {
                     };
                     self.image = Some(Image {
                         alt: tag.attribute("alt").unwrap_or_default(),
-                        source: tag.attribute("src").and_then(|source| address(&source)),
+                        source: tag
+                            .attribute("src")
+                            .and_then(|source| self.address(&source)),
                         address: None,
                         width: pixels("width"),
                         height: pixels("height"),
@@ -418,6 +420,20 @@ impl Builder {
     fn wants_title(&self) -> bool {
         let top = self.layers.last().map(|layer| &layer.kind);
         matches!(top, Some(Kind::Section { summary, .. }) if summary.is_empty())
+    }
+
+    fn link(&self, to: &str) -> Option<Link> {
+        match self.reads {
+            Reads::File => Link::in_file(to),
+            Reads::Comment | Reads::Docs => Link::to(to),
+        }
+    }
+
+    fn address(&self, url: &str) -> Option<String> {
+        match self.link(url)? {
+            Link::Address(address) => Some(address),
+            Link::Reference(_) => None,
+        }
     }
 
     fn in_code(&self) -> bool {
@@ -749,6 +765,7 @@ impl Builder {
         let link = self.links.iter().rev().flatten().next();
         image.address = match link {
             Some(Link::Address(address)) => Some(address.clone()),
+            _ if self.reads == Reads::File => None,
             _ => image.source.clone(),
         };
         let text = self.take_text();
@@ -800,13 +817,6 @@ fn align(alignment: Alignment) -> Align {
         Alignment::None | Alignment::Left => Align::Start,
         Alignment::Center => Align::Center,
         Alignment::Right => Align::End,
-    }
-}
-
-fn address(url: &str) -> Option<String> {
-    match Link::to(url)? {
-        Link::Address(address) => Some(address),
-        Link::Reference(_) => None,
     }
 }
 

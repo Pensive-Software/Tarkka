@@ -1,10 +1,12 @@
 //! Loads the images of markdown, and keeps the ones that were on the screen last.
 
-use std::{collections::HashMap, mem, sync::Arc, time::Duration};
+use std::{collections::HashMap, mem, path::PathBuf, sync::Arc, time::Duration};
 
 use components::{Found, Picture, file_size};
-use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, RenderImage, Task};
-use model::{ForgeRepository, PullRequestLists, SvgDrawer};
+use gpui::{
+    App, AppContext as _, Context, Entity, EventEmitter, Global, RenderImage, Task, WeakEntity,
+};
+use model::{ForgeRepository, Projects, PullRequestLists, SvgDrawer};
 use web_time::Instant;
 
 use crate::{
@@ -27,9 +29,34 @@ const TOGETHER: Duration = Duration::from_secs(1);
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(crate) struct ImageKey {
-    pub repository: ForgeRepository,
-    /// Its address in the markdown.
+    pub from: ImagesFrom,
+    /// Its address in the markdown, or its path in the worktree.
     pub source: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(crate) enum ImagesFrom {
+    /// What people write in a repository, whose images only the forge is asked for.
+    Forge(ForgeRepository),
+    /// The files in a worktree.
+    Worktree(WeakEntity<Projects>, PathBuf),
+}
+
+impl ImageKey {
+    /// `None` where there's nothing to read it from.
+    fn read(&self, cx: &App) -> Option<Task<Option<Vec<u8>>>> {
+        match &self.from {
+            ImagesFrom::Forge(repository) => PullRequestLists::image(repository, &self.source, cx),
+            ImagesFrom::Worktree(projects, worktree) => {
+                let projects = projects.upgrade()?;
+                Some(
+                    projects
+                        .read(cx)
+                        .read_image(worktree, self.source.as_ref(), cx),
+                )
+            }
+        }
+    }
 }
 
 /// An image loaded or failed to, which can change how tall it's drawn.
@@ -170,7 +197,7 @@ impl ImageStore {
         if is_busy {
             return;
         }
-        let Some(file) = PullRequestLists::image(&key.repository, &key.source, cx) else {
+        let Some(file) = key.read(cx) else {
             return;
         };
         let svgs = cx.try_global::<SvgDrawer>().copied();

@@ -1,17 +1,14 @@
 //! Reads the images people put in Markdown.
 
 use anyhow::{Context as _, Result};
-use model::ForgeRepository;
+use model::{ForgeRepository, LARGEST_IMAGE};
 use serde_json::json;
 
 use crate::api::{Api, Request};
 
-/// The most bytes to read of one image. The largest of 160 in real pull requests was 4.7 MB.
-const LARGEST_FILE: u64 = 10 * 1024 * 1024;
-
 pub(crate) fn read(api: &Api, repository: &ForgeRepository, source: &str) -> Result<Vec<u8>> {
     let address = address(api, repository, source)?;
-    api.downloads.read(&address, LARGEST_FILE, is_allowed)
+    api.downloads.read(&address, LARGEST_IMAGE, is_allowed)
 }
 
 /// Where GitHub's own page loads the image at `source` from. An image on someone else's server gets the

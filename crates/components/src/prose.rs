@@ -11,7 +11,7 @@ use gpui::{
 use markdown::{Link, Text};
 use theme::{ActiveTheme, Dp, HAIRLINE, TextSize, Theme, Typeset, dp};
 
-use crate::child_id;
+use crate::{Callback, child_id};
 
 /// How far the box around code extends past the code on the left and on the right.
 const CODE_X: Dp = dp(3.);
@@ -26,6 +26,7 @@ pub(crate) struct Prose {
     id: ElementId,
     text: Text,
     on_one_line: bool,
+    on_link: Option<Callback<String>>,
 }
 
 impl Prose {
@@ -34,7 +35,14 @@ impl Prose {
             id: id.into(),
             text: spaced(text),
             on_one_line: false,
+            on_link: None,
         }
+    }
+
+    /// Called with the address of a link that was clicked, which opens in the browser without this.
+    pub fn on_link(mut self, handler: Option<Callback<String>>) -> Self {
+        self.on_link = handler;
+        self
     }
 
     /// Keeps it on one line, with links that only look like them.
@@ -67,7 +75,13 @@ impl RenderOnce for Prose {
             let id = child_id(&self.id, "pressed");
             let pressed = window.use_keyed_state(id, cx, |_, _| Rc::<Cell<_>>::default());
             let pressed = pressed.read(cx).clone();
-            links(addresses, text.clone(), layout.clone(), pressed)
+            links(
+                addresses,
+                text.clone(),
+                layout.clone(),
+                pressed,
+                self.on_link,
+            )
         });
         let theme = cx.theme();
         let radius = cx.density().radius_sm.to_pixels(window.rem_size());
@@ -186,6 +200,19 @@ pub(crate) fn styled_width(
         .width
 }
 
+/// Hands `address` to `on_link`, or opens it in the browser without one.
+pub(crate) fn follow_link(
+    address: String,
+    on_link: Option<&Callback<String>>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    match on_link {
+        Some(on_link) => on_link(address, window, cx),
+        None => cx.open_url(&address),
+    }
+}
+
 /// Where `range` of `text` was laid out: a box on each line it's on.
 fn boxes(
     range: &Range<usize>,
@@ -259,13 +286,14 @@ fn paint_code(
     }
 }
 
-/// A layer over the text that opens the address under the pointer when it's clicked, and
+/// A layer over the text that follows the link under the pointer when it's clicked, and
 /// underlines it until then. It takes the click from whatever the text is on.
 fn links(
     links: Vec<(Range<usize>, String)>,
     text: SharedString,
     layout: TextLayout,
     pressed: Rc<Cell<Option<usize>>>,
+    on_link: Option<Callback<String>>,
 ) -> impl IntoElement {
     canvas(
         move |_, window, _| -> Vec<(usize, Hitbox, String)> {
@@ -334,7 +362,7 @@ fn links(
                     && let Some((_, address)) = under(window).filter(|(index, _)| *index == pressed)
                 {
                     cx.stop_propagation();
-                    cx.open_url(&address);
+                    follow_link(address, on_link.as_ref(), window, cx);
                 }
             });
         },

@@ -4,9 +4,13 @@
 use std::path::{Path, PathBuf};
 
 use gpui::{App, AppContext as _, Context, Window};
-use model::{FileKey, Unpicked};
+use model::{FileKey, Source, Unpicked};
 
-use super::{MainView, markdown_page::MarkdownPage, tabs::TabId};
+use super::{
+    MainView,
+    markdown_page::{FollowedTo, MarkdownPage},
+    tabs::TabId,
+};
 use crate::project::Panel;
 
 impl MainView {
@@ -58,7 +62,22 @@ impl MainView {
         if document.is_some() && tab.page.is_some() {
             return;
         }
-        tab.page = document.map(|document| cx.new(|cx| MarkdownPage::new(document, cx)));
+        tab.page = document.map(|document| {
+            let worktree = self.worktree.clone();
+            let page = cx.new(|cx| MarkdownPage::new(worktree, document, cx));
+            cx.subscribe(&page, |this, _, FollowedTo(path), cx| {
+                let key = FileKey {
+                    source: Source::Uncommitted,
+                    path: path.clone(),
+                };
+                this.select(key.clone(), cx);
+                if this.is_markdown(&key, cx) {
+                    this.show_rendered(&key, true, cx);
+                }
+            })
+            .detach();
+            page
+        });
     }
 
     /// Opens the README beside the Files panel, unless a tab is open or the user closed them all.

@@ -1,19 +1,25 @@
 //! A Markdown file as a page to read, which follows its document as that's edited.
 
-use std::{collections::BTreeSet, rc::Rc, time::Duration};
+mod images;
+mod links;
+
+use std::{collections::BTreeSet, mem, path::PathBuf, rc::Rc, time::Duration};
 
 use components::{MarkdownText, SmoothScroll, draw_again};
 use gpui::{
-    AnyElement, App, Bounds, Context, Entity, FocusHandle, Focusable, ListAlignment, ListState,
-    Pixels, Subscription, Task, Window, canvas, div, list, prelude::*, px,
+    AnyElement, App, AvailableSpace, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    ListAlignment, ListOffset, ListState, Pixels, Subscription, Task, Window, canvas, div, list,
+    prelude::*, px, size,
 };
-use model::{Document, DocumentEvent};
+use model::{Document, DocumentEvent, PullRequestLists};
 use theme::{ActiveTheme, Dp, WindowTheme, dp};
 
+use self::{images::FileImages, links::Target};
 use crate::{
     editor::Save,
     key_binding,
     list_splice::splice_changed,
+    project::shown_worktree::ShownWorktree,
     reading::{GoToEnd, GoToTop, PageDown, PageUp},
     view_callback_with,
     written::Written,
@@ -48,13 +54,20 @@ pub(crate) fn bind_keys(cx: &mut App) {
     ]);
 }
 
+/// A link to another file in the worktree was clicked.
+pub(super) struct FollowedTo(pub PathBuf);
+
 pub(in crate::project) struct MarkdownPage {
+    worktree: ShownWorktree,
     document: Entity<Document>,
     written: Written,
+    images: Rc<FileImages>,
     /// Reads the text as it was when this started.
     reading: Option<Task<()>>,
     /// Whether the text changed since then.
     behind: bool,
+    /// Looks for the repository on the forge, once an image needs it.
+    finding: Option<Task<()>>,
     /// The sections that were opened or closed.
     turned: BTreeSet<usize>,
     /// Has an item for each block.
@@ -62,11 +75,15 @@ pub(in crate::project) struct MarkdownPage {
     scroll: SmoothScroll<ListState>,
     /// How wide the page is, which each frame measures before it lays out the blocks.
     width: Pixels,
+    /// Whether one loaded, or failed to, since the last frame.
+    image_settled: bool,
     /// Waits for the width to settle.
     settling: Option<Task<()>>,
     focus_handle: FocusHandle,
     _followed: Subscription,
 }
+
+impl EventEmitter<FollowedTo> for MarkdownPage {}
 
 impl Focusable for MarkdownPage {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -75,21 +92,33 @@ impl Focusable for MarkdownPage {
 }
 
 impl MarkdownPage {
-    pub fn new(document: Entity<Document>, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        worktree: ShownWorktree,
+        document: Entity<Document>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let followed = cx.subscribe(&document, |this, _, event, cx| match event {
             DocumentEvent::Changed(_) => this.follow(cx),
             DocumentEvent::ReadAgain | DocumentEvent::Saved { .. } => {}
         });
         let list = ListState::new(0, ListAlignment::Top, OVERDRAW);
+        let images = Rc::new(FileImages::new(&worktree, &document, cx));
         let mut this = Self {
+            worktree,
             document,
-            written: Written::default(),
+            written: Written {
+                images: Some(images.clone()),
+                ..Written::default()
+            },
+            images,
             reading: None,
             behind: false,
+            finding: None,
             turned: BTreeSet::new(),
             scroll: SmoothScroll::of(list.clone()),
             list,
             width: Pixels::ZERO,
+            image_settled: false,
             settling: None,
             focus_handle: cx.focus_handle(),
             _followed: followed,
@@ -131,6 +160,29 @@ impl MarkdownPage {
                 if this.behind {
                     this.read(cx);
                 }
+                this.find_forge(cx);
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    /// Images on the web need to know which repository the file is in.
+    fn find_forge(&mut self, cx: &mut Context<Self>) {
+        let images = self.written.document.images();
+        let on_web = images.into_iter().any(|it| self.images.is_on_the_web(it));
+        if !on_web || self.finding.is_some() {
+            return;
+        }
+        let (project, projects) = (self.worktree.project, &self.worktree.projects);
+        let Some(list) = PullRequestLists::of_project(project, projects, cx) else {
+            return;
+        };
+        let found = list.read(cx).find_repository(cx);
+        self.finding = Some(cx.spawn(async move |this, cx| {
+            let found = found.await;
+            this.update(cx, |this, cx| {
+                this.images.forge.replace(found);
                 cx.notify();
             })
             .ok();
@@ -164,6 +216,25 @@ impl MarkdownPage {
         }));
     }
 
+    /// Keeps what's under an image where it is on the screen when the image loads and starts above it.
+    fn hold_under_image(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (top, width) = (self.list.logical_scroll_top(), self.width);
+        if !mem::take(&mut self.image_settled) || top.offset_in_item == Pixels::ZERO {
+            return;
+        }
+        let Some(was) = self.list.bounds_for_item(top.item_ix) else {
+            return;
+        };
+        let room = size(width.into(), AvailableSpace::MinContent);
+        let mut block = self.draw_block(top.item_ix, window, cx).into_any_element();
+        let grown = block.layout_as_root(room, window, cx).height - was.size.height;
+        self.scroll.shift(-grown);
+        self.list.scroll_to(ListOffset {
+            offset_in_item: (top.offset_in_item + grown).max(Pixels::ZERO),
+            ..top
+        });
+    }
+
     fn lay_out_blocks(
         page: &Entity<Self>,
         bounds: Bounds<Pixels>,
@@ -171,6 +242,7 @@ impl MarkdownPage {
         cx: &mut App,
     ) -> AnyElement {
         let blocks = page.update(cx, |page, cx| {
+            page.hold_under_image(window, cx);
             page.set_width(bounds.size.width, window, cx);
             page.list.clone()
         });
@@ -191,6 +263,35 @@ impl MarkdownPage {
             self.turned.insert(section);
         }
         cx.notify();
+    }
+
+    fn follow_link(&mut self, address: &str, cx: &mut Context<Self>) {
+        let key = self.document.read(cx).key();
+        match links::target(&key.path, address) {
+            Target::Page => cx.open_url(address),
+            Target::Heading(name) => {
+                let blocks = &self.written.document.blocks;
+                if let Some(block) = links::heading(blocks, &name) {
+                    self.scroll.stop();
+                    self.list.scroll_to(ListOffset {
+                        item_ix: block,
+                        offset_in_item: Pixels::ZERO,
+                    });
+                    cx.notify();
+                }
+            }
+            Target::File(path) => {
+                let found = self.worktree.projects.update(cx, |projects, cx| {
+                    projects.find_linked(&self.worktree.path, path, cx)
+                });
+                cx.spawn(async move |this, cx| {
+                    if let Ok(path) = found.await {
+                        this.update(cx, |_, cx| cx.emit(FollowedTo(path))).ok();
+                    }
+                })
+                .detach();
+            }
+        }
     }
 
     fn page_by(&mut self, pages: f32, window: &Window, cx: &mut Context<Self>) {
@@ -221,10 +322,15 @@ impl MarkdownPage {
         let text = MarkdownText::new(("block", block), self.written.document.clone(), width)
             .blocks(block..block + 1)
             .look(self.written.look.clone())
+            .images(self.written.images.clone())
             .turned(self.turned.iter().copied())
             .on_section(Rc::new(view_callback_with(
                 cx,
                 |this: &mut Self, section, _, cx| this.turn_section(section, cx),
+            )))
+            .on_link(Rc::new(view_callback_with(
+                cx,
+                |this: &mut Self, address: String, _, cx| this.follow_link(&address, cx),
             )));
         div()
             .flex()

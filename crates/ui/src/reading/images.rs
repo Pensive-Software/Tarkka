@@ -14,7 +14,7 @@ use markdown::Image;
 use model::ForgeRepository;
 
 use super::ReadingView;
-use crate::images::{ImageKey, ImageStore, Settled};
+use crate::images::{ImageKey, ImageStore, ImagesFrom, Settled};
 
 pub(super) struct PageImages {
     view: WeakEntity<ReadingView>,
@@ -40,7 +40,7 @@ struct Place {
 impl PageImages {
     pub fn key(&self, source: &str) -> ImageKey {
         ImageKey {
-            repository: self.repository.clone(),
+            from: ImagesFrom::Forge(self.repository.clone()),
             source: source.into(),
         }
     }
@@ -107,7 +107,7 @@ impl ReadingView {
         let store = ImageStore::global(cx);
         cx.subscribe(&store, |this, _, Settled(key), cx| {
             let images = this.images.as_ref();
-            if let Some(images) = images.filter(|images| images.repository == key.repository) {
+            if let Some(images) = images.filter(|images| images.key(&key.source) == *key) {
                 images.settled.borrow_mut().push(key.source.clone());
                 cx.notify();
             }

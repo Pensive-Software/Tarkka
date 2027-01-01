@@ -1,12 +1,12 @@
-use std::{path::Path, time::Duration};
+use std::{path::Path, sync::Arc, time::Duration};
 
 use gpui::TestAppContext;
 use model::{
     GitBackend as _,
-    fixtures::{FakeGit, TARKKA, TARKKA_ROOT},
+    fixtures::{FakeForge, FakeGit, TARKKA, TARKKA_ROOT},
 };
 
-use crate::driver::{App, Area, Key, Window};
+use crate::driver::{App, Area, Key, Window, px};
 
 const PAGE: &str = "markdown-page";
 
@@ -179,4 +179,69 @@ fn page_up_from_the_end_goes_up_a_whole_page(cx: &mut TestAppContext) {
     window.press(Key::StepBack);
     window.wait(Duration::from_secs(1));
     assert!(window.shows("image"));
+}
+
+#[gpui::test]
+fn a_link_opens_the_file_it_names_and_none_outside_the_project(cx: &mut TestAppContext) {
+    let words = "the whole of this line is one link, long enough to reach past its middle";
+    for (to, opens) in [
+        ("docs/design.md", "design.md"),
+        ("../secret.md", "guide.md"),
+    ] {
+        let (_, mut window) = guide(&format!("[{words}]({to})\n"), cx);
+        let middle = window.bounds(PAGE).size.width / 2.;
+        window.click_inside(PAGE, middle.into(), 32.);
+        assert!(shows_page_of(&mut window, opens), "{to}");
+        let refused = window.shows(&format!("toast:Couldn't open {to}"));
+        assert_eq!(refused, opens == "guide.md", "{to}");
+    }
+}
+
+#[gpui::test]
+fn an_image_on_the_web_is_read_through_the_forge(cx: &mut TestAppContext) {
+    let forge = Arc::new(FakeForge::default());
+    let mut app = App::new(cx).with_forge(forge.clone());
+    let badge = "https://harbor.example/badge.png";
+    app.outside_tarkka(|git| {
+        let text = format!("![Passing]({badge})\n");
+        git.write_file(
+            Path::new(TARKKA_ROOT),
+            Path::new("README.md"),
+            text.as_bytes(),
+        )
+        .unwrap();
+    });
+    app.open(TARKKA);
+    assert_eq!(forge.images_read(), [badge]);
+}
+
+#[gpui::test]
+fn what_is_under_an_image_stays_put_as_it_loads(cx: &mut TestAppContext) {
+    let words = |times| "Words\n\n".repeat(times);
+    let under = "<details><summary>Under</summary>Words</details>";
+    let text = format!(
+        "{}![A ferry](ferry.png)\n\n{under}\n\n{}",
+        words(50),
+        words(50)
+    );
+    let (mut app, mut window) = guide(&text, cx);
+    app.outside_tarkka(|git| {
+        let image = include_bytes!("../../../model/src/fixtures/pictures/ours.png");
+        git.write_file(Path::new(TARKKA_ROOT), Path::new("ferry.png"), image)
+            .unwrap();
+    });
+    window.wait(Duration::from_secs(1));
+    window.press(Key::PageEnd);
+    let (mut last, mut loaded) = (None, false);
+    // From the end to well past the image.
+    for _ in 0..60 {
+        window.scroll(PAGE, -1.);
+        let now = (window.shows("section:Under")).then(|| window.bounds("section:Under").top());
+        if let (Some(last), Some(now)) = (last, now) {
+            assert!(now - last < px(50.), "it went from {last} to {now}");
+        }
+        last = now;
+        loaded |= window.shows("image") && window.bounds("image").size.height > px(50.);
+    }
+    assert!(loaded);
 }

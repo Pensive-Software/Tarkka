@@ -68,8 +68,8 @@ pub use document::{
 };
 pub use emulator::Emulator;
 pub use forge::{
-    ForgeBackend, ForgeCli, ForgeProblem, ForgeRepository, ForgeSignIn, NewComment, NewReview,
-    TokenSource, WriteProblem,
+    ForgeBackend, ForgeCli, ForgeProblem, ForgeRepository, ForgeSignIn, LARGEST_IMAGE, NewComment,
+    NewReview, TokenSource, WriteProblem,
 };
 pub(crate) use generation::Ticket;
 pub use git::{

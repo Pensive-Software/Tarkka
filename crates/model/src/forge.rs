@@ -11,6 +11,9 @@ use crate::{
     PullRequestSummary, ReviewComment, ReviewThread, StateChange, Verdict,
 };
 
+/// The most bytes to read of one image. The largest of 160 in real pull requests was 4.7 MB.
+pub const LARGEST_IMAGE: u64 = 10 * 1024 * 1024;
+
 /// A repository on a forge.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ForgeRepository {

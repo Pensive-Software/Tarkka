@@ -843,3 +843,35 @@ fn a_files_lines_run_on_and_its_rules_and_front_matter_stay() {
         (Some("yaml"), "title: Ferry")
     );
 }
+
+#[test]
+fn a_file_links_to_others_and_shows_their_images() {
+    let links = [
+        ("docs/design.md#colors", true),
+        ("../LICENSE", true),
+        ("#install", true),
+        ("https://harbor.example/a", true),
+        ("javascript:alert(1)", false),
+        ("file:///etc/passwd", false),
+        ("//harbor.example/a", false),
+    ];
+    for (to, kept) in links {
+        let document = Document::file(&format!("[a]({to})"));
+        let Block::Paragraph(text) = &document.blocks[0] else {
+            panic!("a paragraph");
+        };
+        let link = text.spans.iter().find_map(|span| span.link.clone());
+        assert_eq!(link, address(to).filter(|_| kept), "{to}");
+    }
+    let image = Image {
+        alt: "Ferry".into(),
+        source: Some("assets/ferry.png".into()),
+        ..Image::default()
+    };
+    for written in [
+        "![Ferry](assets/ferry.png)",
+        "<img src=\"assets/ferry.png\" alt=\"Ferry\">",
+    ] {
+        assert_eq!(Document::file(written).blocks, [only(image.clone())]);
+    }
+}

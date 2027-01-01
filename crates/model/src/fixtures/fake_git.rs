@@ -977,6 +977,13 @@ impl GitBackend for FakeGit {
         Ok(path.to_path_buf())
     }
 
+    fn read_linked(&self, worktree: &Path, path: &Path, most: u64) -> Result<Vec<u8>> {
+        let file = self.read_file(worktree, &self.linked_file(worktree, path)?)?;
+        let bytes = file.bytes().unwrap_or_default();
+        anyhow::ensure!(bytes.len() as u64 <= most, "It's too large");
+        Ok(bytes.to_vec())
+    }
+
     fn toml_files(&self, worktree: &Path, folder: &Path) -> Result<Vec<TomlFile>> {
         self.in_worktree(worktree, |state| {
             let in_folder = state

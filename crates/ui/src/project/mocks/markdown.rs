@@ -2,13 +2,18 @@
 
 use gpui::{AnyView, App, Context, Window};
 use mock::Mock;
-use model::fixtures::{self, TARKKA};
+use model::{
+    GitBackend as _, Projects,
+    fixtures::{self, FakeGit, TARKKA, TARKKA_ROOT},
+};
 
 use super::framed_on;
 use crate::{
     mock_window,
     project::{Panel, ProjectView, main_view::split::Side},
 };
+
+const WITH_IMAGE: &[u8] = b"# Ferry\n\nThe icon is in the worktree, beside this file.\n\n![The icon](ferry.png)\n\n![One that isn't there](missing.png)\n\nSee [the design](docs/design.md).\n";
 
 pub(super) fn mocks() -> Vec<Mock> {
     vec![
@@ -27,6 +32,16 @@ pub(super) fn mocks() -> Vec<Mock> {
                 window,
                 cx,
             )
+        }),
+        mock_window::mock("markdown", "with_an_image", |window, cx| {
+            let git = FakeGit::default();
+            let image = include_bytes!("../../../../model/src/fixtures/pictures/ours.png");
+            for (path, contents) in [("ferry.png", &image[..]), ("README.md", WITH_IMAGE)] {
+                git.write_file(TARKKA_ROOT.as_ref(), path.as_ref(), contents)
+                    .expect("a sample worktree");
+            }
+            let projects = fixtures::projects_with_first(git, Vec::new(), cx);
+            on_files(projects, &["README.md"], |_, _, _| {}, window, cx)
         }),
         mock_window::mock("markdown", "in_a_half", |window, cx| {
             on_readme(
@@ -48,12 +63,24 @@ fn on_readme(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyView {
+    let files = &["crates/ui/src/root.rs", "README.md"];
+    on_files(fixtures::projects(cx), files, then, window, cx)
+}
+
+/// The Files panel with `files` open, the last of them shown.
+fn on_files(
+    projects: Projects,
+    files: &'static [&str],
+    then: fn(&mut ProjectView, &mut Window, &mut Context<ProjectView>),
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
     framed_on(
-        fixtures::projects(cx),
+        projects,
         TARKKA,
         move |view, window, cx| {
             view.show_panel(Panel::Files, cx);
-            for path in ["crates/ui/src/root.rs", "README.md"] {
+            for path in files {
                 (view.main_view).update(cx, |main_view, cx| {
                     main_view.select_uncommitted_path(path.as_ref(), cx)
                 });

@@ -48,8 +48,8 @@ impl Document {
         document
     }
 
-    /// Reads a file in a repository as GitHub does: lines run on into one another, and front matter is
-    /// shown.
+    /// Reads a file in a repository as GitHub does: lines run on into one another, and a link or an
+    /// image can name another file by its path.
     pub fn file(markdown: &str) -> Self {
         parse::parse(markdown, Reads::File, None)
     }
@@ -116,9 +116,10 @@ pub enum Block {
 pub struct Image {
     /// What it says it shows, which may be nothing.
     pub alt: String,
-    /// Where its file is, unless that's an address only a web page could follow.
+    /// Where its file is, unless that's an address only a web page could follow. In a file, it can be
+    /// the path of another one.
     pub source: Option<String>,
-    /// Where a click on it goes, which is its file when it isn't in a link.
+    /// Where a click on it goes. That's its own file when it isn't in a link, or nowhere in a file.
     pub address: Option<String>,
     /// The size it's given in HTML, in pixels.
     pub width: Option<u32>,
