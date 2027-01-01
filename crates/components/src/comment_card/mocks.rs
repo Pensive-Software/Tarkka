@@ -1,8 +1,10 @@
+use std::rc::Rc;
+
 use gpui::{App, Window, div, prelude::*};
 use theme::{Dp, dp};
 
 use super::CommentCard;
-use crate::{Part, ReplyBox, Said, thread::said};
+use crate::{Part, ReplyBox, Said, markdown_text::image_mocks::Invented, thread::said};
 
 const THREAD: [(&str, &str); 3] = [
     (
@@ -217,6 +219,43 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                 .into_any_element()
         })
         .size(930., 1290.),
+        mock::Mock::component("comment_card", "folded_images", || {
+            let image = |state: &str| format!("![North pier](https://harbor.example/{state})\n\n");
+            let folded = |id, text: String| {
+                let said = said(&[("kaito", &text)]).into_iter();
+                let said = said.map(|said| said.images(Some(Rc::new(Invented))));
+                sample(id, said.collect(), |card| card.open(true))
+            };
+            let (wide, tall) = (image("1440x900"), image("600x1300"));
+            let (start, rest) = LONG.split_once("\n\n").expect("paragraphs");
+            crate::Gallery::new("CommentCard")
+                .section(
+                    "A long comment with images, folded",
+                    [
+                        (
+                            "It starts with one",
+                            folded("first", format!("{wide}{LONG}")),
+                        ),
+                        (
+                            "Between the text",
+                            folded("between", format!("{start}\n\n{tall}{rest}")),
+                        ),
+                        (
+                            "Two, and one past what shows",
+                            folded("more", format!("{wide}{start}\n\n{tall}{rest}\n\n{wide}")),
+                        ),
+                        (
+                            "On its way, and one that can't be shown",
+                            folded(
+                                "unseen",
+                                format!("{}{start}\n\n{}{rest}", image("slow"), image("broken")),
+                            ),
+                        ),
+                    ],
+                )
+                .into_any_element()
+        })
+        .size(930., 2340.),
     ]
 }
 

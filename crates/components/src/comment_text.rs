@@ -11,8 +11,9 @@ use markdown::{Document, Holds};
 use theme::{ActiveTheme, ColorRole, Dp, IconSize, Typeset, dp};
 
 use crate::{
-    Avatar, Callback, CodeLook, Icon, IconName, MarkdownText, Tone, callback, child_id,
+    Avatar, Callback, CodeLook, Icon, IconName, Images, MarkdownText, Tone, callback, child_id,
     fade_text::{Edge, fade_cut, paint_fade},
+    height_at,
     markdown_text::image_name,
     more_line::MoreLine,
     natural_width,
@@ -40,6 +41,7 @@ pub struct Said {
     author: SharedString,
     text: Rc<Document>,
     look: Rc<[CodeLook]>,
+    images: Option<Rc<dyn Images>>,
     turned: BTreeSet<Part>,
     age: Option<SharedString>,
     success: Option<&'static str>,
@@ -61,6 +63,7 @@ impl Said {
             author: author.into(),
             text,
             look: Rc::default(),
+            images: None,
             turned: BTreeSet::new(),
             age: None,
             success: None,
@@ -108,6 +111,12 @@ impl Said {
     /// The colors and changed lines of each block of code in it.
     pub fn look(mut self, look: Rc<[CodeLook]>) -> Self {
         self.look = look;
+        self
+    }
+
+    /// Where its images come from.
+    pub fn images(mut self, images: Option<Rc<dyn Images>>) -> Self {
+        self.images = images;
         self
     }
 
@@ -347,6 +356,7 @@ impl SaidInFull {
         });
         let text = MarkdownText::new(child_id(&self.id, "text"), said.text.clone(), width)
             .look(said.look.clone())
+            .images(said.images.clone())
             .turned(sections);
         match self.on_turn.clone() {
             Some(turn) => text.on_section(Rc::new(move |section, window, cx| {
@@ -382,24 +392,61 @@ impl SaidInFull {
     }
 }
 
+impl SaidInFull {
+    /// How many lines folding it hides, when it's long enough for that. Its text is `width` wide and all
+    /// of it `height` tall. A few words over a screenshot aren't long, so its images don't count.
+    fn hidden_lines(
+        &self,
+        width: Pixels,
+        height: Pixels,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<f32> {
+        let words = match self.said.text.images().is_empty() {
+            true => height,
+            false => height_at(width, self.text(width).only_words(), window, cx),
+        };
+        let line = cx.density().body.line_height.to_pixels(window.rem_size());
+        let hidden = (words / line - SHOWN).round();
+        (hidden >= HIDDEN).then_some(hidden)
+    }
+
+    /// How tall a long one is while it's folded: its first lines, and the images between them.
+    fn folded_height(&self, width: Pixels, window: &mut Window, cx: &mut App) -> Pixels {
+        let lines = SHOWN * cx.density().body.line_height.to_pixels(window.rem_size());
+        let start = |images| self.text(width).small_images().before_image(images);
+        let mut images = 0;
+        let mut words = height_at(width, start(images).only_words(), window, cx);
+        while words < lines {
+            images += 1;
+            words = height_at(width, start(images).only_words(), window, cx);
+        }
+        lines + height_at(width, start(images), window, cx) - words
+    }
+}
+
 impl RenderOnce for SaidInFull {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let offers = self.offers(window, cx);
         let rem = window.rem_size();
-        let line = cx.density().body.line_height.to_pixels(rem);
         let left = self.left + Avatar::SIZE + BESIDE;
         let width = self.width - (left + self.right).to_pixels(rem);
         let space = size(AvailableSpace::Definite(width), AvailableSpace::MinContent);
-        let text = div()
-            .text_color(cx.theme().colors.text)
-            .child(self.text(width));
-        let mut text = text.into_any_element();
-        let height = text.layout_as_root(space, window, cx).height;
-        let hidden = (height / line - SHOWN).round();
-        let long = hidden >= HIDDEN;
+        let color = cx.theme().colors.text;
+        let laid_out = |text: MarkdownText, window: &mut Window, cx: &mut App| {
+            let mut text = div().text_color(color).child(text).into_any_element();
+            let height = text.layout_as_root(space, window, cx).height;
+            (text, height)
+        };
+        let (mut text, mut height) = laid_out(self.text(width), window, cx);
+        let hidden = self.hidden_lines(width, height, window, cx);
         let open = self.said.turned.contains(&Part::Rest);
-        let folded = long && !open;
-        let more = long.then(|| {
+        let folded = hidden.is_some() && !open;
+        if folded {
+            (text, _) = laid_out(self.text(width).small_images(), window, cx);
+            height = self.folded_height(width, window, cx);
+        }
+        let more = hidden.map(|hidden| {
             let label = match open {
                 true => "Show less".to_string(),
                 false => format!("Show {hidden} more lines"),
@@ -424,11 +471,7 @@ impl RenderOnce for SaidInFull {
                 }
             },
         );
-        let text = div().overflow_hidden().child(text.w(width).h(if folded {
-            line * SHOWN
-        } else {
-            height
-        }));
+        let text = div().overflow_hidden().child(text.w(width).h(height));
         let colors = &cx.theme().colors;
         let title_height = cx.density().small.line_height + TITLE;
         let success = self.said.success.and_then(|words| succeeded(words, cx));
@@ -475,3 +518,6 @@ impl RenderOnce for SaidInFull {
             }))
     }
 }
+
+#[cfg(test)]
+mod tests;

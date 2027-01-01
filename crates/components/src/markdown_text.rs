@@ -5,7 +5,7 @@ mod code;
 mod image;
 mod table;
 
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 use gpui::{
     AnyElement, App, ElementId, FontWeight, Hsla, Pixels, SharedString, Window, div, prelude::*,
@@ -15,6 +15,9 @@ use theme::{ActiveTheme, Density, Dp, HAIRLINE, IconSize, TextSize, ThemeColors,
 
 pub use self::code::{CodeLook, Colored, SuggestedLine};
 pub(crate) use self::image::image_name;
+#[cfg(feature = "mocks")]
+pub(crate) use self::image::mocks as image_mocks;
+pub use self::image::{Found, Images};
 use crate::{Callback, Icon, IconName, OnClick as _, child_id, prose::Prose};
 
 /// Between blocks, and more above a heading.
@@ -36,8 +39,12 @@ pub struct MarkdownText {
     document: Rc<Document>,
     width: Pixels,
     look: Rc<[CodeLook]>,
+    images: Option<Rc<dyn Images>>,
     turned: Vec<usize>,
     small: bool,
+    small_images: bool,
+    only_words: bool,
+    before_image: usize,
     on_section: Option<Callback<usize>>,
 }
 
@@ -49,8 +56,12 @@ impl MarkdownText {
             document,
             width,
             look: Rc::default(),
+            images: None,
             turned: Vec::new(),
             small: false,
+            small_images: false,
+            only_words: false,
+            before_image: usize::MAX,
             on_section: None,
         }
     }
@@ -58,6 +69,12 @@ impl MarkdownText {
     /// The colors and changed lines of each block of code, in the document's order.
     pub fn look(mut self, look: Rc<[CodeLook]>) -> Self {
         self.look = look;
+        self
+    }
+
+    /// Where its images come from. Without this, each is a box that says what it shows.
+    pub fn images(mut self, images: Option<Rc<dyn Images>>) -> Self {
+        self.images = images;
         self
     }
 
@@ -81,6 +98,26 @@ impl MarkdownText {
     }
 }
 
+impl MarkdownText {
+    /// Shrinks its images, for a text that only shows its start.
+    pub(crate) fn small_images(mut self) -> Self {
+        self.small_images = true;
+        self
+    }
+
+    /// Leaves its images out, to measure the rest.
+    pub(crate) fn only_words(mut self) -> Self {
+        self.only_words = true;
+        self
+    }
+
+    /// Ends before its image with this index, to measure how far down that is.
+    pub(crate) fn before_image(mut self, index: usize) -> Self {
+        self.before_image = index;
+        self
+    }
+}
+
 impl RenderOnce for MarkdownText {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let text = match self.small {
@@ -99,6 +136,7 @@ impl RenderOnce for MarkdownText {
             density: cx.density().clone(),
             colors: cx.theme().colors.clone(),
             text,
+            images_left: Cell::new(Some(self.before_image)),
         };
         let id = self.id.clone();
         root.child(drawing.column(&self.document.blocks, false, &id, self.width, window, cx))
@@ -111,9 +149,21 @@ struct Drawing<'a> {
     density: Density,
     colors: ThemeColors,
     text: TextSize,
+    /// How many images it goes past before it ends. `None` once it ended.
+    images_left: Cell<Option<usize>>,
 }
 
 impl Drawing<'_> {
+    /// Whether the text goes on past its next part, which may have an image.
+    fn goes_on(&self, has_image: bool) -> bool {
+        if has_image {
+            let left = self.images_left.get();
+            self.images_left
+                .set(left.and_then(|left| left.checked_sub(1)));
+        }
+        self.images_left.get().is_some()
+    }
+
     /// `blocks` one under another. In a list's item, a list goes right under the text it's with.
     fn column(
         &self,
@@ -124,7 +174,12 @@ impl Drawing<'_> {
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
-        let blocks = blocks.iter().enumerate().map(|(index, block)| {
+        let is_image = |block: &Block| matches!(block, Block::Image(_));
+        let blocks = blocks.iter();
+        let blocks = blocks.take_while(|block| self.goes_on(is_image(block)));
+        let blocks = blocks.filter(|block| !(self.look.only_words && is_image(block)));
+        let blocks = blocks.enumerate();
+        let blocks = blocks.map(|(index, block)| {
             let id = child_id(id, index.to_string());
             let above = match block {
                 _ if index == 0 => dp(0.),
@@ -207,9 +262,7 @@ impl Drawing<'_> {
                     .children(content)
                     .into_any_element()
             }
-            Block::Image { alt, address } => {
-                image::named(id, alt, address.clone(), cx).into_any_element()
-            }
+            Block::Image(image) => image::draw(id, image, self.look, width, window, cx),
             Block::Rule => div()
                 .h(HAIRLINE)
                 .w_full()
@@ -276,7 +329,8 @@ impl Drawing<'_> {
         let digits = last.map_or(0, |last| last.to_string().len());
         let mark = MARK.0.max(digits as f32 * 9. + 4.);
         let inside = self.inside(width, dp(mark) + MARK_GAP, window);
-        let items = items.iter().enumerate().map(|(index, item)| {
+        let items = items.iter().take_while(|_| self.goes_on(false));
+        let items = items.enumerate().map(|(index, item)| {
             let id = child_id(&id, index.to_string());
             let line = self.text.line_height;
             let sign = match (item.done, first) {

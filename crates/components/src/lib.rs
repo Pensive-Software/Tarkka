@@ -165,7 +165,7 @@ pub use key_list::KeyList;
 pub use label_pill::{LabelPill, label_color};
 pub use list_row::{ListRow, ListRowHighlight, RowPlace};
 pub use loading_line::LoadingLine;
-pub use markdown_text::{CodeLook, Colored, MarkdownText, SuggestedLine};
+pub use markdown_text::{CodeLook, Colored, Found, Images, MarkdownText, SuggestedLine};
 pub use menu::{MENU_CONTEXT, MenuAction, Opened, OpensMenu};
 pub use merge_form::{MergeForm, MessagePart};
 pub use nav_list::{NavItem, NavList};

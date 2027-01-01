@@ -249,25 +249,31 @@ fn a_tables_rows_are_all_as_wide() {
 
 #[test]
 fn an_image_is_a_block_that_goes_where_its_link_does() {
-    let image = |alt: &str, to: &str| Block::Image {
-        alt: alt.into(),
+    let source = Some("https://c.example/d.png".to_string());
+    let image = |to: &str| Image {
+        alt: "b".into(),
+        source: source.clone(),
         address: Some(to.into()),
+        ..Image::default()
     };
     assert_eq!(
         comment("a ![b](https://c.example/d.png) e"),
         [
             paragraph("a"),
-            image("b", "https://c.example/d.png"),
+            Block::Image(image("https://c.example/d.png")),
             paragraph("e"),
         ]
     );
     assert_eq!(
         comment("[![b](https://c.example/d.png)](https://e.example)"),
-        [image("b", "https://e.example")]
+        [Block::Image(image("https://e.example"))]
     );
     assert_eq!(
-        comment("<img width=\"40\" alt=\"b\" src=\"https://c.example/d.png\" />"),
-        [image("b", "https://c.example/d.png")]
+        comment("<img width=\"40\" height=\"50%\" alt=\"b\" src=\"https://c.example/d.png\" />"),
+        [Block::Image(Image {
+            width: Some(40),
+            ..image("https://c.example/d.png")
+        })]
     );
 }
 
@@ -357,10 +363,12 @@ fn characters_are_named_in_html_as_they_are_in_markdown() {
     let image = "<img src=\"https://a.example/?b=1&amp;c=2\" alt=\"d &mdash; e\">";
     assert_eq!(
         comment(image),
-        [Block::Image {
+        [Block::Image(Image {
             alt: "d — e".into(),
+            source: Some("https://a.example/?b=1&c=2".into()),
             address: Some("https://a.example/?b=1&c=2".into()),
-        }]
+            ..Image::default()
+        })]
     );
 }
 
