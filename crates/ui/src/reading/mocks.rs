@@ -299,6 +299,24 @@ fn talk_long(full: &mut PullRequest) {
     }
 }
 
+fn add_images(full: &mut PullRequest) {
+    talk_long(full);
+    let image = |name: &str| format!("https://github.com/user-attachments/assets/{name}");
+    full.description = format!(
+        "The screen on the pier now says why a boat waits:\n\n\
+         <img width=\"1200\" height=\"750\" alt=\"The screen on the north pier\" src=\"{}\" />\n\n\
+         It said nothing before, so people left.",
+        image("after")
+    );
+    full.remarks.retain(|remark| !remark.by_bot);
+    for remark in &mut full.remarks {
+        remark.text = format!(
+            "It reads well from the train:\n\n![From the train]({})",
+            image("train")
+        );
+    }
+}
+
 /// The everyday one, `with` something about it changed, read from `git`.
 fn from_git(
     git: FakeGit,
@@ -862,6 +880,9 @@ pub(crate) fn mocks() -> Vec<Mock> {
             from_git(FakeGit::default(), talk_long, then, window, cx)
         })
         .size(1100., 1400.),
+        mock_window::mock("reading", "pull_request_images", |window, cx| {
+            from_git(FakeGit::default(), add_images, |_, _, _| {}, window, cx)
+        }),
         // Everything besides the reviews.
         mock_window::fixed("reading", "pull_request_others", |window, cx| {
             let then: Then = |view, _, cx| view.toggle_others(cx);

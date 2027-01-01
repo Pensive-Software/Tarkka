@@ -24,7 +24,7 @@ fn conversation(
     full.remarks = remarks;
     full.threads.truncate(1);
     with(&mut full);
-    Conversation::new(&full, "")
+    Conversation::new(&full, &Reader::default())
 }
 
 fn texts<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> Vec<String> {

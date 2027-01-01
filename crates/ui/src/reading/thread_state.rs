@@ -88,6 +88,7 @@ impl ThreadState {
         let turned = self.turned.iter().filter(|(of, _)| *of == index);
         Said::new(author, written.document.clone())
             .look(written.look.clone())
+            .images(written.images.clone())
             .turned(turned.map(|(_, part)| *part).collect())
     }
 }

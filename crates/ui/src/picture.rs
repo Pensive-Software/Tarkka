@@ -6,12 +6,18 @@ use components::Picture;
 use gpui::{App, RenderImage};
 use image::{DynamicImage, Frame, ImageDecoder as _, ImageReader, metadata::Orientation};
 
+/// The most bytes of pixels to decode. A file of a few KB can claim to have any number of them.
+const LARGEST: u64 = 160 * 1024 * 1024;
+
 /// Decodes the picture file in `bytes`, and shrinks the picture until neither side is longer than
-/// `longest`. Gives `None` when `bytes` isn't a picture that can be decoded. Decoding is slow, so call
-/// this off the UI thread.
+/// `longest`. Gives `None` when `bytes` isn't a picture that can be decoded, or has more than `LARGEST`.
+/// Decoding is slow, so call this off the UI thread.
 pub(crate) fn picture(bytes: &[u8], longest: u32) -> Option<Picture> {
     let reader = ImageReader::new(Cursor::new(bytes));
     let mut decoder = reader.with_guessed_format().ok()?.into_decoder().ok()?;
+    if decoder.total_bytes() > LARGEST {
+        return None;
+    }
     let turned = decoder.orientation().unwrap_or(Orientation::NoTransforms);
     let mut image = DynamicImage::from_decoder(decoder).ok()?;
     image.apply_orientation(turned);

@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use components::{CodeLook, Colored, LineKind, SuggestedLine};
+use components::{CodeLook, Colored, Images, LineKind, SuggestedLine};
 use markdown::{Code, Document};
 use model::{ChangedLines, LanguageHint, LineDiff, changed_words, highlight};
 
@@ -12,6 +12,29 @@ use crate::{editor::local_range, syntax_role::syntax_role};
 pub(crate) struct Written {
     pub document: Rc<Document>,
     pub look: Rc<[CodeLook]>,
+    /// Where its images come from.
+    pub images: Option<Rc<dyn Images>>,
+}
+
+/// Reads what people write in one repository.
+#[derive(Default)]
+pub(crate) struct Reader {
+    /// What the address of a number such as `#12` starts with, when it's known.
+    pub issues: Option<String>,
+    pub images: Option<Rc<dyn Images>>,
+}
+
+impl Reader {
+    pub fn read(&self, markdown: &str) -> Written {
+        let document = match &self.issues {
+            Some(issues) => Document::comment_in(markdown, issues),
+            None => Document::comment(markdown),
+        };
+        Written {
+            images: self.images.clone(),
+            ..Written::new(document)
+        }
+    }
 }
 
 /// The lines a suggestion would replace.
@@ -28,7 +51,14 @@ impl Written {
         Self {
             document: document.into(),
             look: Rc::default(),
+            images: None,
         }
+    }
+
+    /// Whether it has the image whose address in it is `source`.
+    pub fn shows(&self, source: &str) -> bool {
+        let images = self.document.images();
+        images.iter().any(|it| it.source.as_deref() == Some(source))
     }
 
     /// Keeps the colors of `was` when it says the same.

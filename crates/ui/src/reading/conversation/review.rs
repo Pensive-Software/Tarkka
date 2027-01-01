@@ -7,7 +7,7 @@ use gpui::{AnyElement, Context, Pixels, SharedString, prelude::*};
 use model::{PullRequest, Remark, ReviewThread, Verdict};
 
 use super::{Piece, entry::Entry, line_comment::LineComment};
-use crate::reading::ReadingView;
+use crate::{reading::ReadingView, written::Reader};
 
 pub(super) struct Review {
     pub entry: Entry,
@@ -16,7 +16,11 @@ pub(super) struct Review {
 
 /// One for each reviewer, with the verdict that still counts, and for anyone else with an open
 /// comment on the code. The oldest comes first. Takes what they show out of `remarks`.
-pub(super) fn reviews(full: &PullRequest, issues: &str, remarks: &mut Vec<&Remark>) -> Vec<Review> {
+pub(super) fn reviews(
+    full: &PullRequest,
+    reader: &Reader,
+    remarks: &mut Vec<&Remark>,
+) -> Vec<Review> {
     let mut reviews: Vec<Review> = Vec::new();
     for known in &full.pull.reviews {
         let shows = |remark: &&Remark| {
@@ -24,14 +28,14 @@ pub(super) fn reviews(full: &PullRequest, issues: &str, remarks: &mut Vec<&Remar
         };
         let remark = remarks.iter().rposition(shows).map(|at| remarks.remove(at));
         let entry = match remark {
-            Some(remark) => Entry::new(remark, issues),
+            Some(remark) => Entry::new(remark, reader),
             None => Entry::without_words(known.by.clone(), Some(known.verdict), known.at),
         };
         // Any other has nothing to show here, such as one that only replies to someone's comment.
         if remark.is_some() || started_by(&known.by, full).next().is_some() {
             reviews.push(Review {
                 entry,
-                line_comments: open_by(&known.by, full, issues),
+                line_comments: open_by(&known.by, full, reader),
             });
         }
     }
@@ -42,7 +46,7 @@ pub(super) fn reviews(full: &PullRequest, issues: &str, remarks: &mut Vec<&Remar
         if !reviews.iter().any(|review| review.entry.author == person) {
             let person = SharedString::from(person.to_string());
             reviews.push(Review {
-                line_comments: open_by(&person, full, issues),
+                line_comments: open_by(&person, full, reader),
                 entry: Entry::without_words(person, None::<Verdict>, at),
             });
         }
@@ -65,9 +69,9 @@ fn started_by<'a>(
     threads.filter(move |thread| starter(thread).is_some_and(|(by, _)| by == person))
 }
 
-fn open_by(person: &str, full: &PullRequest, issues: &str) -> Vec<LineComment> {
+fn open_by(person: &str, full: &PullRequest, reader: &Reader) -> Vec<LineComment> {
     let open = started_by(person, full).filter(|thread| !thread.resolved);
-    open.filter_map(|thread| LineComment::new(thread, issues))
+    open.filter_map(|thread| LineComment::new(thread, reader))
         .collect()
 }
 

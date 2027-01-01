@@ -10,6 +10,7 @@ use crate::{
         tests::settle,
     },
     test_support::{click, px},
+    written::Reader,
 };
 
 fn page(
@@ -201,7 +202,7 @@ fn nothing_is_listed_once_every_check_was_skipped(cx: &mut TestAppContext) {
         for check in &mut full.checks {
             check.state = CheckState::Skipped;
         }
-        overview.show(Rc::new(full), "", cx);
+        overview.show(Rc::new(full), &Reader::default(), cx);
         cx.notify();
     });
     settle(cx);

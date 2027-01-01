@@ -18,6 +18,7 @@ mod files_list;
 mod folded_list;
 mod follow;
 mod geometry;
+mod images;
 mod line_menu;
 mod lines;
 mod loading;
@@ -85,6 +86,7 @@ use self::{
     dropped::Dropped,
     files_list::FilesList,
     geometry::Geometry,
+    images::PageImages,
     lines::Lines,
     loading::Loading,
     measure::Measured,
@@ -247,6 +249,7 @@ pub(crate) struct ReadingView {
     /// The row to keep in place and where its top was, once what's above it has other rows.
     held: Option<(usize, Pixels)>,
     scroll: SmoothScroll,
+    images: Option<Rc<PageImages>>,
     viewport: SyntaxViewport,
     /// Their lines were colored for the last frame.
     colored: Vec<WeakEntity<Document>>,
@@ -320,6 +323,7 @@ impl ReadingView {
             wanted: None,
             held: None,
             scroll: SmoothScroll::new(),
+            images: None,
             viewport: SyntaxViewport::default(),
             colored: Vec::new(),
             hovered_title: None,
@@ -460,6 +464,7 @@ impl Render for ReadingView {
             window.focus(&self.focus_handle, cx);
         }
         self.color_comments(cx);
+        self.follow_images(window);
         self.measure_cards(window, cx);
         self.measure_writing(window, cx);
         self.measure_overview(window, cx);

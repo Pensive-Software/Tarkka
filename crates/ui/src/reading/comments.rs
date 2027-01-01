@@ -4,7 +4,6 @@ use std::{path::PathBuf, rc::Rc, time::SystemTime};
 
 use components::{CodeLook, Said};
 use gpui::{App, SharedString, Task};
-use markdown::Document;
 use model::{DiffLine, ForgeId, PendingId, ReviewComment, ReviewPlace, ReviewThread};
 
 use super::{
@@ -19,7 +18,7 @@ use super::{
 };
 use crate::{
     age::age_or_now,
-    written::{Replaced, Written},
+    written::{Reader, Replaced, Written},
 };
 
 /// Who a comment that isn't sent is from.
@@ -223,8 +222,7 @@ pub(super) struct Comments {
     /// In the order the page has them.
     order: Vec<CommentId>,
     next: CommentId,
-    /// What the address of a number such as `#12` starts with, when it's known.
-    pub issues: Option<String>,
+    pub reader: Reader,
 }
 
 impl Comments {
@@ -334,11 +332,7 @@ impl Comments {
 
     fn read(&self, thread: &ReviewThread) -> Vec<Written> {
         let comments = thread.comments.iter();
-        let documents = comments.map(|comment| match &self.issues {
-            Some(issues) => Document::comment_in(&comment.text, issues),
-            None => Document::comment(&comment.text),
-        });
-        documents.map(Written::new).collect()
+        comments.map(|it| self.reader.read(&it.text)).collect()
     }
 
     pub fn add_unsent(
