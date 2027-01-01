@@ -29,7 +29,7 @@ use crate::{
 };
 
 /// Git's refusal of a push the remote is ahead of.
-const PUSH_REJECTED: &str = "`git push --quiet` failed in ~/Projects/tarkka: \
+const PUSH_REJECTED: &str = "`git push --porcelain` failed in ~/Projects/tarkka: \
     ! [rejected] feat/command-palette -> feat/command-palette (fetch first)";
 
 /// A commit message with a title and a description, both longer than the commit box is wide.

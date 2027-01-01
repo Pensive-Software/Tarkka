@@ -78,6 +78,9 @@ impl ChangesPanel {
                 _ => self.stopped(cx),
             }
         }
+        if let Some(Control::Commit | Control::Abort) = control {
+            self.follow_merge(cx);
+        }
         if let (Some(control), Some(notice)) = (control, &finished.notice) {
             self.show_notice(control, notice.clone(), cx);
             if matches!(control, Control::Stashed(_)) {

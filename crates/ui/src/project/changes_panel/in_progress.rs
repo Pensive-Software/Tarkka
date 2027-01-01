@@ -28,9 +28,21 @@ impl ChangesPanel {
     pub(super) fn stopped(&mut self, cx: &mut Context<Self>) {
         if let Some(merging) = self.worktree.changes(cx).merging().cloned() {
             self.typed_before_merge = self.message.read(cx).text().to_string().into();
+            self.merge_message = Some(merging.message.clone());
             self.offer_message(merging.message, cx);
         }
         cx.emit(ChangesEvent::ResolvePicked(None));
+    }
+
+    /// Takes Git's message back once the merge is over, whichever window ended it.
+    pub(super) fn follow_merge(&mut self, cx: &mut Context<Self>) {
+        if self.worktree.changes(cx).merging().is_none()
+            && let Some(offered) = self.merge_message.take()
+            && offered == *self.message.read(cx).text()
+        {
+            self.message
+                .update(cx, |message, cx| message.set_text("", cx));
+        }
     }
 
     /// Has `message` ready to commit with, unless something else is typed.

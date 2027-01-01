@@ -88,13 +88,20 @@ pub(crate) fn push(cli: &Runner<'_>) -> Result<bool> {
 fn push_to_upstream(cli: &Runner<'_>) -> Result<bool> {
     let pushed = cli.git(&["push", "--porcelain"]).map_err(|mut error| {
         if let Some(failed) = error.downcast_mut::<GitFailed>() {
-            // Why each branch was refused, which only stdout has with `--porcelain`.
-            let refused = failed.stdout.lines().filter(|line| line.starts_with("!\t"));
-            let refused: Vec<_> = refused.chain([failed.reason.as_str()]).collect();
+            let refused = failed.stdout.lines().filter_map(refusal);
+            let refused: Vec<_> = refused.chain([failed.reason.clone()]).collect();
             failed.reason = refused.join("\n");
         }
         error
     })?;
     let sent = |line: &[u8]| matches!(line, [b' ' | b'+' | b'-' | b'*', b'\t', ..]);
     Ok(pushed.split(|&byte| byte == b'\n').any(sent))
+}
+
+/// Why a branch was refused, as Git words it without `--porcelain`, which has it only on stdout.
+fn refusal(line: &str) -> Option<String> {
+    let (refs, why) = line.strip_prefix("!\t")?.split_once('\t')?;
+    let (status, reason) = why.split_at(why.find(']')? + 1);
+    let refs = refs.replace("refs/heads/", "").replace(':', " -> ");
+    Some(format!("! {status} {refs}{reason}"))
 }

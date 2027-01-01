@@ -963,6 +963,29 @@ fn a_message_typed_before_the_merge_isnt_the_merges(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_second_window_opens_the_screen_and_drops_the_merges_message(cx: &mut TestAppContext) {
+    for aborts in [false, true] {
+        let mut app = App::new(cx);
+        let mut second = app.open_changes(DOTFILES);
+        let mut window = app.open_changes(DOTFILES);
+        window.pick_in_palette("merge into");
+        window.type_text(WORK_SETUP);
+        window.press(Key::Confirm);
+        assert!(is_open(&mut second));
+        second.click("leave-conflicts");
+        assert!(second.shows("commit-message:Merge branch 'work-setup'"));
+        if aborts {
+            window.click("confirm:Abort merge");
+            window.click("confirm:Abort merge?");
+        } else {
+            settle_all(&mut window);
+            window.click("next:Commit merge");
+        }
+        assert!(second.shows("commit-message:"));
+    }
+}
+
+#[gpui::test]
 fn a_message_typed_for_the_merge_is_the_merges(cx: &mut TestAppContext) {
     let (app, mut window) = merging(cx);
     window.click("input:Commit message");

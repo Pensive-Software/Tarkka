@@ -2334,7 +2334,8 @@ fn a_push_says_why_it_was_refused_and_whether_it_sent_anything() {
     let repo = diverged(false);
     let push = || GitCli::from_env().push(&repo.path(), Trust::Trusted);
     let refused = push().unwrap_err().to_string();
-    assert!(refused.contains("(non-fast-forward)"), "{refused}");
+    let why = "! [rejected] main -> main (non-fast-forward)\n";
+    assert!(refused.contains(why), "{refused}");
 
     repo.run(&["reset", "-q", "--hard", "origin/main"]);
     repo.run(&["config", "push.followTags", "true"]);

@@ -346,7 +346,10 @@ impl FakeGit {
                 "fatal: could not read Username for 'https://github.com': terminal prompts disabled"
             ),
             RefusedWrite::Push => {
-                bail!("`git push --quiet` failed in {worktree}: ! [rejected] (fetch first)")
+                bail!(
+                    "`git push --porcelain` failed in {worktree}: \
+                     ! [rejected] main -> main (fetch first)"
+                )
             }
             RefusedWrite::Commit => {
                 bail!("`git commit --quiet` failed in {worktree}: the pre-commit hook failed")

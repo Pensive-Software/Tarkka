@@ -125,3 +125,22 @@ fn work_claimed_only_as_it_ends_doesnt_toast(cx: &mut TestAppContext) {
     let notices = cx.update(Notices::global);
     notices.read_with(cx, |notices, _| assert!(notices.toasts().is_empty()));
 }
+
+#[gpui::test]
+async fn a_merge_toasts_what_it_merged(cx: &mut TestAppContext) {
+    let projects = projects(cx);
+    let merge = Operation::Merge {
+        worktree: fixtures::TARKKA_ROOT.into(),
+        branch: "work-setup".into(),
+    };
+    let merged = projects.update(cx, |projects, cx| {
+        let merges = |_: &mut Projects, _, _: &mut Context<Projects>| Task::ready(Ok(()));
+        projects.run(merge, None, merges, |()| Says::Done, cx)
+    });
+    merged.await.unwrap();
+    let notices = cx.update(Notices::global);
+    notices.read_with(cx, |notices, _| {
+        let toasts: Vec<_> = notices.toasts().iter().map(|(_, it)| &it.title).collect();
+        assert_eq!(toasts, ["Merged work-setup"]);
+    });
+}

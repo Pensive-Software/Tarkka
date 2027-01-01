@@ -109,6 +109,8 @@ pub(crate) struct ChangesPanel {
     message: Entity<TextInput>,
     /// What was typed there when a merge stopped, which is for another commit.
     typed_before_merge: SharedString,
+    /// What Git offered to commit that merge with.
+    merge_message: Option<SharedString>,
     /// The commit the commit box is amending, which only counts while it's the newest.
     amending: Option<SharedString>,
     /// The commit whose menu opened last, whose row shows how reverting it goes.
@@ -187,6 +189,7 @@ impl ChangesPanel {
             warning: Popover::default(),
             unsaved: Popover::default(),
             typed_before_merge: SharedString::default(),
+            merge_message: None,
             pull_menu: Popover::default(),
             aborting: None,
             _open,
