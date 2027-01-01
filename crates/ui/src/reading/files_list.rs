@@ -13,7 +13,7 @@ use settings::Scope;
 use theme::{ActiveTheme, IconSize, Typeset, dp};
 
 use super::{
-    FINDING, FindFile, NextMatch, PreviousMatch, ReadingView, checks::failed_mark,
+    FINDING, FindFile, NextMatch, PreviousMatch, ReadingView, checks::failed_mark, file_id,
     loading::Loading, noted_bounds, subject::Subject,
 };
 use crate::{
@@ -436,7 +436,7 @@ impl ReadingView {
     }
 
     fn file_row(&self, index: usize, cx: &mut Context<Self>) -> ListRow {
-        let layout = self.lines.layout;
+        let layout = self.layout;
         let file = &self.files[index];
         let change = &file.file.change;
         let ends_with = match file.body.no_lines() {
@@ -447,7 +447,7 @@ impl ReadingView {
                 .into_any_element(),
             None => DiffStat::new(change.added, change.removed).into_any_element(),
         };
-        ListRow::new(("file", index), change.name())
+        ListRow::new(file_id(&change.path), change.name())
             .narrow()
             .leading(file_icon(&change.path, &self.projects, cx))
             .crossed_out(change.status() == FileStatus::Deleted)
@@ -459,7 +459,7 @@ impl ReadingView {
             .on_click(view_callback_with(
                 cx,
                 move |this: &mut Self, _: usize, window, cx| {
-                    if this.lines.layout == layout {
+                    if this.layout == layout {
                         this.open_file(index, window, cx)
                     }
                 },

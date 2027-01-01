@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use gpui::{Modifiers, SharedString, TestAppContext, size};
+use gpui::{Modifiers, MouseButton, SharedString, TestAppContext, size};
 use model::{
     Block, ForgeBackend as _, ForgeProblem, MergeQueue, Mergeable, MergedBy, PullRequest,
     PullRequestState, QueuePlace, StateChange,
@@ -40,6 +40,20 @@ fn a_draft_is_marked_as_ready_and_made_one_again(cx: &mut TestAppContext) {
     page.pick_action("menu-item:Convert to draft");
     assert!(page.has("stands:Draft"));
     assert!(page.read_there().pull.draft);
+}
+
+#[gpui::test]
+fn a_press_isn_t_released_on_what_the_button_does_next(cx: &mut TestAppContext) {
+    let mut page = Shown::with(|full| full.change(StateChange::ConvertToDraft), cx);
+    let ready = page.cx.debug_bounds("button:Mark as ready").unwrap();
+    let button = MouseButton::Left;
+    (page.cx).simulate_mouse_down(ready.center(), button, Modifiers::none());
+    page.change_elsewhere(StateChange::MarkReady);
+    let merge = page.cx.debug_bounds("button:Merge").unwrap();
+    assert!(merge.contains(&ready.center()));
+    (page.cx).simulate_mouse_up(ready.center(), button, Modifiers::none());
+    settle(page.cx);
+    assert!(!page.has("merge-form"));
 }
 
 #[gpui::test]

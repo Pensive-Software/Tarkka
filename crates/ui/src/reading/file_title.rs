@@ -4,11 +4,11 @@ use components::{
     Button, ButtonStyle, DiffStat, DrawnApart as _, FadeText, Icon, IconButton, IconName, RingFill,
     StatusRing, text_tooltip,
 };
-use gpui::{AnyElement, Context, ElementId, SharedString, Window, div, prelude::*};
+use gpui::{AnyElement, Context, SharedString, Window, div, prelude::*};
 use model::{FileStatus, Staging};
 use theme::{ActiveTheme, IconSize, Typeset, dp};
 
-use super::{ReadingEvent, ReadingView, StageFile, lines::Body, measure::header_height};
+use super::{ReadingEvent, ReadingView, StageFile, file_id, lines::Body, measure::header_height};
 use crate::{file_icon::file_icon, shortcut::shortcut, view_callback};
 
 impl ReadingView {
@@ -28,7 +28,8 @@ impl ReadingView {
 
     /// A title has its buttons while its file is being read or the pointer is on it.
     fn is_near(&self, file: usize) -> bool {
-        self.current_file() == Some(file) || self.hovered_title == Some(file)
+        self.current_file() == Some(file)
+            || self.hovered_title.as_ref() == Some(&self.files[file].file.change.path)
     }
 
     fn offers_stage(&self, file: usize) -> bool {
@@ -61,6 +62,7 @@ impl ReadingView {
             None => change.folder(),
         };
         let name = change.name();
+        let path = change.path.clone();
         let (added, removed) = match &page_file.body {
             Body::Note(why) if !why.blocks() => (0, 0),
             _ => (change.added, change.removed),
@@ -71,13 +73,12 @@ impl ReadingView {
             false => colors.text_strong,
         };
         div()
-            .id(ElementId::NamedInteger(
+            .id((
+                file_id(&path),
                 match sticky {
                     true => "sticky-title",
                     false => "title",
-                }
-                .into(),
-                file as u64,
+                },
             ))
             .debug_selector(|| format!("reading-file:{name}"))
             .flex()
@@ -92,8 +93,8 @@ impl ReadingView {
             .typeset(density.body)
             .whitespace_nowrap()
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                if *hovered || this.hovered_title == Some(file) {
-                    this.hovered_title = hovered.then_some(file);
+                if *hovered || this.hovered_title.as_ref() == Some(&path) {
+                    this.hovered_title = hovered.then(|| path.clone());
                     cx.notify();
                 }
             }))
@@ -137,16 +138,16 @@ impl ReadingView {
             && self.files[file].file.document.is_some();
         let path = change.path.clone();
         let edit = (self.is_near(file) && editable).then(|| {
-            IconButton::new(("edit", file), IconName::Pencil)
+            IconButton::new("edit", IconName::Pencil)
                 .on_raised()
                 .tooltip("Edit file")
                 .on_click(view_callback(cx, move |_: &mut Self, _, cx| {
                     cx.emit(ReadingEvent::Open(path.clone()))
                 }))
         });
-        let layout = self.lines.layout;
+        let layout = self.layout;
         let toggle = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
-            if this.lines.layout == layout {
+            if this.layout == layout {
                 this.ask_to_stage(file, cx)
             }
         };
@@ -161,7 +162,7 @@ impl ReadingView {
         let staged = staged.filter(|_| !tight).map(|label| {
             let colors = &cx.theme().colors;
             div()
-                .id(("staged", file))
+                .id("staged")
                 .flex()
                 .items_center()
                 .gap(dp(6.))
@@ -173,7 +174,7 @@ impl ReadingView {
                         .color(colors.text_faint)
                         .into_any_element(),
                     // As the Changes panel marks it.
-                    false => StatusRing::new(("partly", file), RingFill::Half)
+                    false => StatusRing::new("partly", RingFill::Half)
                         .size(dp(10.))
                         .color(|colors| colors.text_faint)
                         .into_any_element(),
@@ -192,7 +193,7 @@ impl ReadingView {
         });
         let stage = self.offers_stage(file).then(|| {
             let keys = shortcut(&StageFile, cx).filter(|_| !narrow);
-            Button::new(("stage", file), "Stage")
+            Button::new("stage", "Stage")
                 .style(ButtonStyle::Quiet)
                 .small()
                 .when_some(keys, Button::shortcut)

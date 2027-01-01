@@ -66,8 +66,8 @@ use std::{
 
 use components::{SmoothScroll, draw_again};
 use gpui::{
-    App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, Pixels, SharedString,
-    Subscription, Task, WeakEntity, Window, actions, canvas, div, prelude::*,
+    App, Bounds, Context, ElementId, Entity, EventEmitter, FocusHandle, Focusable, Pixels,
+    SharedString, Subscription, Task, WeakEntity, Window, actions, canvas, div, prelude::*,
 };
 use model::{
     Document, Projects, PullRequestSummary, ReviewThread, Source, SyntaxViewport, list_order,
@@ -236,6 +236,9 @@ pub(crate) struct ReadingView {
     files: Vec<PageFile>,
     list: FilesList,
     lines: Lines,
+    /// Differs each time the page is laid out. The pointer can act on the last frame just after
+    /// that, so a handler that knows a row or file by its place checks this first.
+    layout: usize,
     geometry: Geometry,
     /// What `geometry` was worked out from. `None` when it has to be again.
     measured: Option<Measured>,
@@ -259,7 +262,7 @@ pub(crate) struct ReadingView {
     viewport: SyntaxViewport,
     /// Their lines were colored for the last frame.
     colored: Vec<WeakEntity<Document>>,
-    hovered_title: Option<usize>,
+    hovered_title: Option<PathBuf>,
     find: Entity<TextInput>,
     keys_open: bool,
     /// `None` for a page that never says who last changed its lines.
@@ -320,6 +323,7 @@ impl ReadingView {
             list,
             files,
             lines: Lines::default(),
+            layout: 0,
             geometry: Geometry::default(),
             measured: None,
             bounds: Rc::default(),
@@ -412,9 +416,8 @@ impl ReadingView {
     /// Call it when what goes under the lines changed.
     fn lay_out(&mut self) {
         let under = self.comments.rows().chain(self.writing_row());
-        let layout = self.lines.layout + 1;
         self.lines = Lines::new(self.files.iter().map(|file| &file.body), under);
-        self.lines.layout = layout;
+        self.layout += 1;
         self.comments.put_in_order(&self.lines);
         self.current = (self.current).min(self.lines.changes.len().saturating_sub(1));
         self.measured = None;
@@ -543,6 +546,12 @@ impl Render for ReadingView {
             .children(self.image_gallery(window, cx))
             .children(self.render_line_menu(cx))
     }
+}
+
+/// A press and a release are on the same control when its id is the same, so an id that had the file's
+/// place could belong to another file by the release.
+fn file_id(path: &Path) -> ElementId {
+    ElementId::Path(path.into())
 }
 
 /// Notes where the element it fills is painted, and draws the view again when that changed.

@@ -151,9 +151,9 @@ impl ReadingView {
         let Some((beside, document)) = self.beside(row) else {
             return Some(BlameMark::default());
         };
-        let layout = self.lines.layout;
+        let layout = self.layout;
         let on_hover = view_callback_with(cx, move |this: &mut Self, hovered, _, cx| {
-            if this.lines.layout == layout {
+            if this.layout == layout {
                 this.hover_blame(row, hovered, cx)
             }
         });

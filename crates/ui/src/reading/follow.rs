@@ -122,7 +122,6 @@ impl ReadingView {
         self.keep_draft(draft, kept, &followed, cx);
         self.follow_comments(&followed, cx);
         self.pick = (self.pick).and_then(|pick| followed.pick(pick, &self.files, cx));
-        self.hovered_title = self.hovered_title.and_then(|file| followed.place(file));
         if !same_paths {
             let paths = (self.files.iter())
                 .map(|file| file.file.change.path.clone())

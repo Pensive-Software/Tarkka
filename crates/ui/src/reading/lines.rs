@@ -130,9 +130,6 @@ impl NoLines {
 
 #[derive(Default)]
 pub(super) struct Lines {
-    /// Differs each time the page is laid out. The pointer can act on the last frame just after
-    /// that, so a handler that knows a row or file by its place checks this first.
-    pub layout: usize,
     pub rows: Vec<PageRow>,
     pub changes: Vec<Change>,
     files: Vec<FileLines>,

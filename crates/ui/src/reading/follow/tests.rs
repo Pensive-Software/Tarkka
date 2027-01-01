@@ -579,3 +579,54 @@ fn a_click_leaves_the_file_that_took_the_place_of_its_own_alone(cx: &mut TestApp
         }
     }
 }
+
+#[gpui::test]
+fn a_press_on_a_file_isn_t_released_on_the_one_that_took_its_place(cx: &mut TestAppContext) {
+    let (view, files, cx) = page(cx);
+    let (a, b, c) = (&files[0], &files[1], &files[2]);
+    view.update(cx, |view, _| view.listed_beside = false);
+    cx.simulate_resize(size(px(1000.), px(900.)));
+    let staged = Rc::new(Cell::new(false));
+    let asked = staged.clone();
+    let _staged = cx.update(|_, cx| {
+        cx.subscribe(&view, move |_, event, _| {
+            asked.set(asked.get() || matches!(event, ReadingEvent::ToggleStaged(_)))
+        })
+    });
+    for (target, then) in [("button:Stage", "c.rs"), ("row-selected:b.rs", "a.rs")] {
+        set_files(&view, &[a, b, c], cx);
+        go_to(&view, "b.rs", cx);
+        let position = cx.debug_bounds(target).expect(target).center();
+        cx.simulate_mouse_move(position, None, Modifiers::none());
+        cx.simulate_mouse_down(position, MouseButton::Left, Modifiers::none());
+        set_files(&view, &[a, c], cx);
+        go_to(&view, then, cx);
+        let before = view.read_with(cx, |view, _| view.current);
+        cx.simulate_mouse_up(position, MouseButton::Left, Modifiers::none());
+        settle(cx);
+        assert!(!staged.get(), "{target}");
+        let after = view.read_with(cx, |view, _| view.current);
+        assert_eq!(after, before, "{target}");
+    }
+}
+
+#[gpui::test]
+fn reaching_the_title_of_a_file_that_just_left_keeps_the_page_going(cx: &mut TestAppContext) {
+    let (view, files, cx) = page(cx);
+    // All three show at once, so that nothing takes the place of the last one's title.
+    cx.simulate_resize(size(px(1000.), px(1400.)));
+    settle(cx);
+    let title = cx.debug_bounds("reading-file:c.rs").unwrap();
+    let reach = MouseMoveEvent {
+        position: title.center(),
+        pressed_button: None,
+        modifiers: Modifiers::none(),
+    };
+    let leave = |view: &mut ReadingView, cx: &mut Context<ReadingView>| {
+        view.set_files(vec![files[0].clone()], cx)
+    };
+    before_next_frame(&view, leave, reach.to_platform_input(), cx);
+    edit(&view, "a.rs", "a.rs 30\n", "more\na.rs 30\n", cx);
+    let rows = view.read_with(cx, |view, _| view.lines.changes[0].rows.len());
+    assert_eq!(rows, 11);
+}

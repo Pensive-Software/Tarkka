@@ -293,13 +293,13 @@ impl ReadingView {
         line: AnyElement,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let layout = self.lines.layout;
+        let layout = self.layout;
         div()
             .debug_selector(|| format!("reading-row:{row}"))
             .on_mouse_down(
                 gpui::MouseButton::Left,
                 cx.listener(move |this, event, window, cx| {
-                    if this.lines.layout == layout {
+                    if this.layout == layout {
                         this.press_line(row, event, window, cx)
                     }
                 }),
@@ -307,13 +307,13 @@ impl ReadingView {
             .on_mouse_down(
                 gpui::MouseButton::Right,
                 cx.listener(move |this, event, window, cx| {
-                    if this.lines.layout == layout {
+                    if this.layout == layout {
                         this.right_click_line(row, event, window, cx)
                     }
                 }),
             )
             .on_mouse_move(cx.listener(move |this, event, _, cx| {
-                if this.lines.layout == layout {
+                if this.layout == layout {
                     this.drag_over(row, event, cx)
                 }
             }))

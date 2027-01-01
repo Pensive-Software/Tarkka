@@ -216,7 +216,7 @@ impl ReadingView {
         let changing = self.pull_request.as_ref()?.forge.read(cx).changing();
         let changing = changing.filter(|it| it.failed.is_none());
         let (button, more) = if self.offers_merge(cx) {
-            let button = Button::new("next", "Merge")
+            let button = Button::new("merge", "Merge")
                 .disabled(matches!(full.mergeable, Some(Mergeable::Blocked(_))))
                 .tooltip("Merge", shortcut(&OpenMerge, cx))
                 .on_click(view_callback(
@@ -228,18 +228,18 @@ impl ReadingView {
                 ));
             (button, &*full.can)
         } else if let Some((&change, more)) = full.can.split_first() {
-            let button = Button::new("next", words(change).does)
+            let does = words(change).does;
+            let button = Button::new(does, does)
                 .on_click(view_callback(cx, move |this: &mut Self, window, cx| {
                     this.change_state(change, window, cx)
                 }));
             (button, more)
         } else {
             let above = next_in_stack(full)?.clone();
-            let button = Button::new("next", format!("Open #{}", above.number)).on_click(
-                view_callback(cx, move |_: &mut Self, _, cx| {
+            let button = Button::new(("open", above.number), format!("Open #{}", above.number))
+                .on_click(view_callback(cx, move |_: &mut Self, _, cx| {
                     cx.emit(ReadingEvent::OpenStacked(above.clone().into()))
-                }),
-            );
+                }));
             (button, &[][..])
         };
         let button = match changing {

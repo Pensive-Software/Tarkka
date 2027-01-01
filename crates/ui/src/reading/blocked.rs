@@ -5,7 +5,7 @@ use gpui::{AnyElement, Context, Window, div, prelude::*};
 use model::Desktop;
 use theme::{ActiveTheme, Density, Dp, IconSize, Typeset, dp};
 
-use super::{ReadingEvent, ReadingView, lines::NoLines};
+use super::{ReadingEvent, ReadingView, file_id, lines::NoLines};
 use crate::view_callback;
 
 /// Under this much of the page, its button goes on a line of its own.
@@ -30,7 +30,7 @@ impl ReadingView {
         let read = &self.files[file].file;
         let path = read.change.path.clone();
         let button = |label| {
-            Button::new(("unblock", file), label)
+            Button::new((file_id(&read.change.path), "unblock"), label)
                 .style(ButtonStyle::Outline)
                 .small()
         };
