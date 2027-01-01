@@ -12,7 +12,8 @@ use strum::{IntoStaticStr, VariantArray};
 use theme::{ActiveTheme, IconSize, ThemeColors, Typeset, dp};
 
 use crate::{
-    Animate, Callback, Icon, IconName, child_id, tooltip::text_tooltip, transition::transition,
+    Animate, Callback, DrawnApart as _, Icon, IconName, child_id, tooltip::text_tooltip,
+    transition::transition,
 };
 
 /// How long the control, and the frame around its conflict, take to show a new answer.
@@ -118,7 +119,7 @@ impl AnswerButtons {
             .text_color(color)
             .hover(move |half| half.bg(hover).text_color(strong))
             .child(icon)
-            .tooltip(text_tooltip(tooltip.into()))
+            .with_tooltip(text_tooltip(tooltip.into()))
             .when_some(self.on_answer.clone(), |half, on_answer| {
                 half.on_click(move |_, window, cx| {
                     cx.stop_propagation();

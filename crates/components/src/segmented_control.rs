@@ -11,7 +11,7 @@ use gpui::{
 use theme::{ActiveTheme, ColorRole, IconSize, Typeset, dp};
 
 use crate::{
-    Animate, Callback, FadeText, Icon, IconName, child_id,
+    Animate, Callback, DrawnApart as _, FadeText, Icon, IconName, child_id,
     hover::{TracksHover, hover_state},
     tooltip::text_tooltip,
     transition::transition,
@@ -295,7 +295,7 @@ impl RenderOnce for SegmentedControl {
                     })),
             }
             .when_some(tooltip, |option, tooltip| {
-                option.tooltip(text_tooltip(tooltip))
+                option.with_tooltip(text_tooltip(tooltip))
             })
             .when_some(on_select.clone(), |option, handler| {
                 option.on_click(move |_, window, cx| {

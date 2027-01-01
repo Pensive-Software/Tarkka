@@ -4,7 +4,7 @@ use gpui::{App, ElementId, SharedString, Window, div, prelude::*};
 use theme::{ActiveTheme, ColorRole, Dp, IconSize, dp};
 
 use crate::{
-    Callback, Icon, IconName, OnClick as _, Spinner, Tone, callback, outcome,
+    Callback, DrawnApart as _, Icon, IconName, OnClick as _, Spinner, Tone, callback, outcome,
     tooltip::tooltip_with_keys,
 };
 
@@ -139,7 +139,7 @@ impl RenderOnce for IconButton {
             .when_some(self.tooltip, |button, text| {
                 button
                     .debug_selector(|| format!("icon-button:{text}"))
-                    .tooltip(tooltip_with_keys(text, self.keys))
+                    .with_tooltip(tooltip_with_keys(text, self.keys))
             })
             .child(ring)
             .when(!self.busy, |button| button.on_click_callback(self.on_click))

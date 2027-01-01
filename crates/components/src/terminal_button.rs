@@ -7,7 +7,7 @@ use gpui::{AnyElement, App, SharedString, Window, div, prelude::*};
 use theme::{ActiveTheme, IconSize, Typeset, dp};
 
 use crate::{
-    Callback, Icon, IconButton, IconName, Opened, callback,
+    Callback, DrawnApart as _, Icon, IconButton, IconName, Opened, callback,
     menu::{Leading, OpensMenu as _, menu, menu_divider, menu_row, menu_section, pick},
     tooltip::text_tooltip,
 };
@@ -186,7 +186,7 @@ impl RenderOnce for TerminalButton {
                         colors.text
                     }),
             )
-            .tooltip(text_tooltip("Terminal".into()))
+            .with_tooltip(text_tooltip("Terminal".into()))
             .on_click(move |_, window, cx| {
                 cx.stop_propagation();
                 if let Some(handler) = &on_action {

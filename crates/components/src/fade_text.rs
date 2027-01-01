@@ -10,7 +10,7 @@ use gpui::{
 };
 use theme::{ActiveTheme, ColorRole, Dp, HAIRLINE, dp};
 
-use crate::tooltip::text_tooltip;
+use crate::{DrawnApart as _, tooltip::text_tooltip};
 
 /// How far before the end the fade starts.
 pub(crate) const FADE: Dp = dp(28.);
@@ -97,7 +97,7 @@ impl RenderOnce for FadeText {
                 .inset_0(),
             );
         match tooltip {
-            Some((id, tooltip)) => line.id(id).tooltip(tooltip).into_any_element(),
+            Some((id, tooltip)) => line.id(id).with_tooltip(tooltip).into_any_element(),
             None => line.into_any_element(),
         }
     }

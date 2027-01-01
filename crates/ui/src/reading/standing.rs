@@ -2,7 +2,8 @@
 //! what else can be done to it, and the question before some of that.
 
 use components::{
-    Avatar, Button, Icon, IconName, MenuAction, SplitButton, WarningDialog, text_tooltip,
+    Avatar, Button, DrawnApart as _, Icon, IconName, MenuAction, SplitButton, WarningDialog,
+    text_tooltip,
 };
 use gpui::{AnyElement, App, Context, Div, FontWeight, SharedString, Window, div, prelude::*};
 use model::{
@@ -151,7 +152,7 @@ impl ReadingView {
                 .gap(dp(6.))
                 .typeset(cx.density().small)
                 .text_color(colors.text_faint)
-                .tooltip(text_tooltip(format!("Merged by {name}").into()))
+                .with_tooltip(text_tooltip(format!("Merged by {name}").into()))
                 .child(Avatar::new(by.clone()).small())
                 .child(when)
         });

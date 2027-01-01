@@ -8,8 +8,8 @@ use std::{
 };
 
 use components::{
-    FadeText, Icon, IconName, SmoothScroll, StatusRing, TimelineLine, TimelineNode, TimelineRow,
-    on_line, text_tooltip,
+    DrawnApart as _, FadeText, Icon, IconName, SmoothScroll, StatusRing, TimelineLine,
+    TimelineNode, TimelineRow, on_line, text_tooltip,
 };
 use gpui::{
     AnyElement, App, Context, ListAlignment, ListOffset, ListState, MouseButton, MouseDownEvent,
@@ -337,7 +337,7 @@ impl ChangesPanel {
         let ring = div()
             .id("stage-all-held")
             .when_some(joining.filter(|_| held), |ring, joining| {
-                ring.tooltip(text_tooltip(part_of(joining)))
+                ring.with_tooltip(text_tooltip(part_of(joining)))
             })
             .child(ring.locked(held));
         let ring = self

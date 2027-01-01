@@ -1,8 +1,8 @@
 //! The bar over a file's lines, with the ways to stage and edit it.
 
 use components::{
-    Button, ButtonStyle, DiffStat, FadeText, Icon, IconButton, IconName, RingFill, StatusRing,
-    text_tooltip,
+    Button, ButtonStyle, DiffStat, DrawnApart as _, FadeText, Icon, IconButton, IconName, RingFill,
+    StatusRing, text_tooltip,
 };
 use gpui::{AnyElement, Context, ElementId, SharedString, Window, div, prelude::*};
 use model::{FileStatus, Staging};
@@ -177,12 +177,12 @@ impl ReadingView {
                 })
                 .children((!narrow).then(|| SharedString::from(label)))
                 .when_some(held, |staged, joining| {
-                    staged.tooltip(text_tooltip(crate::project::part_of(joining)))
+                    staged.with_tooltip(text_tooltip(crate::project::part_of(joining)))
                 })
                 .when(whole && held.is_none(), |staged| {
                     staged
                         .cursor_pointer()
-                        .tooltip(text_tooltip("Unstage".into()))
+                        .with_tooltip(text_tooltip("Unstage".into()))
                         .hover(|staged| staged.text_color(colors.text_strong))
                         .on_click(move |_, window, cx| unstage(window, cx))
                 })

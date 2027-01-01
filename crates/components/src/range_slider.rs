@@ -9,7 +9,7 @@ use gpui::{
 };
 use theme::{ActiveTheme, Dp, dp};
 
-use crate::{Callback, child_id};
+use crate::{Callback, DrawnApart as _, child_id};
 
 const BARS: Dp = dp(38.);
 const THUMB: Dp = dp(14.);
@@ -176,7 +176,7 @@ impl RenderOnce for RangeSlider {
                             }
                         },
                     )
-                    .on_drag(Dragged(self.id), |dragged, _, _, cx| {
+                    .with_drag(Dragged(self.id), |dragged, _, _, cx| {
                         cx.stop_propagation();
                         cx.new(|_| dragged.clone())
                     })

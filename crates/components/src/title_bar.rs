@@ -12,8 +12,8 @@ use gpui::{
 use theme::{ActiveTheme, Density, Dp, HAIRLINE, IconSize, Typeset, dp, faded};
 
 use crate::{
-    Animate, Breadcrumb, Callback, Icon, IconButton, IconName, RunButton, Tone, UpdateButton,
-    callback,
+    Animate, Breadcrumb, Callback, DrawnApart as _, Icon, IconButton, IconName, RunButton, Tone,
+    UpdateButton, callback,
     menu::OpensMenu as _,
     tooltip::text_tooltip,
     transition::{mix, transition},
@@ -376,7 +376,7 @@ impl RenderOnce for TitleBar {
                             .child(project.worktrees.to_string()),
                     )
                     .when(open != Some(TitleBarCrumb::Worktrees), |worktrees| {
-                        worktrees.tooltip(text_tooltip("Worktrees".into()))
+                        worktrees.with_tooltip(text_tooltip("Worktrees".into()))
                     });
                 opening(worktrees, TitleBarCrumb::Worktrees, self.on_worktrees)
             });

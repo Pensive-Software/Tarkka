@@ -12,8 +12,8 @@ use theme::{ActiveTheme, ColorRole, Dp, IconSize, Shadow, Typeset, dp};
 use web_time::Instant;
 
 use crate::{
-    Animate, Callback, FadeText, Icon, IconName, ListRow, OnClick, callback, child_id, draw_again,
-    each_frame,
+    Animate, Callback, DrawnApart as _, FadeText, Icon, IconName, ListRow, OnClick, callback,
+    child_id, draw_again, each_frame,
     fade_text::{Edge, FADE, paint_fade},
     tooltip::text_tooltip,
 };
@@ -482,7 +482,7 @@ impl RenderOnce for TabBar {
                 .when(draggable, |element| {
                     let (kept, on_lift, tabs) =
                         (kept.clone(), self.on_lift.clone(), self.tabs.clone());
-                    element.on_drag(dragged, move |dragged, _, window, cx| {
+                    element.with_drag(dragged, move |dragged, _, window, cx| {
                         if let Some(on_lift) = &on_lift {
                             on_lift(index, window, cx);
                         }
@@ -634,12 +634,7 @@ impl RenderOnce for LiftedTab {
             &Handlers::default(),
             cx,
         );
-        // It's drawn apart from the window, so it has none of the window's text style.
-        div()
-            .flex()
-            .font_family(cx.theme().fonts.ui.clone())
-            .typeset(cx.density().small)
-            .child(tab)
+        div().flex().typeset(cx.density().small).child(tab)
     }
 }
 
@@ -816,7 +811,7 @@ fn render_tab(
         }))
         .child(close)
         .when_some(tab.tooltip.as_ref().filter(|_| !lifted), |tab, tooltip| {
-            tab.tooltip(text_tooltip(tooltip.clone()))
+            tab.with_tooltip(text_tooltip(tooltip.clone()))
         })
         .on_click({
             let shift_closes = handlers.shift_closes;

@@ -2,8 +2,8 @@ use std::{borrow::Cow, io, sync::Arc, time::Duration};
 
 use gpui::{
     Bounds, DevicePixels, Font, FontId, FontMetrics, FontRun, GlyphId, LineLayout, Modifiers,
-    NoopTextSystem, Pixels, PlatformTextSystem, RenderGlyphParams, Result, Size, TestAppContext,
-    TestDispatcher, TextRenderingMode, point,
+    MouseButton, NoopTextSystem, Pixels, PlatformTextSystem, RenderGlyphParams, Result, Size,
+    TestAppContext, TestDispatcher, TextRenderingMode, point,
 };
 use theme::ThemeFonts;
 
@@ -67,24 +67,40 @@ impl PlatformTextSystem for ThemeFontsOnly {
     }
 }
 
-struct Hovered;
+struct Handle;
 
-impl Render for Hovered {
+impl Render for Handle {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let tooltip = tooltip_with_keys("Comments".into(), Some("C".into()));
-        div().id("hovered").size_full().tooltip(tooltip)
+        div()
+            .id("handle")
+            .size_full()
+            .with_tooltip(|_, cx| cx.new(|_| Words("tooltip")).into())
+            .with_drag((), |(), _, _, cx| cx.new(|_| Words("dragged")))
     }
 }
 
-/// GPUI panics when it finds neither the font it's asked for nor one it falls back to.
+struct Words(&'static str);
+
+impl Render for Words {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().debug_selector(|| self.0.into()).child(self.0)
+    }
+}
+
 #[test]
-fn a_tooltip_needs_none_of_the_systems_fonts() {
+fn what_is_drawn_apart_needs_none_of_the_systems_fonts() {
     let fonts = Arc::new(ThemeFontsOnly(NoopTextSystem::new()));
     let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, fonts);
     cx.update(theme::init);
-    let (_, cx) = cx.add_window_view(|_, _| Hovered);
-    cx.simulate_mouse_move(point(px(10.), px(10.)), None, Modifiers::none());
+    let (_, cx) = cx.add_window_view(|_, _| Handle);
+    let (from, to) = (point(px(10.), px(10.)), point(px(40.), px(40.)));
+
+    cx.simulate_mouse_move(from, None, Modifiers::none());
     cx.executor().advance_clock(Duration::from_secs(1));
     cx.run_until_parked();
-    assert!(cx.debug_bounds("tooltip:Comments").is_some());
+    assert!(cx.debug_bounds("tooltip").is_some());
+
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+    assert!(cx.debug_bounds("dragged").is_some());
 }

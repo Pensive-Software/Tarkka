@@ -1,7 +1,7 @@
 //! The card over the timeline while something is in progress: how many of the files it stopped on
 //! are settled, and the way to the screen that settles them.
 
-use components::{Button, ButtonStyle, FadeText, Icon, fade_cut, text_tooltip};
+use components::{Button, ButtonStyle, DrawnApart as _, FadeText, Icon, fade_cut, text_tooltip};
 use gpui::{Context, div, prelude::*};
 use model::{Changes, InProgress};
 use theme::{ActiveTheme, IconSize, Typeset, dp};
@@ -79,7 +79,7 @@ impl ChangesPanel {
                             .id("in-progress-title")
                             .debug_selector(|| "in-progress-title".into())
                             // The name may be cut off, all of it in a narrow panel.
-                            .tooltip(text_tooltip(wording.name.clone()))
+                            .with_tooltip(text_tooltip(wording.name.clone()))
                             .flex()
                             .overflow_hidden()
                             .child(

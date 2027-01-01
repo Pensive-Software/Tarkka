@@ -1,6 +1,8 @@
 //! How a pull request's checks went, in one line that lists them when it's clicked.
 
-use components::{FadeText, Icon, IconButton, IconName, Spinner, guide_line, text_tooltip};
+use components::{
+    DrawnApart as _, FadeText, Icon, IconButton, IconName, Spinner, guide_line, text_tooltip,
+};
 use gpui::{AnyElement, App, Context, Div, ElementId, SharedString, div, prelude::*};
 use model::{Check, CheckState, Checks, PullRequest};
 use theme::{ActiveTheme, Dp, IconSize, Typeset, dp};
@@ -236,7 +238,7 @@ impl ReadingView {
         let row = row()
             .id(("check", at))
             .debug_selector(|| format!("check:{}", check.name))
-            .tooltip(text_tooltip(format!("{}: {how}", check.name).into()))
+            .with_tooltip(text_tooltip(format!("{}: {how}", check.name).into()))
             .child(check_icon(("check-running", at), check.state, cx))
             .child(name.text_color(colors.text_strong));
         let row = match place {

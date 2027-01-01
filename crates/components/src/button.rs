@@ -6,8 +6,8 @@ use strum::{IntoStaticStr, VariantArray};
 use theme::{ActiveTheme, ColorRole, Dp, HAIRLINE, IconSize, ThemeColors, Typeset, dp};
 
 use crate::{
-    Callback, Icon, IconName, OnClick as _, Spinner, callback, outcome, title_bar::nested,
-    tooltip::tooltip_with_keys,
+    Callback, DrawnApart as _, Icon, IconName, OnClick as _, Spinner, callback, outcome,
+    title_bar::nested, tooltip::tooltip_with_keys,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, VariantArray, IntoStaticStr)]
@@ -379,7 +379,7 @@ impl RenderOnce for Button {
             .when(!unlabeled, |button| button.child(label))
             .children(count)
             .when_some(self.tooltip, |button, (text, keys)| {
-                button.tooltip(tooltip_with_keys(text, keys))
+                button.with_tooltip(tooltip_with_keys(text, keys))
             })
             .when(!self.disabled && !self.busy, |button| {
                 button

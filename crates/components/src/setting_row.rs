@@ -8,7 +8,9 @@ use gpui::{
 };
 use theme::{ActiveTheme, IconSize, Typeset, dp};
 
-use crate::{Callback, Icon, IconButton, IconName, Tag, callback, tooltip::text_tooltip};
+use crate::{
+    Callback, DrawnApart as _, Icon, IconButton, IconName, Tag, callback, tooltip::text_tooltip,
+};
 
 struct Link {
     text: SharedString,
@@ -174,7 +176,7 @@ impl RenderOnce for SettingRow {
                                             link.text_color(colors.text)
                                                 .text_decoration_color(colors.text_muted)
                                         })
-                                        .tooltip(text_tooltip(link.tooltip))
+                                        .with_tooltip(text_tooltip(link.tooltip))
                                         .on_click(move |_, window, cx| on_click((), window, cx))
                                         .child(link.text)
                                 })),

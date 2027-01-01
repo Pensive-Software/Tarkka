@@ -12,7 +12,8 @@ use gpui::{
 use theme::{ActiveTheme, ColorRole, Dp, IconSize, Typeset, dp, faded};
 
 use crate::{
-    Animate, Callback, Icon, IconName, OnClick as _, Spinner, Tone, callback, child_id, outcome,
+    Animate, Callback, DrawnApart as _, Icon, IconName, OnClick as _, Spinner, Tone, callback,
+    child_id, outcome,
     title_bar::nested,
     tooltip::text_tooltip,
     transition::{mix, transition},
@@ -236,7 +237,7 @@ impl RenderOnce for ConfirmButton {
             .children(ring)
             .when(!red, |button| button.hover(move |button| button.bg(hover)))
             .when_some(self.tooltip, |button, text| {
-                button.tooltip(text_tooltip(text))
+                button.with_tooltip(text_tooltip(text))
             })
             .on_click_callback(click)
             .when_some(self.on_disarm.filter(|_| armed), |button, disarm| {

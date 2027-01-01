@@ -1,7 +1,7 @@
 //! What decides whether a pull request can go on: where it stands, its checks and its reviewers.
 //! They're beside the overview's text, or under the title where there's no room for that.
 
-use components::{Avatar, FadeText, ReviewMark, text_tooltip};
+use components::{Avatar, DrawnApart as _, FadeText, ReviewMark, text_tooltip};
 use gpui::{AnyElement, App, Context, Div, Pixels, SharedString, Stateful, div, prelude::*};
 use model::PullRequest;
 use theme::{ActiveTheme, Dp, HAIRLINE, Typeset, dp};
@@ -56,7 +56,7 @@ impl Person {
             .id(SharedString::from(format!("{mark:?}-{}", self.login)))
             .debug_selector(|| format!("{mark:?}:{}", self.name()))
             .flex_none()
-            .tooltip(text_tooltip(mark.name().into()))
+            .with_tooltip(text_tooltip(mark.name().into()))
             .child(mark.icon(&cx.theme().colors))
     }
 }

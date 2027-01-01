@@ -5,7 +5,7 @@
 use gpui::{App, Context, CursorStyle, ElementId, Empty, Pixels, Window, div, prelude::*};
 use theme::{ActiveTheme, Dp, dp};
 
-use crate::Callback;
+use crate::{Callback, DrawnApart as _};
 
 /// How far in from the edge the pointer can grab it.
 const GRAB: Dp = dp(6.);
@@ -94,7 +94,7 @@ impl RenderOnce for ResizeHandle {
             div().h_full().w(LINE)
         };
         handle
-            .on_drag(Dragged(self.id), |dragged, _, _, cx| {
+            .with_drag(Dragged(self.id), |dragged, _, _, cx| {
                 cx.stop_propagation();
                 cx.new(|_| dragged.clone())
             })

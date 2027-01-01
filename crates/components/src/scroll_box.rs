@@ -10,7 +10,7 @@ use gpui::{
 use theme::{ActiveTheme, Dp, HAIRLINE, dp};
 
 use crate::{
-    SmoothScroll, child_id, draw_again,
+    DrawnApart as _, SmoothScroll, child_id, draw_again,
     fade_text::{Edge, paint_fade},
     smooth_scroll::{Scrollable, Sideways},
 };
@@ -228,7 +228,7 @@ fn bar(
                 .left((track - length) * (-at / most))
                 .w(length)
                 .h_full()
-                .on_drag(Dragged, move |_, at, _, cx| {
+                .with_drag(Dragged, move |_, at, _, cx| {
                     taken.set(Some(at.x));
                     cx.new(|_| Dragged)
                 })
