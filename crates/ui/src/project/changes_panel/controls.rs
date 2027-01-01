@@ -10,7 +10,7 @@ use gpui::{
 };
 use model::{Claim, Finished, GitWork, Notice, Projects, Severity};
 
-use super::{ChangesPanel, StashVerb};
+use super::{ChangesEvent, ChangesPanel, StashVerb};
 use crate::{
     project::{Control, show_notice, shown_worktree::ShownWorktree},
     while_drawn::keep_while_drawn,
@@ -62,7 +62,8 @@ impl ChangesPanel {
         .detach();
     }
 
-    /// Shows the outcome here whichever window started the work.
+    /// Shows the outcome here whichever window started the work, and the conflict screen when it
+    /// stopped on conflicts.
     pub(super) fn finished(
         &mut self,
         _: Entity<Projects>,
@@ -70,6 +71,13 @@ impl ChangesPanel {
         cx: &mut Context<Self>,
     ) {
         let control = self.worktree.finished(finished);
+        if finished.conflicted && finished.operation.worktree() == Some(&self.worktree.path) {
+            match control {
+                // It can conflict during a merge whose message is already typed.
+                Some(Control::Stashed(_)) => cx.emit(ChangesEvent::ResolvePicked(None)),
+                _ => self.stopped(cx),
+            }
+        }
         if let (Some(control), Some(notice)) = (control, &finished.notice) {
             self.show_notice(control, notice.clone(), cx);
             if matches!(control, Control::Stashed(_)) {

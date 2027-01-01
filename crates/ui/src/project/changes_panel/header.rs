@@ -4,7 +4,7 @@ use components::{
     ActionMenu, ConfirmButton, ConfirmState, FadeText, Icon, IconButton, IconName, MenuAction, Tone,
 };
 use gpui::{AnyElement, App, Context, Window, div, prelude::*};
-use model::{Changes, Merged, Reconcile};
+use model::{Changes, Reconcile};
 use theme::{ActiveTheme, IconSize, Typeset, dp};
 
 use super::ChangesPanel;
@@ -216,11 +216,7 @@ impl ChangesPanel {
         self.run_git(
             Control::Pull,
             move |projects, worktree, cx| projects.pull_with(worktree, how, cx),
-            |this, merged, cx| {
-                if merged == Merged::Conflicted {
-                    this.stopped(cx);
-                }
-            },
+            |_, _, _| {},
             cx,
         );
     }

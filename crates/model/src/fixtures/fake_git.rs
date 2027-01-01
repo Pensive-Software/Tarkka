@@ -170,15 +170,6 @@ impl FakeGit {
         .expect("a sample worktree");
     }
 
-    /// Has `branch` change `files`, which merging it into the worktree at `root` then brings in.
-    pub fn start_behind(&self, root: &Path, branch: &str, files: Vec<super::Incoming>) {
-        self.in_worktree(root, |state| {
-            state.start_behind(branch, files);
-            Ok(())
-        })
-        .expect("a sample worktree");
-    }
-
     /// Has the worktree at `root` follow `upstream`, which has a commit it lacks, so pulling brings
     /// in what merging that branch does.
     pub fn fall_behind(&self, root: &Path, upstream: &str) {
@@ -1091,7 +1082,6 @@ impl GitBackend for FakeGit {
             ),
         };
         self.refuse_unless(worktree, allows, refused)?;
-        let sha = self.new_sha("3e4e");
         self.in_worktree(worktree, |state| {
             let Some(upstream) = &mut state.upstream else {
                 bail!("the branch has no upstream to pull from");
@@ -1099,7 +1089,7 @@ impl GitBackend for FakeGit {
             let behind = std::mem::take(&mut upstream.behind);
             let branch = upstream.remote.clone();
             let merged = match how {
-                Reconcile::Merge => state.merge(&branch, sha),
+                Reconcile::Merge => state.merge(&branch),
                 Reconcile::Rebase => state.rebase(),
             };
             merged.map(|merged| match merged {
@@ -1172,7 +1162,7 @@ impl GitBackend for FakeGit {
     }
 
     /// The samples share one history, so a merge has nothing to bring in, except
-    /// [`super::WORK_SETUP`]'s and what [`Self::start_behind`] adds.
+    /// [`super::WORK_SETUP`]'s, which stops on conflicts.
     fn merge(&self, worktree: &Path, trust: Trust, branch: &str) -> Result<Merged> {
         trust.allow_write()?;
         self.refuse_unless(
@@ -1186,8 +1176,7 @@ impl GitBackend for FakeGit {
         if !local.any(|it| it.name == branch) && !remote.any(|it| it.full_name() == branch) {
             bail!("merge: {branch} - not something we can merge");
         }
-        let sha = self.new_sha("3e4e");
-        self.in_worktree(worktree, |state| state.merge(branch, sha))
+        self.in_worktree(worktree, |state| state.merge(branch))
     }
 
     fn abort_merge(&self, worktree: &Path, trust: Trust) -> Result<()> {

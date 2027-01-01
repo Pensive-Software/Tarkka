@@ -195,7 +195,7 @@ impl Operation {
     }
 
     /// Where [`GitWork`] or a merge runs.
-    pub(super) fn worktree(&self) -> Option<&PathBuf> {
+    pub fn worktree(&self) -> Option<&PathBuf> {
         match self {
             Operation::Git { worktree, .. } | Operation::Merge { worktree, .. } => Some(worktree),
             _ => None,
@@ -276,6 +276,8 @@ pub(super) enum Made {
 pub struct Finished {
     pub operation: Operation,
     pub notice: Option<Notice>,
+    /// Whether it stopped on conflicts.
+    pub conflicted: bool,
 }
 
 impl EventEmitter<Finished> for Projects {}
@@ -287,10 +289,11 @@ pub(super) enum Says {
     /// That there was nothing to do.
     UpToDate,
     Nothing,
-    /// Nothing where the worktree is open, which shows what's left of it. A toast anywhere else.
+    /// Nothing where the worktree is open, whose views show it. A toast anywhere else.
     Elsewhere,
-    /// This, which is posted too.
-    Warning(Notice),
+    /// As [`Self::Elsewhere`] says, unless there's this to say, which is held for the badge where
+    /// the worktree is open. Its views open the conflict screen.
+    Conflicted(Option<Notice>),
 }
 
 impl Projects {
@@ -336,6 +339,9 @@ impl Projects {
             this.update(cx, |this, cx| {
                 this.running.remove(&operation);
                 let shown = this.shown.claimed(&operation);
+                let worktree = operation.worktree();
+                let open = worktree.is_some_and(|it| this.open.claimed(it));
+                let conflicted = matches!(says, Ok(Says::Conflicted(_)));
                 let (notice, toast) = match says {
                     Ok(Says::Done) => (Some(operation.done()), done.filter(|_| !shown)),
                     Ok(Says::UpToDate) => {
@@ -343,18 +349,23 @@ impl Projects {
                         (Some(notice.clone()), (!shown).then_some(notice))
                     }
                     Ok(Says::Nothing) => (None, None),
-                    Ok(Says::Elsewhere) => (None, this.elsewhere(&operation, cx)),
-                    Ok(Says::Warning(warning)) if progress.toasts() => {
-                        (Some(warning.clone()), Some(warning))
-                    }
-                    Ok(Says::Warning(warning)) => {
+                    Ok(Says::Conflicted(Some(warning))) if open => {
                         Notices::post(warning.clone(), cx);
                         (Some(warning), None)
+                    }
+                    Ok(Says::Conflicted(Some(warning))) => (Some(warning.clone()), Some(warning)),
+                    Ok(_) if open => (None, None),
+                    Ok(Says::Elsewhere | Says::Conflicted(None)) => {
+                        (None, this.elsewhere(&operation, cx))
                     }
                     Err(error) => (Some(operation.failed(error)), None),
                 };
                 progress.end(toast, cx);
-                cx.emit(Finished { operation, notice });
+                cx.emit(Finished {
+                    operation,
+                    notice,
+                    conflicted,
+                });
                 cx.notify();
             })
             .ok();
@@ -413,8 +424,8 @@ impl Projects {
         self.shown.claim(Operation::git(worktree, work))
     }
 
-    /// A claim on `worktree` for as long as it's open, for the view that shows what Git leaves to
-    /// finish there.
+    /// A claim on `worktree` for as long as it's open, for the view that opens the conflict screen
+    /// when work there stops on conflicts.
     pub fn claim_open(&self, worktree: &Path) -> Claim {
         self.open.claim(worktree.to_path_buf())
     }

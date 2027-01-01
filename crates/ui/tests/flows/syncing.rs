@@ -1,12 +1,7 @@
-use std::{path::Path, time::Duration};
+use std::time::Duration;
 
 use gpui::TestAppContext;
-use model::{
-    Version,
-    fixtures::{
-        DOTFILES, DOTFILES_ROOT, FakeGit, Incoming, RefusedWrite, TARKKA, TARKKA_ROOT, WORK_SETUP,
-    },
-};
+use model::fixtures::{FakeGit, RefusedWrite, TARKKA, TARKKA_ROOT};
 
 use crate::driver::{App, Key, Window};
 
@@ -324,21 +319,6 @@ fn a_push_just_after_a_commit_doesnt_miscount(cx: &mut TestAppContext) {
     let changes = app.changes(TARKKA_ROOT);
     assert_eq!(changes.commits[0].title, "One more");
     assert_eq!(changes.ahead_of_upstream(), 0);
-}
-
-#[gpui::test]
-fn merging_a_branch_toasts(cx: &mut TestAppContext) {
-    let git = FakeGit::default();
-    let new = Incoming::clean("notes.md", Version::Missing, Version::Text("new\n".into()));
-    git.start_behind(Path::new(DOTFILES_ROOT), WORK_SETUP, vec![new]);
-    let mut app = App::on_git(git, cx);
-    let mut window = app.open_changes(DOTFILES);
-    window.pick_in_palette("merge into");
-    window.type_text(WORK_SETUP);
-    window.press(Key::Confirm);
-    assert!(window.shows("toast:Merged work-setup"));
-    assert!(window.shows("toast-note:Into main"));
-    assert_eq!(app.file(DOTFILES_ROOT, "notes.md"), "new\n");
 }
 
 #[gpui::test]

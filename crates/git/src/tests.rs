@@ -2330,6 +2330,28 @@ fn a_failed_clone_leaves_no_folders_behind() {
 }
 
 #[test]
+fn a_push_says_why_it_was_refused_and_whether_it_sent_anything() {
+    let repo = diverged(false);
+    let push = || GitCli::from_env().push(&repo.path(), Trust::Trusted);
+    let refused = push().unwrap_err().to_string();
+    assert!(refused.contains("(non-fast-forward)"), "{refused}");
+
+    repo.run(&["reset", "-q", "--hard", "origin/main"]);
+    repo.run(&["config", "push.followTags", "true"]);
+    repo.run(&["tag", "-a", "v1", "-m", "v1"]);
+    assert!(push().unwrap(), "the tag wasn't counted");
+    assert!(!push().unwrap(), "nothing was left to send");
+}
+
+#[test]
+fn a_merge_is_up_to_date_only_when_the_branch_is_in() {
+    let repo = diverged(false);
+    let merge = || GitCli::from_env().merge(&repo.path(), Trust::Trusted, "origin/main");
+    assert_eq!(merge().unwrap(), Merged::Done);
+    assert_eq!(merge().unwrap(), Merged::UpToDate);
+}
+
+#[test]
 fn pushing_without_a_remote_says_so() {
     let repo = Repo::new();
     repo.write("file", "one\n");

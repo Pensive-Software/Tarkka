@@ -3,18 +3,20 @@
 use anyhow::{Result, bail};
 use model::{Merged, Reconcile};
 
-use crate::{command::Runner, conflicts, merge};
+use crate::{
+    command::{GitFailed, Runner},
+    conflicts, merge,
+};
 
 /// Returns whether a remote branch moved.
 pub(crate) fn fetch(cli: &Runner<'_>) -> Result<bool> {
-    let before = remote_branches(cli)?;
+    let remote_branches = || {
+        let format = "--format=%(objectname) %(refname)";
+        cli.git(&["for-each-ref", format, "refs/remotes"])
+    };
+    let before = remote_branches()?;
     cli.git(&["fetch", "--quiet"])?;
-    Ok(remote_branches(cli)? != before)
-}
-
-fn remote_branches(cli: &Runner<'_>) -> Result<Vec<u8>> {
-    let format = "--format=%(objectname) %(refname)";
-    cli.git(&["for-each-ref", format, "refs/remotes"])
+    Ok(remote_branches()? != before)
 }
 
 /// `None` before the first commit.
@@ -54,8 +56,8 @@ pub(crate) fn pull_with(cli: &Runner<'_>, how: Reconcile) -> Result<Merged> {
 }
 
 /// Sends the branch's commits to its upstream. A branch with none yet gets one of the same name
-/// on `origin`, or on the only remote when there's no `origin`. Returns false when the
-/// upstream had every commit.
+/// on `origin`, or on the only remote when there's no `origin`. Returns false when there was
+/// nothing to send.
 pub(crate) fn push(cli: &Runner<'_>) -> Result<bool> {
     let upstream = [
         "rev-parse",
@@ -64,9 +66,7 @@ pub(crate) fn push(cli: &Runner<'_>) -> Result<bool> {
         "@{upstream}",
     ];
     if cli.git(&upstream).is_ok() {
-        let before = remote_branches(cli)?;
-        cli.git(&["push", "--quiet"])?;
-        return Ok(remote_branches(cli)? != before);
+        return push_to_upstream(cli);
     }
     let listed = cli.git(&["remote"])?;
     let listed = String::from_utf8_lossy(&listed);
@@ -82,4 +82,19 @@ pub(crate) fn push(cli: &Runner<'_>) -> Result<bool> {
     };
     cli.git(&["push", "--quiet", "--set-upstream", remote, "HEAD"])?;
     Ok(true)
+}
+
+/// What it sent can be a tag, or go where no remote branch follows it, so only Git can tell.
+fn push_to_upstream(cli: &Runner<'_>) -> Result<bool> {
+    let pushed = cli.git(&["push", "--porcelain"]).map_err(|mut error| {
+        if let Some(failed) = error.downcast_mut::<GitFailed>() {
+            // Why each branch was refused, which only stdout has with `--porcelain`.
+            let refused = failed.stdout.lines().filter(|line| line.starts_with("!\t"));
+            let refused: Vec<_> = refused.chain([failed.reason.as_str()]).collect();
+            failed.reason = refused.join("\n");
+        }
+        error
+    })?;
+    let sent = |line: &[u8]| matches!(line, [b' ' | b'+' | b'-' | b'*', b'\t', ..]);
+    Ok(pushed.split(|&byte| byte == b'\n').any(sent))
 }

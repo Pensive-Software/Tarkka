@@ -239,11 +239,14 @@ pub(crate) struct GitFailed {
     dir: PathBuf,
     /// What Git printed about it, which is nothing when it was killed.
     pub(crate) reason: String,
+    pub(crate) stdout: String,
 }
 
 impl fmt::Display for GitFailed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Self { args, dir, reason } = self;
+        let Self {
+            args, dir, reason, ..
+        } = self;
         write!(f, "`git {args}` failed in {}: {reason}", dir.display())
     }
 }
@@ -287,6 +290,7 @@ fn finish(
             args: args.join(" "),
             dir: dir.to_path_buf(),
             reason: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
         });
     }
     // Checked after Git's own error, which says more when Git stopped reading early.

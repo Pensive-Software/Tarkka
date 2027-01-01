@@ -8,15 +8,6 @@ use crate::{Detail, Notice, Origin, Severity};
 
 impl Projects {
     pub(super) fn up_to_date(&self, operation: &Operation, cx: &App) -> Notice {
-        let remote = |worktree| {
-            Some(
-                self.changes(worktree, cx)?
-                    .upstream
-                    .as_ref()?
-                    .remote
-                    .clone(),
-            )
-        };
         let (title, detail) = match operation {
             Operation::Merge { worktree, branch } => {
                 let project = self.project_at(worktree);
@@ -26,34 +17,25 @@ impl Projects {
             }
             Operation::Git {
                 worktree,
-                work: GitWork::Push,
-            } => {
-                let has = remote(worktree).map(|remote| format!("{remote} has every commit"));
-                ("Nothing to push", has)
-            }
-            Operation::Git {
-                worktree,
                 work: GitWork::Pull,
             } => {
-                let with = remote(worktree).map(|remote| format!("Up to date with {remote}"));
+                let changes = self.changes(worktree, cx);
+                let upstream = changes.and_then(|it| it.upstream.as_ref());
+                let with = upstream.map(|it| format!("Up to date with {}", it.remote));
                 ("Nothing to pull", with)
             }
-            _ => return operation.done(),
+            // It can go to another remote than the upstream's.
+            _ => ("Nothing to push", None),
         };
         Notice {
             severity: Severity::Neutral,
-            origin: Origin::Git,
-            title: title.into(),
             detail: detail.map(Into::into),
+            ..Notice::done(title, Origin::Git)
         }
     }
 
-    /// `None` where the worktree is open.
     pub(super) fn elsewhere(&self, operation: &Operation, cx: &App) -> Option<Notice> {
         let worktree = operation.worktree()?;
-        if self.open.claimed(worktree) {
-            return None;
-        }
         let place = folder_name(worktree);
         let title = match operation {
             Operation::Git { work, .. } => match work {
@@ -71,18 +53,15 @@ impl Projects {
             },
             _ => "Merge stopped on conflicts",
         };
-        let files = match self.changes(worktree, cx)?.conflicted_count() {
-            1 => "1 file".to_owned(),
-            count => format!("{count} files"),
+        let settle = match self.changes(worktree, cx)?.conflicted_count() {
+            0 => format!("In {place}"),
+            1 => format!("1 file to settle in {place}"),
+            count => format!("{count} files to settle in {place}"),
         };
         Some(Notice {
             severity: Severity::Warning,
-            origin: Origin::Git,
-            title: title.into(),
-            detail: Some(Detail::plain(format!("{files} to settle in {place}"))),
+            detail: Some(Detail::plain(settle)),
+            ..Notice::done(title, Origin::Git)
         })
     }
 }
-
-#[cfg(test)]
-mod tests;

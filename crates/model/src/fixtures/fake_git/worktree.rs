@@ -618,8 +618,9 @@ impl FakeWorktree {
         newest.map(|it| it.commit.sha.clone()).unwrap_or_default()
     }
 
-    /// Merges `branch` as the commit `sha`, unless it brings in conflicts, which it stops on.
-    pub fn merge(&mut self, branch: &str, sha: SharedString) -> Result<Merged> {
+    /// Merges `branch`, which stops on the conflicts it brings in, or is done when this branch has
+    /// all of it.
+    pub fn merge(&mut self, branch: &str) -> Result<Merged> {
         let Some((from, files)) = self.incoming.as_ref().filter(|(from, _)| from == branch) else {
             return Ok(Merged::UpToDate);
         };
@@ -648,11 +649,7 @@ impl FakeWorktree {
                 set(&mut self.index, &file.path, merged);
             }
         }
-        if !self.conflicts.is_empty() {
-            return Ok(Merged::Conflicted);
-        }
-        self.commit(sha, &format!("Merge branch '{branch}'"))?;
-        Ok(Merged::Done)
+        Ok(Merged::Conflicted)
     }
 
     /// Puts each file the merge brought in back as HEAD has it, and ends the merge. The rest of

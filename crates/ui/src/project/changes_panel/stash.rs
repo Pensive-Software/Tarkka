@@ -81,10 +81,9 @@ impl ChangesPanel {
             control,
             move |projects, worktree, cx| projects.restore_stash(worktree, sha, restore, cx),
             |_, restored, cx| {
-                cx.emit(match restored {
-                    Restored::Clean => ChangesEvent::StashRestored,
-                    Restored::Conflicted { .. } => ChangesEvent::ResolvePicked(None),
-                })
+                if let Restored::Clean = restored {
+                    cx.emit(ChangesEvent::StashRestored);
+                }
             },
             cx,
         );

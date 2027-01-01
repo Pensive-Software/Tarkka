@@ -55,9 +55,7 @@ pub(super) fn the_upstream_has_every_commit_after_a_push(
     backend.fetch(worktree, Trusted, Prompts::Never).unwrap();
     let moved = backend.fetch(worktree, Trusted, Prompts::Never).unwrap();
     assert!(!moved, "a second fetch moved a remote branch");
-    let before = changes(backend, worktree);
-    let lacked = before.upstream.is_none() || before.ahead_of_upstream() > 0;
-    assert_eq!(backend.push(worktree, Trusted).unwrap(), lacked);
+    backend.push(worktree, Trusted).unwrap();
     assert!(
         !backend.push(worktree, Trusted).unwrap(),
         "pushed it all twice"

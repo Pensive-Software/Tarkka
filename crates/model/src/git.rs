@@ -219,7 +219,7 @@ pub trait GitBackend: Send + Sync + Debug {
     fn abort_rebase(&self, worktree: &Path, trust: Trust) -> Result<()>;
 
     /// Sends the branch's commits to its upstream, setting one up on the repository's remote when
-    /// the branch has none. Returns false when the upstream had every commit.
+    /// the branch has none. Returns false when there was nothing to send.
     fn push(&self, worktree: &Path, trust: Trust) -> Result<bool>;
 
     /// Checks out a branch in the worktree. Uncommitted changes come along, and Git refuses when

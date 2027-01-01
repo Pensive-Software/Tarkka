@@ -101,7 +101,7 @@ impl Notices {
         }
     }
 
-    fn add(&mut self, notice: Notice, toast: bool, cx: &mut Context<Self>) -> u64 {
+    pub(crate) fn add(&mut self, notice: Notice, toast: bool, cx: &mut Context<Self>) -> u64 {
         let id = self.next_id;
         self.next_id += 1;
         let at = self.now();

@@ -50,7 +50,7 @@ impl Projects {
         let says = move |restored: &Restored| match restored {
             Restored::Clean => Says::Done,
             Restored::Conflicted { .. } => {
-                stash_kept(restored, restore, unfinished).map_or(Says::Elsewhere, Says::Warning)
+                Says::Conflicted(stash_kept(restored, restore, unfinished))
             }
         };
         let popped = (restore == Restore::Pop).then(|| sha.clone());

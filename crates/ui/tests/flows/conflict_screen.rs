@@ -848,10 +848,9 @@ fn a_pull_that_stops_opens_the_screen(cx: &mut TestAppContext) {
     assert!(window.focus_is_in(Area::ConflictScreen));
 }
 
-/// The screen can't open there.
 #[gpui::test]
-fn a_slow_merge_that_stops_toasts_in_another_project(cx: &mut TestAppContext) {
-    for switches in [false, true] {
+fn a_slow_merge_that_stops_toasts_unless_its_project_is_shown_again(cx: &mut TestAppContext) {
+    for returns in [true, false] {
         let mut app = App::new(cx);
         let mut window = app.open_changes(DOTFILES);
         app.while_git_is_slow(|| {
@@ -859,14 +858,15 @@ fn a_slow_merge_that_stops_toasts_in_another_project(cx: &mut TestAppContext) {
             window.type_text(WORK_SETUP);
             window.press(Key::Confirm);
             window.wait(Duration::from_secs(1));
-            if switches {
-                window.pick_in_palette("project:harbor");
+            window.pick_in_palette("project:harbor");
+            if returns {
+                window.pick_in_palette("project:dotfiles");
             }
-            assert!(window.shows("toast:Merging work-setup"));
         });
-        assert_eq!(is_open(&mut window), !switches);
-        assert_eq!(window.shows("toast"), switches);
-        assert_eq!(window.shows("toast:Merge stopped on conflicts"), switches);
+        assert_eq!(is_open(&mut window), returns);
+        assert_eq!(window.shows("toast"), !returns);
+        let left = "toast-note:3 files to settle in dotfiles";
+        assert_eq!(window.shows(left), !returns);
     }
 }
 

@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use gpui::{Context, SharedString, Window};
-use model::{InProgress, Merged, Projects, Restore};
+use model::{InProgress, Projects, Restore};
 
 use super::{ChangesEvent, ChangesPanel, unsaved::Taking};
 use crate::project::Control;
@@ -18,17 +18,10 @@ impl ChangesPanel {
             return;
         }
         let worktree = self.worktree.path.clone();
-        let merge = self
-            .worktree
+        self.worktree
             .projects
-            .update(cx, |projects, cx| projects.merge(&worktree, branch, cx));
-        cx.spawn(async move |this, cx| {
-            if merge.await.ok() != Some(Merged::Conflicted) {
-                return;
-            }
-            this.update(cx, |this, cx| this.stopped(cx)).ok();
-        })
-        .detach();
+            .update(cx, |projects, cx| projects.merge(&worktree, branch, cx))
+            .detach();
     }
 
     /// A merge has Git's message ready here to commit it with, unless something else is typed.
@@ -68,12 +61,7 @@ impl ChangesPanel {
         self.run_git(
             Control::Commit,
             |projects, worktree, cx| projects.continue_rebase(worktree, unsaved, cx),
-            |this, merged, cx| {
-                cx.emit(ChangesEvent::UncommittedTaken);
-                if merged == Merged::Conflicted {
-                    this.stopped(cx);
-                }
-            },
+            |_, _, cx| cx.emit(ChangesEvent::UncommittedTaken),
             cx,
         );
     }

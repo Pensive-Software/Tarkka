@@ -501,7 +501,7 @@ impl Projects {
     }
 
     /// Sends `worktree`'s commits to its upstream, setting one up when there's none. Returns
-    /// false when the upstream had every commit.
+    /// false when there was nothing to send.
     pub fn push(&mut self, worktree: &Path, cx: &mut Context<Self>) -> Task<Result<bool>> {
         // Work still running there may change how many commits it sends.
         let pushed = (self.changes(worktree, cx))
@@ -853,7 +853,7 @@ fn merge_says(merged: &Merged) -> Says {
     match merged {
         Merged::Done => Says::Done,
         Merged::UpToDate => Says::UpToDate,
-        Merged::Conflicted => Says::Elsewhere,
+        Merged::Conflicted => Says::Conflicted(None),
     }
 }
 
