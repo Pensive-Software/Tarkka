@@ -177,7 +177,7 @@ pub use merge_form::{MergeForm, MessagePart};
 pub use nav_list::{NavItem, NavList};
 pub use next_card::NextCard;
 pub use notice_list::{NoticeList, NoticeRow};
-pub use outcome::{COPIED_FOR, SENT_FOR};
+pub use outcome::{COPIED_FOR, DONE_FOR, SENT_FOR};
 pub use panel_message::PanelMessage;
 pub use problem::{Problem, Way};
 pub use rail::{Rail, RailButton, RailItem};

@@ -1,6 +1,6 @@
 use std::{path::Path, sync::Arc};
 
-use components::COPIED_FOR;
+use components::DONE_FOR;
 use gpui::TestAppContext;
 use model::{
     GitBackend as _,
@@ -219,7 +219,7 @@ fn quitting_asks_about_copied_comments_only_once_undo_brought_them_back(cx: &mut
     assert!(window.is_open(), "it lost the comment");
 
     // Until the button says Copy again.
-    window.wait(COPIED_FOR);
+    window.wait(DONE_FOR);
     window.click("button:Comments 1");
     window.click("button:Copy and discard 1");
     window.close();

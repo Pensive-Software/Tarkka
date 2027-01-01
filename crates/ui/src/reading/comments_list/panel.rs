@@ -1,7 +1,8 @@
 //! Draws the list of comments over the page, and the prompt they'd be copied as.
 
 use components::{
-    Button, ButtonRow, ButtonStyle, Checkbox, FadeText, SegmentedControl, Ticked, Tone, height_at,
+    Button, ButtonRow, ButtonStyle, Checkbox, FadeText, IconName, SegmentedControl, Ticked,
+    height_at,
 };
 use gpui::{AnyElement, Context, Div, Pixels, SharedString, Window, div, prelude::*};
 use theme::{ActiveTheme, Dp, HAIRLINE, Shadow, Typeset, dp};
@@ -210,7 +211,9 @@ impl ReadingView {
         let count = self.included().len();
         let copy = self.copy_button(Copying::Included, self.copy_label(count), cx);
         let buttons = [
-            copy.disabled(count == 0).style(ButtonStyle::Primary),
+            copy.disabled(count == 0)
+                .style(ButtonStyle::Outline)
+                .icon(IconName::Copy),
             Button::new("open-in-chat", "Open in chat").disabled(true),
         ];
         let show = match self.comment_list.prompt_open {
@@ -243,16 +246,13 @@ impl ReadingView {
         cx: &Context<Self>,
     ) -> Button {
         let copied = self.comment_list.copied.as_ref();
-        let (label, tone) = match copied.is_some_and(|(copied, _)| *copied == what) {
-            true => ("Copied".into(), Tone::Success),
-            false => (label.into(), Tone::Neutral),
-        };
+        let copied = copied.is_some_and(|(copied, _)| *copied == what);
         let id = match what {
             Copying::Included => "copy-comments",
             Copying::Open => "copy-comment",
         };
         Button::new(id, label)
-            .outcome(tone)
+            .done("Copied", copied)
             .on_click(view_callback(cx, move |this: &mut Self, window, cx| {
                 this.copy(what, window, cx)
             }))

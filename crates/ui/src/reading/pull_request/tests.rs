@@ -665,6 +665,7 @@ fn a_comment_is_copied_for_an_agent_where_nothing_sends_it(cx: &mut TestAppConte
     assert!(cx.debug_bounds("button:Send 1 to #418").is_none());
     let copy = cx.debug_bounds("button:Copy 1 as prompt").unwrap();
     click(cx, copy.center());
+    assert!(cx.debug_bounds("button:Copied").is_some());
     let copied = cx.read_from_clipboard().and_then(|it| it.text()).unwrap();
     assert!(copied.contains("Say which berth this is"), "{copied}");
     settle(cx);

@@ -22,6 +22,7 @@ enum Shape {
     Succeeded,
     Failed,
     Hinted,
+    Done,
     Counted,
 }
 
@@ -59,6 +60,7 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                             Shape::Hinted => new("Nothing staged")
                                 .style(style)
                                 .outcome(crate::Tone::Warning),
+                            Shape::Done => button.icon(IconName::Copy).done("Copied", true),
                             Shape::Counted => new("Submit review")
                                 .style(style)
                                 .icon(IconName::Send)
@@ -69,6 +71,6 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                 )
                 .into_any_element()
         })
-        .size(2288., 464.),
+        .size(2448., 464.),
     ]
 }

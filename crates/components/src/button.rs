@@ -137,6 +137,7 @@ pub struct Button {
     pub(crate) disabled: bool,
     pub(crate) busy: bool,
     outcome: crate::Tone,
+    done: Option<(SharedString, bool)>,
     hovered: bool,
     pub(crate) joined: Option<Joined>,
     corner_radius: Option<Dp>,
@@ -159,6 +160,7 @@ impl Button {
             disabled: false,
             busy: false,
             outcome: crate::Tone::Neutral,
+            done: None,
             hovered: false,
             joined: None,
             corner_radius: None,
@@ -244,6 +246,13 @@ impl Button {
         self
     }
 
+    /// Says `words` with a success's look while `shown`, over its label and icon, so it keeps their
+    /// size.
+    pub fn done(mut self, words: impl Into<SharedString>, shown: bool) -> Self {
+        self.done = Some((words.into(), shown));
+        self
+    }
+
     /// Rounds its top right corner by `radius` where that's rounder than its own, for in the
     /// window's corner.
     pub fn corner_radius(mut self, radius: Option<Dp>) -> Self {
@@ -267,6 +276,10 @@ impl RenderOnce for Button {
         let named = match self.count {
             Some(count) => format!("{named} {count}").into(),
             None => named,
+        };
+        let (named, outcome) = match &self.done {
+            Some((words, true)) => (words.clone(), crate::Tone::Success),
+            _ => (named, self.outcome),
         };
         let unlabeled = self.label.is_empty();
         let size = cx.density().small;
@@ -322,7 +335,30 @@ impl RenderOnce for Button {
                     .bg(tone.divider)
             })
         });
+        let lead = if self.busy {
+            Some(Spinner::new("busy").color(text).into_any_element())
+        } else if let Some(mark) = mark {
+            Some(mark.into_any_element())
+        } else {
+            let color = match self.icon_color {
+                Some(color) if !self.disabled => color(colors),
+                _ => text,
+            };
+            let icon = self.icon.map(|name| icon(name).color(color));
+            icon.map(IntoElement::into_any_element)
+        };
+        let label = (!unlabeled).then_some(label);
         let id = self.id.clone();
+        let face = match self.done {
+            Some((words, shown)) => {
+                let row = || div().flex().items_center().gap_2();
+                let rest = row().children(lead).children(label);
+                let check = outcome::mark(crate::Tone::Success, IconSize::Small, cx);
+                let done = row().children(check).child(words);
+                vec![outcome::said_over(&id, rest, done, shown, window, cx).into_any_element()]
+            }
+            None => lead.into_iter().chain(label).collect(),
+        };
         let busy = self.busy;
         let height = if self.small { dp(24.) } else { dp(28.) };
         let button = div()
@@ -361,22 +397,9 @@ impl RenderOnce for Button {
             .when(edge, |button| button.border_r_1())
             .bg(fill)
             .text_color(text)
-            .typeset(density.small)
+            .typeset(size)
             .font_weight(FontWeight::MEDIUM)
-            .map(|button| {
-                if self.busy {
-                    button.child(Spinner::new("busy").color(text))
-                } else if let Some(mark) = mark {
-                    button.child(mark)
-                } else {
-                    let color = match self.icon_color {
-                        Some(color) if !self.disabled => color(colors),
-                        _ => text,
-                    };
-                    button.children(self.icon.map(|name| icon(name).color(color)))
-                }
-            })
-            .when(!unlabeled, |button| button.child(label))
+            .children(face)
             .children(count)
             .when_some(self.tooltip, |button, (text, keys)| {
                 button.with_tooltip(tooltip_with_keys(text, keys))
@@ -396,7 +419,7 @@ impl RenderOnce for Button {
                     })
                     .on_click_callback(self.on_click)
             });
-        outcome::outline(button, &id, Some(border), self.outcome, window, cx)
+        outcome::outline(button, &id, Some(border), outcome, window, cx)
     }
 }
 

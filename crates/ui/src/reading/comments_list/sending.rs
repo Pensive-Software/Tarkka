@@ -2,7 +2,7 @@
 
 use std::fmt::Display;
 
-use components::COPIED_FOR;
+use components::DONE_FOR;
 use gpui::{ClipboardItem, Context, Window};
 use model::ReviewPlace;
 
@@ -82,7 +82,7 @@ impl ReadingView {
             self.discard_copied(&ids, window, cx);
         }
         let done = change_after(
-            COPIED_FOR,
+            DONE_FOR,
             |view: &mut Self| view.comment_list.copied = None,
             cx,
         );

@@ -1425,6 +1425,18 @@ pub(crate) fn mocks() -> Vec<Mock> {
                 cx,
             )
         }),
+        mock_window::fixed("reading", "comments_copied", |window, cx| {
+            from_git(
+                FakeGit::default(),
+                |_| {},
+                |view, window, cx| {
+                    view.open_comments(Status::OnForge, cx);
+                    view.copy(Copying::Included, window, cx);
+                },
+                window,
+                cx,
+            )
+        }),
         mock_window::fixed("reading", "comments_resolved", |window, cx| {
             from_git(
                 FakeGit::default(),

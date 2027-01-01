@@ -14,8 +14,10 @@ use crate::{
     transition::{mix, transition},
 };
 
-/// How long something says that it copied.
+/// How long an icon says that it copied.
 pub const COPIED_FOR: Duration = Duration::from_secs(1);
+/// How long a labeled button says what it did.
+pub const DONE_FOR: Duration = Duration::from_millis(1500);
 /// How long something says that it was sent.
 pub const SENT_FOR: Duration = Duration::from_secs(3);
 /// How long the outline and the label take to change.
@@ -87,6 +89,38 @@ pub(crate) fn fade_in(id: ElementId, outcome: Div) -> AnyElement {
             |outcome, delta| outcome.opacity(delta),
         )
         .into_any_element()
+}
+
+/// `rest`, or `said` centered over it while `shown`, fading from one to the other. It keeps
+/// `rest`'s size, so nothing around the control with `id` moves.
+pub(crate) fn said_over(
+    id: &ElementId,
+    rest: Div,
+    said: Div,
+    shown: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> Div {
+    let change = transition(&child_id(id, "said"), shown, window, cx);
+    let fade = |layer: Div, part, shows: bool| {
+        let opacity = move |delta: f32| if shows { delta } else { 1. - delta };
+        if change.moved() {
+            layer
+                .animate(
+                    change.animation_id(id, part),
+                    Animation::new(EASE).with_easing(ease_in_out),
+                    move |layer, delta| layer.opacity(opacity(delta)),
+                )
+                .into_any_element()
+        } else {
+            layer.opacity(opacity(1.)).into_any_element()
+        }
+    };
+    let said = said.absolute().inset_0().justify_center();
+    div()
+        .relative()
+        .child(fade(rest, "rest", !shown))
+        .child(fade(said, "done", shown))
 }
 
 /// The last label a control showed, how wide it was and the tone it was in, so a new one can ease
