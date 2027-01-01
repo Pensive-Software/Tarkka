@@ -231,9 +231,12 @@ impl ReadingView {
                     .into_any_element()
             }
             RowKind::Code(editor::Row::Fold { lines, down, up }) => {
+                let layout = self.lines.layout;
                 let reveal = |lines: std::ops::Range<usize>| {
                     view_callback(cx, move |this: &mut Self, _, cx| {
-                        this.reveal(file, lines.clone(), cx)
+                        if this.lines.layout == layout {
+                            this.reveal(file, lines.clone(), cx)
+                        }
                     })
                 };
                 FoldRow::new(("fold", row), lines.len(), STEP)

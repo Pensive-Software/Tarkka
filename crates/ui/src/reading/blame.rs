@@ -151,8 +151,11 @@ impl ReadingView {
         let Some((beside, document)) = self.beside(row) else {
             return Some(BlameMark::default());
         };
+        let layout = self.lines.layout;
         let on_hover = view_callback_with(cx, move |this: &mut Self, hovered, _, cx| {
-            this.hover_blame(row, hovered, cx)
+            if this.lines.layout == layout {
+                this.hover_blame(row, hovered, cx)
+            }
         });
         let mark = beside.mark(document.read(cx), self.projects.read(cx));
         Some(mark.on_hover(("blame", row), Rc::new(on_hover)))

@@ -412,7 +412,9 @@ impl ReadingView {
     /// Call it when what goes under the lines changed.
     fn lay_out(&mut self) {
         let under = self.comments.rows().chain(self.writing_row());
+        let layout = self.lines.layout + 1;
         self.lines = Lines::new(self.files.iter().map(|file| &file.body), under);
+        self.lines.layout = layout;
         self.comments.put_in_order(&self.lines);
         self.current = (self.current).min(self.lines.changes.len().saturating_sub(1));
         self.measured = None;

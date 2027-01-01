@@ -1,10 +1,15 @@
 use std::{
+    cell::Cell,
     ops::Range,
     path::{Path, PathBuf},
+    rc::Rc,
     time::Duration,
 };
 
-use gpui::{AppContext as _, TestAppContext, VisualTestContext, size};
+use gpui::{
+    AppContext as _, InputEvent, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, TestAppContext, VisualTestContext, size,
+};
 use model::{
     FileStatus, ReviewPlace,
     fixtures::{self, reading::uncommitted_file},
@@ -13,10 +18,12 @@ use model::{
 use super::*;
 use crate::{
     reading::{
-        Subject,
+        ReadingEvent, Subject,
         comments::Comment,
         lines::{PageRow, RowKind},
         moving::GLIDE,
+        picking::Drag,
+        tests::{before_next_frame, number},
     },
     test_support::{init, px, run_frames, secondary},
 };
@@ -487,4 +494,88 @@ fn a_fold_opened_between_an_edit_and_the_next_frame_loses_none_of_it(cx: &mut Te
     let line = DiffLine::New(32);
     let lines = only(&view, cx, |_, comment| comment.lines());
     assert_eq!(lines, Some((line, line)));
+}
+
+#[gpui::test]
+fn the_pointer_picks_no_line_that_took_the_place_of_the_one_under_it(cx: &mut TestAppContext) {
+    let (view, files, cx) = page(cx);
+    let (a, b, c) = (&files[0], &files[1], &files[2]);
+    // With only a.rs the page ends above the line, and without it the line's row is another's.
+    for left in [vec![a], vec![b, c]] {
+        set_files(&view, &[a, b, c], cx);
+        go_to(&view, "b.rs", cx);
+        let position = number(1, DiffLine::New(35), &view, cx);
+        let press = |button| MouseDownEvent {
+            button,
+            position,
+            click_count: 1,
+            ..Default::default()
+        };
+        let drag = MouseMoveEvent {
+            position,
+            pressed_button: Some(MouseButton::Left),
+            modifiers: Modifiers::none(),
+        };
+        let events = [
+            press(MouseButton::Left).to_platform_input(),
+            press(MouseButton::Right).to_platform_input(),
+            drag.to_platform_input(),
+        ];
+        for event in events {
+            set_files(&view, &[a, b, c], cx);
+            go_to(&view, "b.rs", cx);
+            let mut moved = None;
+            let change = |view: &mut ReadingView, cx: &mut Context<ReadingView>| {
+                view.set_files(left.iter().map(|&file| file.clone()).collect(), cx);
+                view.pick_change(0);
+                view.drag = Some(Drag::Pick);
+                moved = view.pick;
+            };
+            before_next_frame(&view, change, event, cx);
+            view.update(cx, |view, _| {
+                assert_eq!(view.pick, moved);
+                assert!(view.line_menu.key().is_none());
+                view.drag = None;
+            });
+        }
+    }
+}
+
+#[gpui::test]
+fn a_click_leaves_the_file_that_took_the_place_of_its_own_alone(cx: &mut TestAppContext) {
+    let (view, files, cx) = page(cx);
+    let (a, b, c) = (&files[0], &files[1], &files[2]);
+    view.update(cx, |view, _| view.listed_beside = false);
+    cx.simulate_resize(size(px(1000.), px(900.)));
+    let staged = Rc::new(Cell::new(false));
+    let asked = staged.clone();
+    let _staged = cx.update(|_, cx| {
+        cx.subscribe(&view, move |_, event, _| {
+            asked.set(asked.get() || matches!(event, ReadingEvent::ToggleStaged(_)))
+        })
+    });
+    for left in [vec![a], vec![b, c]] {
+        for target in ["button:Stage", "row-selected:b.rs", "button:All"] {
+            set_files(&view, &[a, b, c], cx);
+            go_to(&view, "b.rs", cx);
+            let position = cx.debug_bounds(target).expect(target).center();
+            cx.simulate_mouse_move(position, None, Modifiers::none());
+            cx.simulate_mouse_down(position, MouseButton::Left, Modifiers::none());
+            let change = |view: &mut ReadingView, cx: &mut Context<ReadingView>| {
+                view.set_files(left.iter().map(|&file| file.clone()).collect(), cx);
+                view.set_current(0, cx);
+            };
+            let release = MouseUpEvent {
+                position,
+                click_count: 1,
+                ..Default::default()
+            };
+            before_next_frame(&view, change, release.to_platform_input(), cx);
+            assert!(!staged.get(), "{target}");
+            view.read_with(cx, |view, _| {
+                assert_eq!(view.current, 0, "{target}");
+                assert!(view.files.iter().all(|file| file.revealed.is_empty()));
+            });
+        }
+    }
 }

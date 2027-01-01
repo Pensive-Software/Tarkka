@@ -144,8 +144,11 @@ impl ReadingView {
                     cx.emit(ReadingEvent::Open(path.clone()))
                 }))
         });
+        let layout = self.lines.layout;
         let toggle = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
-            this.ask_to_stage(file, cx)
+            if this.lines.layout == layout {
+                this.ask_to_stage(file, cx)
+            }
         };
         let staged = match change.staging() {
             Staging::Staged => Some("Staged"),

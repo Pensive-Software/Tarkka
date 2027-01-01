@@ -1,13 +1,18 @@
 use std::sync::Arc;
 
-use gpui::{Entity, Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point};
+use gpui::{
+    Entity, InputEvent, Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point,
+};
 use model::fixtures::{FakeGit, TARKKA_ROOT, reading, trusting};
 use settings::Scope;
 
 use super::*;
 use crate::{
     blame::BLAME,
-    reading::{Drag, StepForward, tests::settle},
+    reading::{
+        Drag, StepForward,
+        tests::{before_next_frame, settle},
+    },
     sign_in::SignIn,
     test_support::{init, px, run_frames},
 };
@@ -157,4 +162,27 @@ fn only_the_number_after_the_column_comments_on_its_line(cx: &mut TestAppContext
     };
     assert!(press(20., cx) == Some(Drag::Pick));
     assert!(press(80., cx) == Some(Drag::Comment));
+}
+
+#[gpui::test]
+fn the_pointer_can_reach_the_column_of_a_line_that_just_left_the_page(cx: &mut TestAppContext) {
+    let (view, cx) = page(cx);
+    let last = view.read_with(cx, |view, _| view.files.len() - 1);
+    view.update_in(cx, |view, window, cx| view.go_to_file(last, window, cx));
+    settle(cx);
+    let row = view.read_with(cx, |view, _| {
+        let first = view.lines.changes_in(last).start;
+        view.lines.changes[first].rows.start
+    });
+    let line = cx
+        .debug_bounds(&*format!("reading-row:{row}").leak())
+        .unwrap();
+    let onto = gpui::MouseMoveEvent {
+        position: line.origin + point(px(20.), px(8.)),
+        ..Default::default()
+    };
+    let only_the_first = |view: &mut ReadingView, cx: &mut Context<ReadingView>| {
+        view.set_files(vec![view.files[0].file.clone()], cx)
+    };
+    before_next_frame(&view, only_the_first, onto.to_platform_input(), cx);
 }

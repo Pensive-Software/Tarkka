@@ -436,6 +436,7 @@ impl ReadingView {
     }
 
     fn file_row(&self, index: usize, cx: &mut Context<Self>) -> ListRow {
+        let layout = self.lines.layout;
         let file = &self.files[index];
         let change = &file.file.change;
         let ends_with = match file.body.no_lines() {
@@ -457,7 +458,11 @@ impl ReadingView {
             ))
             .on_click(view_callback_with(
                 cx,
-                move |this: &mut Self, _: usize, window, cx| this.open_file(index, window, cx),
+                move |this: &mut Self, _: usize, window, cx| {
+                    if this.lines.layout == layout {
+                        this.open_file(index, window, cx)
+                    }
+                },
             ))
     }
 }

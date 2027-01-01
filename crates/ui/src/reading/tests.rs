@@ -1,7 +1,9 @@
 use std::time::Duration;
 
 use components::LineKind;
-use gpui::{Modifiers, MouseButton, Point, TestAppContext, VisualTestContext, point, size};
+use gpui::{
+    Modifiers, MouseButton, PlatformInput, Point, TestAppContext, VisualTestContext, point, size,
+};
 use model::{
     DiffLine, ReviewComment, ReviewPlace, UNDO_FOR,
     fixtures::{self, reading},
@@ -684,6 +686,21 @@ pub(super) fn number(
     let row = view.read_with(cx, |view, _| view.lines.row_of(file, line).unwrap());
     let bounds = cx.debug_bounds(&*format!("reading-row:{row}").leak());
     bounds.expect("the line isn't on screen").origin + point(px(20.), px(8.))
+}
+
+/// Has `event` come after `change` but before the page is drawn again, when what's on screen still
+/// takes it.
+pub(super) fn before_next_frame(
+    view: &Entity<ReadingView>,
+    change: impl FnOnce(&mut ReadingView, &mut Context<ReadingView>),
+    event: PlatformInput,
+    cx: &mut VisualTestContext,
+) {
+    cx.update(|window, cx| {
+        view.update(cx, change);
+        window.dispatch_event(event, cx);
+    });
+    settle(cx);
 }
 
 fn picked(view: &Entity<ReadingView>, cx: &mut VisualTestContext) -> Option<(DiffLine, DiffLine)> {
