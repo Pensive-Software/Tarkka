@@ -10,7 +10,7 @@ use model::{
     Asked, CheckState, Mergeable, PullRequest, PullRequestState, PullRequestSummary, QueuePlace,
     StateChange, WriteProblem,
 };
-use theme::{ActiveTheme, Dp, IconSize, Typeset, dp};
+use theme::{ActiveTheme, ColorRole, Dp, IconSize, Typeset, dp};
 
 use super::{
     OpenMerge, ReadingEvent, ReadingView, Submit,
@@ -50,40 +50,39 @@ impl PopoverHost<Confirm> for ReadingView {
 }
 
 struct Words {
-    icon: IconName,
     does: &'static str,
     doing: &'static str,
     done: &'static str,
 }
 
 fn words(change: StateChange) -> Words {
-    let (icon, does, doing, done) = match change {
-        StateChange::MarkReady => (
-            IconName::GitPullRequest,
-            "Mark as ready",
-            "Marking as ready",
-            "marked as ready",
-        ),
+    let (does, doing, done) = match change {
+        StateChange::MarkReady => ("Mark as ready", "Marking as ready", "marked as ready"),
         StateChange::ConvertToDraft => (
-            IconName::GitPullRequestDraft,
             "Convert to draft",
             "Converting to draft",
             "converted to a draft",
         ),
-        StateChange::Close => (IconName::GitPullRequestClosed, "Close", "Closing", "closed"),
-        StateChange::Reopen => (IconName::GitPullRequest, "Reopen", "Reopening", "reopened"),
+        StateChange::Close => ("Close", "Closing", "closed"),
+        StateChange::Reopen => ("Reopen", "Reopening", "reopened"),
         StateChange::LeaveQueue => (
-            IconName::Clock,
             "Leave the queue",
             "Leaving the queue",
             "taken out of the merge queue",
         ),
     };
-    Words {
-        icon,
-        does,
-        doing,
-        done,
+    Words { does, doing, done }
+}
+
+/// What the change makes of a pull request, as [`pull_request_icon`] draws it.
+fn icon(change: StateChange) -> (IconName, ColorRole) {
+    match change {
+        StateChange::MarkReady | StateChange::Reopen => {
+            (IconName::GitPullRequest, |colors| colors.diff_added)
+        }
+        StateChange::ConvertToDraft => (IconName::GitPullRequestDraft, |colors| colors.text_muted),
+        StateChange::Close => (IconName::GitPullRequestClosed, |colors| colors.diff_removed),
+        StateChange::LeaveQueue => (IconName::Clock, |colors| colors.diff_modified),
     }
 }
 
@@ -248,8 +247,8 @@ impl ReadingView {
         };
         let more = more.to_vec();
         let actions = more.iter().map(|&change| {
-            let Words { icon, does, .. } = words(change);
-            MenuAction::new(icon, does)
+            let (icon, color) = icon(change);
+            MenuAction::new(icon, words(change).does).icon_color(color)
         });
         let button = SplitButton::new(button, actions)
             .opened(self.more.opened(&More))

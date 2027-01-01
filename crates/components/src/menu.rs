@@ -196,6 +196,7 @@ pub(crate) fn pick<T: Clone + 'static>(
 /// One action in an [`ActionMenu`](crate::ActionMenu) or a [`ContextMenu`](crate::ContextMenu).
 pub struct MenuAction {
     icon: IconName,
+    icon_color: Option<ColorRole>,
     label: SharedString,
     enabled: bool,
     why: Option<SharedString>,
@@ -207,12 +208,19 @@ impl MenuAction {
     pub fn new(icon: IconName, label: impl Into<SharedString>) -> Self {
         Self {
             icon,
+            icon_color: None,
             label: label.into(),
             enabled: true,
             why: None,
             divided: false,
             keys: None,
         }
+    }
+
+    /// The icon's color role, for one that says something. Grayed out, it loses it.
+    pub fn icon_color(mut self, color: ColorRole) -> Self {
+        self.icon_color = Some(color);
+        self
     }
 
     /// Grays the action out and ignores clicks on it, with `why` under it.
@@ -266,7 +274,10 @@ pub(crate) fn action_rows(
             let label = action.label.clone();
             menu_row(
                 id(index),
-                Leading::Icon(action.icon),
+                match action.icon_color {
+                    Some(color) => Leading::Colored(action.icon, color),
+                    None => Leading::Icon(action.icon),
+                },
                 highlighted == Some(index),
                 cx,
             )
@@ -328,6 +339,7 @@ pub(crate) enum Leading {
     Blank,
     /// An action rather than a value, such as editing the options.
     Icon(IconName),
+    Colored(IconName, ColorRole),
 }
 
 /// One option: its leading mark, then whatever the caller adds after it.
@@ -366,6 +378,10 @@ pub(crate) fn menu_row(
             Leading::Icon(icon) => Icon::new(icon)
                 .size(CHECK)
                 .color(colors.text_faint)
+                .into_any_element(),
+            Leading::Colored(icon, color) => Icon::new(icon)
+                .size(CHECK)
+                .color(color(colors))
                 .into_any_element(),
         })
 }
