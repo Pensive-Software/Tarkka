@@ -282,6 +282,9 @@ fn full() -> Vec<PullRequest> {
         }
         full.checks
             .retain(|check| check.state != CheckState::Skipped);
+        for way in &mut full.ways {
+            way.title = way.title.replace("from ferry/", "from Pensive-Software/");
+        }
         full.description = sample.description.into();
         full.threads = sample.threads;
         full.remarks = sample.remarks;

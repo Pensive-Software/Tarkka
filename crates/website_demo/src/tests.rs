@@ -48,7 +48,7 @@ fn the_project_has_every_file_and_is_partway_through_a_branch() {
 }
 
 #[test]
-fn every_address_is_under_our_organization() {
+fn every_address_and_merge_title_names_our_organization() {
     let project = git().repository(Path::new(ROOT), Trust::Trusted).unwrap();
     let forge = FakeForge::with_all(open(), full());
     let found = forge.find(&project.identity.remotes).unwrap().unwrap();
@@ -65,4 +65,7 @@ fn every_address_is_under_our_organization() {
             &address[..end]
         );
     }
+
+    let merges = shown.matches("from Pensive-Software/").count();
+    assert_eq!(merges, full().len());
 }
