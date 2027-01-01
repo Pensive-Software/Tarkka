@@ -285,9 +285,10 @@ pub trait GitBackend: Send + Sync + Debug {
     fn abort_merge(&self, worktree: &Path, trust: Trust) -> Result<()>;
 
     /// Ends the [`Settling`](crate::Settling) in progress: Git forgets its conflicts, so none can be
-    /// reopened, and every file and what's staged stay as they are. Fails while one is left.
-    /// Drops the stash `popped` too, if it's still there, and fails when the conflicts aren't the
-    /// ones it left.
+    /// reopened, and every file and what's staged stay as they are. A revert is then over, so Git
+    /// switches branches again, unless it's one of several left to undo. Fails while a conflict is
+    /// left. Drops the stash `popped` too, if it's still there, and fails when the conflicts aren't
+    /// the ones it left.
     fn end_settling(&self, worktree: &Path, trust: Trust, popped: Option<&Popped>) -> Result<()>;
 
     /// Sets aside every uncommitted change in the worktree, untracked files too but not ignored

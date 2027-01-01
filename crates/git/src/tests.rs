@@ -1450,6 +1450,7 @@ fn keeps_the_contract_for_a_revert() {
     for keeps in [
         contract::a_revert_is_staged_and_taken_back,
         contract::a_revert_that_conflicts_is_taken_back,
+        contract::a_revert_that_conflicts_is_ended,
     ] {
         keeps(&GitCli::from_env(), &in_state(State::Clean).path());
     }
@@ -1927,6 +1928,68 @@ fn a_commit_being_copied_or_undone_is_named_until_its_conflicts_end() {
         let author = repo.command().args(["log", "-1", "--format=%an"]).output();
         assert_eq!(author.unwrap().stdout == b"Ana\n", copies);
     }
+}
+
+/// Git keeps one prepared message, which `git merge --squash` leaves with nothing in progress.
+#[test]
+fn ending_a_stashs_conflicts_keeps_a_message_that_was_waiting() {
+    let repo = in_state(State::Clean);
+    repo.run(&["switch", "-q", "-c", "squashed"]);
+    repo.write("new.txt", "new\n");
+    repo.commit_all("squashed");
+    repo.run(&["switch", "-q", "main"]);
+    repo.write("f.txt", "stashed\n");
+    repo.run(&["stash", "push", "-q"]);
+    repo.write("f.txt", "moved on\n");
+    repo.commit_all("moved on");
+    repo.run(&["merge", "-q", "--squash", "squashed"]);
+    let applied = repo.command().args(["stash", "apply"]).output().unwrap();
+    assert!(!applied.status.success(), "it didn't conflict");
+    repo.write("f.txt", "both\n");
+    repo.run(&["add", "f.txt"]);
+    let (git, path) = (GitCli::from_env(), repo.path());
+    git.end_settling(&path, Trust::Trusted, None).unwrap();
+    repo.run(&["commit", "-q", "--no-edit"]);
+}
+
+/// Git's rerere settles the same conflict by itself the next time.
+#[test]
+fn ending_a_reverts_conflicts_has_git_remember_how_they_settled() {
+    let repo = Repo::new();
+    repo.run(&["config", "rerere.enabled", "true"]);
+    for text in ["one\n", "two\n", "three\n"] {
+        repo.write("file", text);
+        repo.commit_all(text);
+    }
+    let sha = repo.rev_parse("HEAD~1");
+    let (git, path) = (GitCli::from_env(), repo.path());
+    let revert = || git.revert(&path, Trust::Trusted, &sha).unwrap();
+    assert!(revert().conflicted);
+    repo.write("file", "both\n");
+    repo.run(&["add", "file"]);
+    git.end_settling(&path, Trust::Trusted, None).unwrap();
+    repo.run(&["reset", "-q", "--hard"]);
+    revert();
+    assert_eq!(fs::read_to_string(path.join("file")).unwrap(), "both\n");
+}
+
+#[test]
+fn ending_conflicts_never_ends_a_run_of_reverts() {
+    let repo = Repo::new();
+    repo.write("new.txt", "new\n");
+    for text in ["one\n", "two\n", "three\n"] {
+        repo.write("file", text);
+        repo.commit_all(text);
+    }
+    let reverts = ["revert", "--no-edit", "HEAD~1", "HEAD~2"];
+    let reverted = repo.command().args(reverts).output().unwrap();
+    assert!(!reverted.status.success(), "it didn't stop on a conflict");
+    repo.write("file", "one\n");
+    repo.run(&["add", "file"]);
+    let (git, path) = (GitCli::from_env(), repo.path());
+    git.end_settling(&path, Trust::Trusted, None).unwrap();
+    repo.run(&["revert", "--continue"]);
+    assert!(!path.join("new.txt").exists());
 }
 
 /// Git drops a commit that settles to nothing, and still remembers its conflicts once the rebase

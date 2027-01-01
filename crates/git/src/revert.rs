@@ -177,7 +177,7 @@ fn files_of(cli: &Runner<'_>, tree: &str) -> Result<HashSet<PathBuf>> {
 
 /// Whether Git has a merge to finish, or commits left to cherry-pick or revert, which [`forget`]
 /// would drop.
-fn is_mid_sequence(cli: &Runner<'_>) -> Result<bool> {
+pub(crate) fn is_mid_sequence(cli: &Runner<'_>) -> Result<bool> {
     let paths = ["--git-path", "sequencer", "--git-path", "MERGE_HEAD"];
     let paths = cli.git(&[&["rev-parse"], &paths[..]].concat())?;
     let paths = String::from_utf8_lossy(&paths);
@@ -190,7 +190,7 @@ fn staged_tree(cli: &Runner<'_>) -> Result<String> {
 }
 
 /// Has Git no longer call a revert in progress, whose files stay as they are.
-fn forget(cli: &Runner<'_>) -> Result<()> {
+pub(crate) fn forget(cli: &Runner<'_>) -> Result<()> {
     cli.git(&["revert", "--quit"]).map(drop)
 }
 

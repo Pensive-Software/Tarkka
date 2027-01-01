@@ -110,6 +110,7 @@ fn keeps_the_contract_for_a_revert() {
     for keeps in [
         contract::git::a_revert_is_staged_and_taken_back,
         contract::git::a_revert_that_conflicts_is_taken_back,
+        contract::git::a_revert_that_conflicts_is_ended,
     ] {
         let (git, worktree) = FakeGit::in_state(State::Clean);
         keeps(&git, &worktree);

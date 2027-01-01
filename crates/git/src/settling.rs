@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use anyhow::{Result, bail};
 use model::{ConflictSide, LeftBy, Picked, Popped, Settling, short_sha};
 
-use crate::{command::Runner, conflicts, merge, parse::Conflicting, stash};
+use crate::{command::Runner, conflicts, merge, parse::Conflicting, revert, stash};
 
 /// `None` without conflicts, left or settled. Settled ones only count while it's known what left
 /// them and the tree Git merged is there. Git remembers them past the commit, which takes that tree
@@ -50,6 +50,12 @@ pub(crate) fn end(cli: &Runner<'_>, popped: Option<&Popped>) -> Result<()> {
         bail!("the stash's conflicts were ended by something else");
     }
     cli.git(&["update-index", "--clear-resolve-undo"])?;
+    let reverting = matches!(picking(cli), Some(LeftBy::Revert(_)));
+    if reverting && !revert::is_mid_sequence(cli)? {
+        // Git would record how the conflicts were settled at the commit, for when they come back.
+        cli.git(&["rerere"])?;
+        revert::forget(cli)?;
+    }
     match popped {
         Some(Popped { sha, .. }) if stash::list(cli)?.iter().any(|it| it.sha == *sha) => {
             stash::drop_stash(cli, sha)

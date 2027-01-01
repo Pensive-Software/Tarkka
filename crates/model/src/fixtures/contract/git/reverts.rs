@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use gpui::SharedString;
 
-use crate::{GitBackend, InProgress, LeftBy, Picked, Trust::Trusted, Version, short_sha};
+use crate::{Checkout, GitBackend, InProgress, LeftBy, Picked, Trust::Trusted, Version, short_sha};
 
 use super::support::{Snapshot, changes};
 
@@ -99,6 +99,27 @@ pub fn a_revert_that_conflicts_is_taken_back(backend: &dyn GitBackend, worktree:
     let made_again = snapshot();
     assert!(undo(&reverted).is_err(), "it went over a new file");
     assert_eq!(snapshot(), made_again);
+}
+
+/// Ending a revert's settled conflicts leaves its files staged, and nothing that stops a switch to
+/// another branch, even when they settled to what was there before. `worktree` is in
+/// [`Clean`](crate::fixtures::states::State::Clean).
+pub fn a_revert_that_conflicts_is_ended(backend: &dyn GitBackend, worktree: &Path) {
+    let sha = commit(backend, worktree, "Change", &[FILE]);
+    commit(backend, worktree, "Change again", &[FILE]);
+    for (settled, staged, branch) in [("Change again\n", 0, "kept"), ("both\n", 1, "reverted")] {
+        let reverted = backend.revert(worktree, Trusted, &sha).unwrap();
+        assert!(reverted.conflicted);
+        write(backend, worktree, FILE, settled);
+        stage(backend, worktree, &[FILE]);
+        backend.end_settling(worktree, Trusted, None).unwrap();
+        let switched = backend.check_out(worktree, Trusted, &Checkout::New(branch.into()));
+        switched.expect("nothing is left to finish");
+        let after = changes(backend, worktree);
+        assert_eq!(after.in_progress, None);
+        assert_eq!(after.staged_count(), staged);
+        assert_eq!(read(backend, worktree, FILE), Version::Text(settled.into()));
+    }
 }
 
 /// Commits `title` as the text of each of `files`, and returns the commit's sha.
