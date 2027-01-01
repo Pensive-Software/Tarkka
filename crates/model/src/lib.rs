@@ -49,9 +49,9 @@ pub use backend::{Backend, Failure};
 pub use binary_conflict::BinaryConflict;
 pub use blame::{Blame, Blamed, LineCommit};
 pub use changes::{
-    Base, Changes, Commit, FileChange, FileKey, FileStatus, InProgress, Joining, LeftBy, Merging,
-    Picked, Rebasing, Replayed, Settling, Source, Staging, Stash, Stopped, Upstream, git_order,
-    list_order, short_sha,
+    Base, Changes, Commit, Copying, FileChange, FileKey, FileStatus, InProgress, Joining, LeftBy,
+    Merging, Picked, Rebasing, Replayed, Settling, Source, Staging, Stash, Stopped, Upstream,
+    git_order, list_order, short_sha,
 };
 pub use claims::{Claim, Claims};
 pub use config::{ConfigBackend, ConfigEvent, ConfigFiles};

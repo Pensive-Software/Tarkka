@@ -1,5 +1,5 @@
 //! A rebase as `FakeGit` runs it: a branch's commits made again on top of another branch, one at a
-//! time, stopping at each that conflicts.
+//! time, stopping at each that conflicts. A run of cherry-picks goes on the same way.
 
 use std::{collections::VecDeque, mem, ops::Range, path::PathBuf};
 
@@ -27,10 +27,10 @@ pub(crate) struct Diverged {
 /// A commit to make again.
 #[derive(Clone, Debug)]
 pub(crate) struct Replay {
-    sha: SharedString,
-    message: SharedString,
+    pub sha: SharedString,
+    pub message: SharedString,
     /// Each file it changes, before and after.
-    changes: Vec<(PathBuf, Version, Version)>,
+    pub changes: Vec<(PathBuf, Version, Version)>,
 }
 
 /// The branch before a rebase, which aborting it brings back.
@@ -162,7 +162,7 @@ impl FakeWorktree {
         Ok(())
     }
 
-    fn replay_rest(&mut self) -> Result<Merged> {
+    pub fn replay_rest(&mut self) -> Result<Merged> {
         while let Some(next) = self.replaying.pop_front() {
             if let Some(InProgress::Rebase(rebasing)) = &mut self.in_progress {
                 rebasing.step = rebasing.commits.len() - self.replaying.len();
@@ -171,21 +171,31 @@ impl FakeWorktree {
             self.settled.clear();
             let untracked = |path| self.disk.contains_key(path) && !self.index.contains_key(path);
             if next.changes.iter().any(|(path, ..)| untracked(path)) {
-                self.replaying.push_front(next);
+                if self.before_rebase.is_some() {
+                    self.replaying.push_front(next);
+                } else {
+                    self.in_progress = None;
+                    self.replaying.clear();
+                }
                 bail!("untracked working tree files would be overwritten by merge");
             }
+            let copied = next.copied(!self.replaying.is_empty());
+            self.copied = next.changes.iter().map(|it| it.0.clone()).collect();
             for (path, before, after) in next.changes {
                 self.replay_file(path, before, after);
             }
             if !self.conflicts.is_empty() {
+                if self.before_rebase.is_none() {
+                    self.start_settling(copied);
+                }
                 return Ok(Merged::Conflicted);
             }
             self.commit_replayed(next.sha, &next.message)?;
         }
-        let before = self.before_rebase.take();
-        if self.diverged.take().is_some() {
-            let upstream = before.and_then(|before| before.upstream);
-            self.upstream = upstream.map(|it| Upstream { behind: 0, ..it });
+        if let Some(before) = self.before_rebase.take()
+            && self.diverged.take().is_some()
+        {
+            self.upstream = before.upstream.map(|it| Upstream { behind: 0, ..it });
         }
         self.settled.clear();
         self.in_progress = None;
@@ -226,7 +236,7 @@ impl FakeWorktree {
 
     /// Commits the index as `sha`, which the samples keep for a commit made again. One that
     /// changes nothing by now is left out, as Git leaves it out.
-    fn commit_replayed(&mut self, sha: SharedString, message: &str) -> Result<()> {
+    pub fn commit_replayed(&mut self, sha: SharedString, message: &str) -> Result<()> {
         if self.index != self.head {
             let recorded = self.record(&self.head, sha, message)?;
             self.commits.insert(0, recorded);

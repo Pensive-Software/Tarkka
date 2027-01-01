@@ -3,7 +3,7 @@
 
 use components::{Button, ButtonStyle, DrawnApart as _, FadeText, Icon, fade_cut, text_tooltip};
 use gpui::{Context, div, prelude::*};
-use model::{Changes, InProgress};
+use model::Changes;
 use theme::{ActiveTheme, IconSize, Typeset, dp};
 
 use super::{ChangesEvent, ChangesPanel};
@@ -12,10 +12,11 @@ use crate::project::wording::Wording;
 impl ChangesPanel {
     pub(super) fn in_progress_card(
         &self,
-        in_progress: &InProgress,
         changes: &Changes,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    ) -> Option<impl IntoElement + use<>> {
+        let in_progress = changes.in_progress.as_ref()?;
+        let wording = Wording::of(changes)?;
         let theme = cx.theme();
         let (colors, density) = (&theme.colors, cx.density());
         let all = in_progress.conflicted().len();
@@ -33,7 +34,6 @@ impl ChangesPanel {
                 colors.conflict_fill,
             ),
         };
-        let wording = Wording::of(in_progress);
         let (says, action) = match settled {
             // It stopped without a conflict, as a merge asked not to commit does.
             _ if all == 0 => (wording.ready.to_owned(), None),
@@ -48,7 +48,7 @@ impl ChangesPanel {
                 .text_color(colors.text_muted)
                 .child(FadeText::new(says, |colors| colors.surface_raised))
         };
-        div()
+        let card = div()
             .id("in-progress-card")
             .debug_selector(|| format!("in-progress-card:{says}"))
             .flex()
@@ -111,6 +111,7 @@ impl ChangesPanel {
                         .style(ButtonStyle::Outline)
                         .small(),
                 )
-            }))
+            }));
+        Some(card)
     }
 }

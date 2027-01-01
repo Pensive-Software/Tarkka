@@ -42,9 +42,12 @@ impl WorktreeState {
     /// What Abort puts the worktree back from, as in "Abort merge". Of what leaves conflicts
     /// to settle, only a revert that Tarkka made can be aborted.
     pub fn abortable(&self) -> Option<&'static str> {
-        let unfinished = self.changes()?.unfinished().map(Joining::name);
+        let unfinished = self.changes()?.unfinished();
+        let unfinished = unfinished.filter(|it| *it != Joining::CherryPick);
         let reverting = self.reverted().is_some_and(|it| it.conflicted);
-        unfinished.or(reverting.then_some("revert"))
+        unfinished
+            .map(Joining::name)
+            .or(reverting.then_some("revert"))
     }
 
     fn keep_reverted(&mut self, reverted: Reverted) {

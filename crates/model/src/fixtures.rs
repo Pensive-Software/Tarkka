@@ -42,8 +42,8 @@ use std::{
 use gpui::App;
 
 use crate::{
-    Branch, Changes, Earlier, FileChange, GitBackend, Head, Identity, InProgress, LeftBy, Load,
-    Merging, PACKAGE_FILE, PackageFile, Picked, ProjectId, Projects, Rebasing, RemoteBranch,
+    Branch, Changes, Copying, Earlier, FileChange, GitBackend, Head, Identity, InProgress, LeftBy,
+    Load, Merging, PACKAGE_FILE, PackageFile, Picked, ProjectId, Projects, Rebasing, RemoteBranch,
     Replayed, Repository, RunConfig, Staging, Stash, Tracking, Trust, TrustedRepositories,
     Worktree, WorktreeFiles, list_order,
 };
@@ -375,16 +375,54 @@ pub fn merging_projects_after(then: impl FnOnce(&FakeGit, &Path), cx: &mut App) 
     projects_after(DOTFILES_ROOT, merge, cx)
 }
 
-/// The same conflicts, left by another program copying a commit there.
-pub fn cherry_picking_projects(cx: &mut App) -> Projects {
-    let copied = Picked {
-        sha: "9d2f6c1".into(),
-        message: "Set up for work".into(),
+/// The same conflicts, left by another program copying a commit there, which then does `then`.
+pub fn cherry_picking_projects(then: impl FnOnce(&FakeGit, &Path), cx: &mut App) -> Projects {
+    let copied = Copying {
+        picked: Picked {
+            sha: "9d2f6c1".into(),
+            message: "Set up for work".into(),
+        },
+        more_follow: false,
+        was_empty: false,
     };
     let pick = |git: &FakeGit, root: &Path| {
         git.leave_only_conflicts(root, LeftBy::CherryPick(copied));
+        then(git, root);
     };
     merging_projects_after(pick, cx)
+}
+
+/// The sample projects with two commits being copied to the dotfiles by another program, which both
+/// conflict in tmux.conf. It stops at the first, and then does `then`.
+pub fn picking_two_projects(then: impl FnOnce(&FakeGit, &Path), cx: &mut App) -> Projects {
+    let second = BranchCommit {
+        message: "Number tmux windows from 1",
+        files: vec![("tmux.conf", "set -g base-index 1\n".to_owned())],
+    };
+    picking_and_then_projects(second, then, cx)
+}
+
+/// [`picking_two_projects`] with `second` for the second commit.
+pub fn picking_and_then_projects(
+    second: BranchCommit,
+    then: impl FnOnce(&FakeGit, &Path),
+    cx: &mut App,
+) -> Projects {
+    let pick = |git: &FakeGit, root: &Path| {
+        let (path, trusted) = (Path::new("tmux.conf"), Trust::Trusted);
+        git.write_file(root, path, b"set -g mouse on\n")
+            .and_then(|()| git.set_staged(root, trusted, &[path.into()], true))
+            .and_then(|()| git.commit(root, trusted, "Turn on the mouse in tmux"))
+            .expect("nothing is staged there");
+        let first = BranchCommit {
+            message: "Keep more history in tmux",
+            files: vec![("tmux.conf", "set -g history-limit 50000\n".to_owned())],
+        };
+        let split = ("tmux.conf", "set -g mouse off\n");
+        git.cherry_pick(root, split, vec![first, second]);
+        then(git, root);
+    };
+    projects_after(DOTFILES_ROOT, pick, cx)
 }
 
 /// The sample projects with a commit of the dotfiles just reverted, which conflicts when a later

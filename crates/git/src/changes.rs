@@ -103,6 +103,10 @@ pub(crate) fn changes(
         for file in &mut uncommitted {
             let brought_in = brought_in.contains(&file.path);
             file.merged_in = in_progress.joining().filter(|_| brought_in);
+            // A submodule's folder stays at the commit it was at, which staging it would go back to.
+            if brought_in && file.index.is_some() && cli.dir().join(&file.path).is_dir() {
+                file.worktree = None;
+            }
         }
     }
     Ok(Changes {

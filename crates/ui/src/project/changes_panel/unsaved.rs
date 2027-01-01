@@ -25,6 +25,10 @@ pub(crate) enum Taking {
         box_shows: bool,
     },
     Rebase,
+    /// Committing a cherry-pick, from either as a merge.
+    CherryPick {
+        box_shows: bool,
+    },
     Stash,
 }
 
@@ -32,7 +36,7 @@ impl Taking {
     /// As in "Save row.rs before committing?".
     fn doing(self) -> &'static str {
         match self {
-            Taking::Commit | Taking::Merge { .. } => "committing",
+            Taking::Commit | Taking::Merge { .. } | Taking::CherryPick { .. } => "committing",
             Taking::Amend => "amending",
             Taking::Rebase => "continuing",
             Taking::Stash => "stashing",
@@ -42,7 +46,7 @@ impl Taking {
     /// As in "Save and commit".
     fn verb(self) -> &'static str {
         match self {
-            Taking::Commit | Taking::Merge { .. } => "commit",
+            Taking::Commit | Taking::Merge { .. } | Taking::CherryPick { .. } => "commit",
             Taking::Amend => "amend",
             Taking::Rebase => "continue",
             Taking::Stash => "stash",
@@ -53,7 +57,9 @@ impl Taking {
     /// away, and the edits left in the editor couldn't be saved until it's popped.
     fn anyway(self) -> Option<&'static str> {
         match self {
-            Taking::Commit | Taking::Merge { .. } => Some("Commit anyway"),
+            Taking::Commit | Taking::Merge { .. } | Taking::CherryPick { .. } => {
+                Some("Commit anyway")
+            }
             Taking::Amend => Some("Amend anyway"),
             Taking::Rebase => Some("Continue anyway"),
             Taking::Stash => None,
@@ -111,7 +117,11 @@ impl ChangesPanel {
             Taking::Commit => self.commit_now(unsaved, cx),
             Taking::Amend => self.amend_now(unsaved, cx),
             Taking::Merge { box_shows } => self.commit_merge(box_shows, unsaved, cx),
-            Taking::Rebase => self.continue_rebase(unsaved, cx),
+            Taking::Rebase => self.go_on(
+                |projects, worktree, cx| projects.continue_rebase(worktree, unsaved, cx),
+                cx,
+            ),
+            Taking::CherryPick { box_shows } => self.commit_cherry_pick(box_shows, unsaved, cx),
             Taking::Stash => self.stash_now(unsaved, cx),
         }
     }

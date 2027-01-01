@@ -1,6 +1,6 @@
 //! The conflict screen's steps, over the bottom of the panes: back, the conflict to answer next and
-//! which one this is. With none left to answer, the next step commits, and takes a rebase on to its
-//! next commit.
+//! which one this is. With none left to answer, the next step commits, and takes a rebase or a run of
+//! cherry-picks on to its next commit.
 
 use components::{Step, StepBar};
 use gpui::{Context, SharedString, Window, div, prelude::*};
@@ -17,7 +17,7 @@ impl ConflictScreen {
     /// Returns the label, and a shorter one for where there's less room.
     fn last_step(&self, cx: &Context<Self>) -> Option<[&'static str; 2]> {
         let changes = self.worktree.changes(cx);
-        let wording = changes.in_progress.as_ref().map(Wording::of)?;
+        let wording = Wording::of(&changes)?;
         Some(match self.is_committing(cx) {
             true => [wording.finishing; 2],
             false => wording.last_step,

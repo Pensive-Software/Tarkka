@@ -48,6 +48,12 @@ impl ConflictScreen {
 
     /// Accepts both sides of every conflict, and deletes the file that theirs deletes.
     fn settle_all(&mut self, cx: &mut Context<Self>) {
+        self.settle_to(&[ConflictSide::Theirs, ConflictSide::Ours], cx)
+    }
+
+    /// Accepts only `sides` of every conflict, and only the first of them in the file that theirs
+    /// deletes.
+    fn settle_to(&mut self, sides: &[ConflictSide], cx: &mut Context<Self>) {
         let editors: Vec<_> = (self.round.files.iter())
             .filter_map(|file| Some((file.path.clone(), file.text()?.editor.clone())))
             .collect();
@@ -55,9 +61,12 @@ impl ConflictScreen {
             let deleted = path.ends_with(".wezterm.lua");
             editor.update(cx, |editor, cx| {
                 for conflict in 0..editor.answered_conflicts().len() {
-                    editor.answer(conflict, ConflictSide::Theirs, Some(Answer::Accepted), cx);
-                    if !deleted {
-                        editor.answer(conflict, ConflictSide::Ours, Some(Answer::Accepted), cx);
+                    for side in [ConflictSide::Theirs, ConflictSide::Ours] {
+                        let answer = match sides.contains(&side) {
+                            true if !deleted || side == sides[0] => Answer::Accepted,
+                            _ => Answer::Dismissed,
+                        };
+                        editor.answer(conflict, side, Some(answer), cx);
                     }
                 }
                 editor.land_lines();
@@ -225,9 +234,31 @@ pub(in crate::project) fn mocks() -> Vec<Mock> {
             restoring(|screen, _, cx| screen.settle_all(cx), window, cx)
         }),
         mock_window::mock("conflict_screen", "cherry_picking", |window, cx| {
-            let projects = fixtures::cherry_picking_projects(cx);
+            let projects = fixtures::cherry_picking_projects(|_, _| {}, cx);
             screen_of(projects, ".gitconfig", |_, _, _| {}, window, cx)
         }),
+        mock_window::mock(
+            "conflict_screen",
+            "cherry_pick_ready_to_commit",
+            |window, cx| {
+                let projects = fixtures::cherry_picking_projects(|_, _| {}, cx);
+                let settle = |screen: &mut ConflictScreen, _: &mut Window, cx: &mut Context<_>| {
+                    screen.settle_all(cx)
+                };
+                screen_of(projects, ".gitconfig", settle, window, cx)
+            },
+        ),
+        mock_window::mock(
+            "conflict_screen",
+            "cherry_pick_of_nothing_with_more",
+            |window, cx| {
+                let projects = fixtures::picking_two_projects(|_, _| {}, cx);
+                let settle = |screen: &mut ConflictScreen, _: &mut Window, cx: &mut Context<_>| {
+                    screen.settle_to(&[ConflictSide::Ours], cx)
+                };
+                screen_of(projects, "tmux.conf", settle, window, cx)
+            },
+        ),
         // The first commit settled and made again, the second made without stopping, and the last
         // one settled, so the last step finishes the rebase.
         mock_window::mock("conflict_screen", "rebase_ready_to_finish", |window, cx| {

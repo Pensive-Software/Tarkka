@@ -22,6 +22,7 @@ pub enum GitWork {
     ApplyStash,
     DropStash,
     ContinueRebase,
+    ContinueCherryPick,
     AbortMerge,
     AbortRebase,
     EndSettling,
@@ -30,7 +31,7 @@ pub enum GitWork {
 }
 
 impl GitWork {
-    pub const ALL: [GitWork; 14] = [
+    pub const ALL: [GitWork; 15] = [
         GitWork::Fetch,
         GitWork::Pull,
         GitWork::Push,
@@ -40,6 +41,7 @@ impl GitWork {
         GitWork::ApplyStash,
         GitWork::DropStash,
         GitWork::ContinueRebase,
+        GitWork::ContinueCherryPick,
         GitWork::AbortMerge,
         GitWork::AbortRebase,
         GitWork::EndSettling,
@@ -64,6 +66,7 @@ impl GitWork {
             | GitWork::PopStash
             | GitWork::ApplyStash
             | GitWork::ContinueRebase
+            | GitWork::ContinueCherryPick
             | GitWork::AbortMerge
             | GitWork::AbortRebase
             | GitWork::Revert
@@ -82,6 +85,7 @@ impl GitWork {
             GitWork::ApplyStash => "Couldn't apply stash",
             GitWork::DropStash => "Couldn't drop stash",
             GitWork::ContinueRebase => "Couldn't continue the rebase",
+            GitWork::ContinueCherryPick => "Couldn't finish the cherry-pick",
             GitWork::AbortMerge => "Couldn't abort the merge",
             GitWork::AbortRebase => "Couldn't abort the rebase",
             GitWork::EndSettling => "Couldn't finish",
@@ -101,6 +105,7 @@ impl GitWork {
             GitWork::ApplyStash => "applying a stash",
             GitWork::DropStash => "dropping a stash",
             GitWork::ContinueRebase => "continuing a rebase",
+            GitWork::ContinueCherryPick => "finishing a cherry-pick",
             GitWork::AbortMerge => "aborting a merge",
             GitWork::AbortRebase => "aborting a rebase",
             GitWork::EndSettling => "finishing the conflicts",
@@ -120,6 +125,7 @@ impl GitWork {
             GitWork::ApplyStash => "Applied",
             GitWork::DropStash => "Dropped",
             GitWork::ContinueRebase => "Rebased",
+            GitWork::ContinueCherryPick => "Cherry-picked",
             GitWork::AbortMerge | GitWork::AbortRebase | GitWork::AbortRevert => "Aborted",
             GitWork::EndSettling => "Settled",
             GitWork::Revert => "Reverted",

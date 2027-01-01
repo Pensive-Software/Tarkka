@@ -178,10 +178,10 @@ impl ConflictScreen {
             Contents::Text(text) if text.is_missing(cx) => {
                 let changes = self.worktree.changes(cx);
                 let settled = file.is_settled(&self.worktree, cx);
-                let in_progress = changes.in_progress.as_ref().filter(|_| settled);
-                let says = in_progress
+                let says = Wording::of(&changes)
+                    .filter(|_| settled)
                     .map_or("Something outside Tarkka deleted this file.", |it| {
-                        Wording::of(it).deleted
+                        it.deleted
                     });
                 div()
                     .debug_selector(|| format!("conflict-file:{says}"))

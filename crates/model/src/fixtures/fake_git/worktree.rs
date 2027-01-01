@@ -15,9 +15,9 @@ use super::{
     revert::Revert,
 };
 use crate::{
-    Base, ChangedFile, Changes, Commit, ConflictSide, Earlier, FileChange, FileOrigin, FileSource,
-    FileStatus, FileVersions, FolderContents, Head, InProgress, Joining, LeftBy, LineDiff, Merged,
-    Merging, Picked, Restored, Settling, Source, Tracking, Upstream, Version,
+    Base, ChangedFile, Changes, Commit, ConflictSide, Copying, Earlier, FileChange, FileOrigin,
+    FileSource, FileStatus, FileVersions, FolderContents, Head, InProgress, Joining, LeftBy,
+    LineDiff, Merged, Merging, Picked, Restored, Settling, Source, Tracking, Upstream, Version,
     fixtures::{Incoming, changes::AUTHOR},
     git_order,
 };
@@ -49,8 +49,10 @@ pub(crate) struct FakeWorktree {
     pub incoming: Option<(SharedString, Vec<Incoming>)>,
     /// The branch's commits and its upstream's, when each lacks the other's.
     pub diverged: Option<Diverged>,
-    /// The commits the rebase left to finish hasn't got to.
+    /// The commits the rebase or the cherry-pick left to finish hasn't got to.
     pub replaying: VecDeque<Replay>,
+    /// The files of the commit a cherry-pick stopped on.
+    pub copied: Vec<PathBuf>,
     pub before_rebase: Option<BeforeRebase>,
     pub replaced: Option<Replaced>,
     pub reverted: Option<Revert>,
@@ -241,6 +243,13 @@ impl FakeWorktree {
                 stopped_on().next().is_some()
                     && !stopped_on().any(|it| it == path)
                     && self.changed_by(rebasing).any(|it| it == path)
+            }
+            InProgress::Settling(Settling {
+                left_by: LeftBy::CherryPick(_),
+                ..
+            }) => {
+                let mut stopped_on = self.conflicts.keys().chain(self.settled.keys());
+                !stopped_on.any(|it| it == path) && self.copied.iter().any(|it| it == path)
             }
             InProgress::Settling(_) => false,
         };
@@ -567,7 +576,8 @@ impl FakeWorktree {
     pub fn leave_conflicts(&mut self, left_by: LeftBy) {
         let names = match &left_by {
             LeftBy::Stash => ["Updated upstream".to_owned(), "Stashed changes".to_owned()],
-            LeftBy::CherryPick(Picked { sha, message }) => {
+            LeftBy::CherryPick(Copying { picked, .. }) => {
+                let Picked { sha, message } = picked;
                 let title = message.lines().next().unwrap_or_default();
                 ["HEAD".to_owned(), format!("{sha} ({title})")]
             }
@@ -577,6 +587,8 @@ impl FakeWorktree {
             }
             LeftBy::Unknown => ["ours".to_owned(), "theirs".to_owned()],
         };
+        let incoming = self.incoming.iter().flat_map(|(_, files)| files);
+        self.copied = incoming.map(|file| file.path.clone()).collect();
         for (path, stages) in &mut self.conflicts {
             let on_disk = self.disk.get_mut(path);
             for version in on_disk.into_iter().chain([&mut stages.on_disk]) {
@@ -753,7 +765,7 @@ impl FakeWorktree {
 
     /// Takes the conflicts as left by something with no merge or rebase to finish. The files are
     /// added when they're read.
-    fn start_settling(&mut self, left_by: LeftBy) -> Settling {
+    pub fn start_settling(&mut self, left_by: LeftBy) -> Settling {
         // Git names a tree by what's in it.
         let mut merged = DefaultHasher::new();
         for (path, stages) in &self.conflicts {

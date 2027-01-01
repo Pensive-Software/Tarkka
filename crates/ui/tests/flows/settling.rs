@@ -4,7 +4,10 @@ use gpui::{SharedString, TestAppContext};
 use model::{
     Earlier, FileChange, GitBackend as _, LeftBy, Picked, Restore, Staging,
     Trust::Trusted,
-    fixtures::{CONFLICTED_SAMPLE, DOTFILES, DOTFILES_ROOT, FakeGit, HARBOR, HARBOR_ROOT},
+    fixtures::{
+        BranchCommit, CONFLICTED_SAMPLE, DOTFILES, DOTFILES_ROOT, FakeGit, HARBOR, HARBOR_ROOT,
+        RefusedWrite,
+    },
 };
 
 use crate::driver::{App, Key, Window};
@@ -133,17 +136,17 @@ fn done_keeps_a_stash_that_was_brought_back_elsewhere(cx: &mut TestAppContext) {
     assert!(window.shows("button:Pop"));
 }
 
-/// The next commit is the copy, so Git's message for it is ready unless something else is typed.
+/// The next commit undoes it, so Git's message for it is ready unless something else is typed.
 #[gpui::test]
-fn done_with_a_copied_commit_has_its_message_ready(cx: &mut TestAppContext) {
-    let message = "Round the scale\n\nHalf pixels blur.";
+fn done_with_an_undone_commit_has_its_message_ready(cx: &mut TestAppContext) {
+    let message = "Revert \"Round the scale\"\n\nThis reverts commit 4f1c2aa.";
     for (typed, committed) in [("", message), ("My own", "My own")] {
         let git = FakeGit::default();
-        let copied = Picked {
+        let undone = Picked {
             sha: "4f1c2aa".into(),
             message: message.into(),
         };
-        git.leave_only_conflicts(Path::new(HARBOR_ROOT), LeftBy::CherryPick(copied));
+        git.leave_only_conflicts(Path::new(HARBOR_ROOT), LeftBy::Revert(undone));
         let mut app = App::on_git(git, cx);
         let mut window = app.open_changes(HARBOR);
         window.click("input:Commit message");
@@ -156,6 +159,136 @@ fn done_with_a_copied_commit_has_its_message_ready(cx: &mut TestAppContext) {
         let title = committed.lines().next().unwrap();
         assert_eq!(app.changes(HARBOR_ROOT).commits[0].title, title);
     }
+}
+
+/// Commits the notes in the dotfiles, and then has another program copy two commits there, which
+/// both conflict in them.
+fn pick_two(git: &FakeGit) {
+    let (root, notes) = (Path::new(DOTFILES_ROOT), Path::new(NOTES));
+    git.write_file(root, notes, b"ours\n").unwrap();
+    git.set_staged(root, Trusted, &[notes.into()], true)
+        .unwrap();
+    git.commit(root, Trusted, "Notes").unwrap();
+    let commit = |message, text: &str| BranchCommit {
+        message,
+        files: vec![(NOTES, text.to_owned())],
+    };
+    let commits = vec![commit("One", "one\n"), commit("Two", "two\n")];
+    git.cherry_pick(root, (NOTES, "base\n"), commits);
+}
+
+/// Dotfiles on the conflict screen, stopped on the first of two commits being copied there.
+fn picking(cx: &mut TestAppContext) -> (App, Window) {
+    let git = FakeGit::default();
+    pick_two(&git);
+    let mut app = App::on_git(git, cx);
+    let mut window = app.open_changes(DOTFILES);
+    window.click("in-progress-card:0 of 1 settled");
+    (app, window)
+}
+
+fn newest_title(app: &App) -> SharedString {
+    app.changes(DOTFILES_ROOT).commits[0].title.clone()
+}
+
+#[gpui::test]
+fn a_settled_cherry_pick_is_committed_and_the_screen_goes_on_to_the_next(cx: &mut TestAppContext) {
+    let (app, mut window) = picking(cx);
+    assert!(!window.shows("confirm:Abort cherry-pick"));
+    for title in ["One", "Two"] {
+        assert_ne!(newest_title(&app), title);
+        window.click("accept:answer-0-ours");
+        window.click("accept:answer-0-theirs");
+        window.click("next:Commit cherry-pick");
+        assert_eq!(newest_title(&app), title);
+    }
+    assert!(!window.shows("leave-conflicts"));
+    assert!(app.changes(DOTFILES_ROOT).in_progress.is_none());
+}
+
+#[gpui::test]
+fn a_cherry_pick_that_settles_to_nothing_ends_without_a_commit(cx: &mut TestAppContext) {
+    let (app, mut window) = picking(cx);
+    window.press(Key::Dismiss);
+    window.click("input:Commit message");
+    window.press(Key::SelectAll);
+    window.type_text("For One");
+    window.click("in-progress-card:0 of 1 settled");
+    for ends in ["next:Continue cherry-pick", "next:Done"] {
+        window.click("accept:answer-0-ours");
+        window.click("dismiss:answer-0-theirs");
+        window.click(ends);
+        assert!(!window.shows("commit-message:For One"));
+    }
+    assert!(!window.shows("leave-conflicts"));
+    assert_eq!(newest_title(&app), "Notes");
+    assert!(window.shows("commit-message:"));
+}
+
+/// Its commit takes every file it stopped on. What's typed for one commit isn't left for the next.
+#[gpui::test]
+fn a_cherry_pick_is_committed_from_the_changes_panel_with_what_is_typed(cx: &mut TestAppContext) {
+    let (mut app, mut window) = picking(cx);
+    window.click("accept:answer-0-theirs");
+    window.click("dismiss:answer-0-ours");
+    window.press(Key::Dismiss);
+    window.click(&format!("ring:uncommitted-{NOTES}-ring"));
+    assert!(window.shows("leave-conflicts"), "it was unstaged");
+    window.press(Key::Dismiss);
+
+    app.outside_tarkka(|git| git.refuse_writes(Some(RefusedWrite::Commit)));
+    window.click("input:Commit message");
+    window.press(Key::SelectAll);
+    window.type_text("Typed");
+    window.press(Key::Commit);
+    assert_eq!(newest_title(&app), "Notes");
+    assert!(window.shows("commit-message:Typed"));
+
+    app.outside_tarkka(|git| git.refuse_writes(None));
+    window.press(Key::Commit);
+    assert_eq!(app.changes(DOTFILES_ROOT).commits[1].title, "Typed");
+    assert_eq!(newest_title(&app), "Two");
+    assert!(window.shows("commit-message:"));
+}
+
+/// It's for a commit of the user's own.
+#[gpui::test]
+fn a_cherry_pick_leaves_what_was_typed_before_it(cx: &mut TestAppContext) {
+    let mut app = App::on_git(FakeGit::default(), cx);
+    let mut window = app.open_changes(DOTFILES);
+    window.click("input:Commit message");
+    window.type_text("My own");
+    app.outside_tarkka(pick_two);
+    window.deactivate();
+    window.activate();
+    window.click("in-progress-card:0 of 1 settled");
+    for title in ["One", "Two"] {
+        window.click("accept:answer-0-ours");
+        window.click("accept:answer-0-theirs");
+        window.click("next:Commit cherry-pick");
+        assert_eq!(newest_title(&app), title);
+    }
+    assert!(window.shows("commit-message:My own"));
+}
+
+/// Nothing was committed with it.
+#[gpui::test]
+fn a_cherry_pick_of_nothing_leaves_what_was_typed_before_it(cx: &mut TestAppContext) {
+    let mut app = App::on_git(FakeGit::default(), cx);
+    let mut window = app.open_changes(DOTFILES);
+    window.click("input:Commit message");
+    window.type_text("My own");
+    app.outside_tarkka(pick_two);
+    window.deactivate();
+    window.activate();
+    window.click("in-progress-card:0 of 1 settled");
+    window.click("accept:answer-0-ours");
+    window.click("dismiss:answer-0-theirs");
+    window.press(Key::Dismiss);
+    window.press(Key::Commit);
+    window.press(Key::Dismiss);
+    assert!(window.shows("in-progress-card:0 of 1 settled"));
+    assert!(window.shows("commit-message:My own"));
 }
 
 /// Unlike a merge's, whose commit needs every file.

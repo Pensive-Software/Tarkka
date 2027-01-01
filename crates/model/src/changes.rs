@@ -249,11 +249,12 @@ pub enum InProgress {
     Settling(Settling),
 }
 
-/// A way Git joins one branch's changes to another's.
+/// A way Git brings changes in from elsewhere, which ends in a commit here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Joining {
     Merge,
     Rebase,
+    CherryPick,
 }
 
 impl Joining {
@@ -262,6 +263,7 @@ impl Joining {
         match self {
             Joining::Merge => "merge",
             Joining::Rebase => "rebase",
+            Joining::CherryPick => "cherry-pick",
         }
     }
 }
@@ -302,16 +304,25 @@ impl InProgress {
                 joins: rebasing.joins.clone(),
                 step: rebasing.step,
             },
-            InProgress::Settling(settling) => Stopped::Settling(settling.merged.clone()),
+            InProgress::Settling(settling) => {
+                let copied = match &settling.left_by {
+                    LeftBy::CherryPick(copying) => Some(&copying.picked.sha),
+                    _ => None,
+                };
+                Stopped::Settling(settling.merged.as_ref().or(copied).cloned())
+            }
         }
     }
 
-    /// `None` when Git has nothing to finish or to abort.
+    /// `None` when Git has nothing to finish.
     pub fn joining(&self) -> Option<Joining> {
         match self {
             InProgress::Merge(_) => Some(Joining::Merge),
             InProgress::Rebase(_) => Some(Joining::Rebase),
-            InProgress::Settling(_) => None,
+            InProgress::Settling(settling) => match settling.left_by {
+                LeftBy::CherryPick(_) => Some(Joining::CherryPick),
+                _ => None,
+            },
         }
     }
 
@@ -343,7 +354,7 @@ impl InProgress {
             InProgress::Settling(settling) => {
                 let theirs = match &settling.left_by {
                     LeftBy::Stash => "your stash".into(),
-                    LeftBy::CherryPick(copied) => copied.sha.clone(),
+                    LeftBy::CherryPick(copying) => copying.picked.sha.clone(),
                     LeftBy::Revert(undone) => format!("parent of {}", undone.sha).into(),
                     LeftBy::Unknown => "other changes".into(),
                 };
@@ -412,12 +423,14 @@ pub struct Replayed {
     pub title: SharedString,
 }
 
-/// Conflicts left by something Git has no way to finish or abort, such as bringing back a stash. It
-/// ends when it's ended, or with the next commit.
+/// Conflicts left by something other than a merge or a rebase, such as bringing back a stash. It ends
+/// when it's ended, or with the next commit. A cherry-pick only ends with its commit, and can wait
+/// for that with no conflict.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settling {
     pub left_by: LeftBy,
-    /// The tree Git wrote for what it merged, which tells this from the next one to conflict.
+    /// The tree Git wrote for what it merged, which tells this from the next one to conflict. Some
+    /// of Git's merge strategies write none.
     pub merged: Option<SharedString>,
     /// Every file that conflicted, settled or not, as in [`Merging::conflicted`].
     pub conflicted: Vec<PathBuf>,
@@ -429,10 +442,20 @@ pub enum LeftBy {
     /// A stash that was popped or applied.
     Stash,
     /// A commit being copied here, or undone, by another program or, for a revert, by Tarkka.
-    CherryPick(Picked),
+    CherryPick(Copying),
     Revert(Picked),
     /// Settling the last file ends these.
     Unknown,
+}
+
+/// A commit that a cherry-pick stopped on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Copying {
+    pub picked: Picked,
+    /// Whether Git goes on to another after it, in a run of several.
+    pub more_follow: bool,
+    /// Whether it changed nothing where it was made, and is copied for its message.
+    pub was_empty: bool,
 }
 
 /// A commit that Git stopped on while it copied or undid it. The next commit is that copy.
@@ -497,7 +520,7 @@ impl Changes {
         }
     }
 
-    /// The merge or the rebase that Git has left to finish.
+    /// The merge, the rebase or the cherry-pick that Git has left to finish.
     pub fn unfinished(&self) -> Option<Joining> {
         self.in_progress.as_ref()?.joining()
     }
@@ -511,11 +534,32 @@ impl Changes {
     pub fn picked(&self) -> Option<&Picked> {
         match self.in_progress.as_ref()? {
             InProgress::Settling(settling) => match &settling.left_by {
-                LeftBy::CherryPick(picked) | LeftBy::Revert(picked) => Some(picked),
+                LeftBy::CherryPick(copying) => Some(&copying.picked),
+                LeftBy::Revert(picked) => Some(picked),
                 LeftBy::Stash | LeftBy::Unknown => None,
             },
             _ => None,
         }
+    }
+
+    /// The commit a cherry-pick stopped on.
+    pub fn copying(&self) -> Option<&Copying> {
+        match self.in_progress.as_ref()? {
+            InProgress::Settling(Settling {
+                left_by: LeftBy::CherryPick(copying),
+                ..
+            }) => Some(copying),
+            _ => None,
+        }
+    }
+
+    /// Whether a cherry-pick settled to what was here before, so finishing it makes no commit.
+    pub fn copies_nothing(&self) -> bool {
+        let is_its = |file: &FileChange| file.merged_in.is_some() || self.stopped_on(&file.path);
+        self.copying().is_some_and(|copying| !copying.was_empty)
+            && self.is_settled()
+            && self.staged_count() == 0
+            && !self.uncommitted.iter().any(is_its)
     }
 
     /// Whether Git has a merge, a rebase or a commit it's copying or undoing under way.
@@ -529,15 +573,15 @@ impl Changes {
         in_progress.is_some_and(|it| it.conflicted().iter().any(|it| it == path))
     }
 
-    /// Whether the file at `path` is staged by settling it, and only so: it's conflicted, or the
-    /// merge or the rebase left to finish stopped on it, whose commit needs it settled.
+    /// Whether the file at `path` is staged by settling it, and only so: it's conflicted, or what's
+    /// left to finish stopped on it, whose commit needs it settled.
     pub fn stages_by_settling(&self, path: &Path) -> bool {
         self.file(path).is_some_and(FileChange::is_conflicted)
             || self.unfinished().is_some() && self.stopped_on(path)
     }
 
-    /// Whether every file is staged and belongs to the merge or the rebase left to finish, so none
-    /// of them can be unstaged.
+    /// Whether every file is staged and belongs to what's left to finish, so none of them can be
+    /// unstaged.
     pub fn is_held(&self) -> bool {
         let held =
             |file: &FileChange| file.merged_in.is_some() || self.stages_by_settling(&file.path);
@@ -641,7 +685,8 @@ impl Changes {
         self.rebasing().is_some()
     }
 
-    /// Whether the merge can be committed, or the rebase go on: nothing is conflicted.
+    /// Whether the merge or the cherry-pick can be committed, or the rebase go on: nothing is
+    /// conflicted.
     pub fn can_finish(&self) -> bool {
         self.unfinished().is_some() && self.conflicted_count() == 0
     }

@@ -94,8 +94,7 @@ impl ChangesPanel {
         let density = cx.density();
         let staged = changes.staged_count();
         let committing = self.worktree.is_running(Control::Commit, cx);
-        let unfinished = (changes.in_progress.as_ref()).filter(|it| it.joining().is_some());
-        let unfinished = unfinished.map(Wording::of);
+        let unfinished = Wording::of(changes).filter(|_| changes.unfinished().is_some());
         let label = match (unfinished, staged) {
             (Some(wording), _) if committing => wording.finishing.to_string(),
             (Some(wording), _) => wording.finish.to_string(),

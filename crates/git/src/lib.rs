@@ -3,6 +3,7 @@
 mod blame;
 mod changes;
 mod checkout;
+mod cherry_pick;
 mod command;
 mod commit;
 mod conflicts;
@@ -307,6 +308,10 @@ impl GitBackend for GitCli {
 
     fn abort_rebase(&self, worktree: &Path, trust: Trust) -> Result<()> {
         rebase::abort(&self.writing(worktree, trust)?)
+    }
+
+    fn continue_cherry_pick(&self, worktree: &Path, trust: Trust, message: &str) -> Result<Merged> {
+        cherry_pick::go_on(&self.writing(worktree, trust)?, message)
     }
 
     fn push(&self, worktree: &Path, trust: Trust) -> Result<()> {

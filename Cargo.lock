@@ -3394,6 +3394,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "disk",
+ "encoding_rs",
  "getrandom 0.4.3",
  "model",
  "tempfile",

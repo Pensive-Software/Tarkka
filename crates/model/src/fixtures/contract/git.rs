@@ -1,6 +1,7 @@
 //! The Git contract: what every `GitBackend` must do to a worktree, one area of Git to a file.
 
 mod branches;
+mod cherry_picks;
 mod commits;
 mod files;
 mod history;
@@ -20,6 +21,10 @@ use std::path::Path;
 
 use crate::GitBackend;
 
+pub use cherry_picks::{
+    a_cherry_pick_is_committed, a_cherry_pick_settled_to_nothing_ends,
+    a_run_of_cherry_picks_goes_on,
+};
 pub use merges::{a_merge_that_stops, merge_commit};
 pub use pull_requests::a_pull_request_is_downloaded_and_read;
 pub use rebases::{a_rebase_refused_partway, a_rebase_that_stops_twice};

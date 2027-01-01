@@ -2,7 +2,7 @@
 
 use components::IconName;
 use gpui::SharedString;
-use model::{InProgress, LeftBy};
+use model::{Changes, InProgress, LeftBy};
 
 pub(super) struct Wording {
     pub icon: IconName,
@@ -26,8 +26,9 @@ pub(super) struct Wording {
 }
 
 impl Wording {
-    pub fn of(in_progress: &InProgress) -> Self {
-        match in_progress {
+    /// `None` with nothing in progress.
+    pub fn of(changes: &Changes) -> Option<Self> {
+        Some(match changes.in_progress.as_ref()? {
             InProgress::Merge(merging) => Self {
                 icon: IconName::GitMerge,
                 doing: "Merging",
@@ -57,7 +58,7 @@ impl Wording {
             },
             InProgress::Settling(settling) => {
                 let (icon, doing, name) = settling_words(&settling.left_by);
-                Self {
+                let done = Self {
                     icon,
                     doing,
                     name,
@@ -68,18 +69,41 @@ impl Wording {
                     finishing: "Finishing…",
                     last_step: ["Done"; 2],
                     deleted: "Deleted",
+                };
+                match changes.copying() {
+                    None => done,
+                    Some(copying) if changes.copies_nothing() => match copying.more_follow {
+                        false => done,
+                        true => Self {
+                            ready: "Ready to continue",
+                            finish: "Continue cherry-pick",
+                            finishing: "Continuing…",
+                            last_step: ["Continue cherry-pick", "Continue"],
+                            ..done
+                        },
+                    },
+                    Some(_) => Self {
+                        ready: "Ready to commit",
+                        finish: "Commit cherry-pick",
+                        finishing: "Committing…",
+                        last_step: ["Commit cherry-pick", "Commit"],
+                        deleted: "Deleted in this commit",
+                        ..done
+                    },
                 }
             }
-        }
+        })
     }
 }
 
 fn settling_words(left_by: &LeftBy) -> (IconName, &'static str, SharedString) {
     match left_by {
         LeftBy::Stash => (IconName::ArchiveRestore, "Restoring", "your stash".into()),
-        LeftBy::CherryPick(copied) => {
-            (IconName::GitCommitHorizontal, "Picking", copied.sha.clone())
-        }
+        LeftBy::CherryPick(copying) => (
+            IconName::GitCommitHorizontal,
+            "Picking",
+            copying.picked.sha.clone(),
+        ),
         LeftBy::Revert(undone) => (IconName::Undo2, "Reverting", undone.sha.clone()),
         LeftBy::Unknown => (IconName::GitMerge, "Settling", "conflicts".into()),
     }

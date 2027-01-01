@@ -9,6 +9,7 @@ use model::{
     Commit, FileChange, FileKey, FileOrigin, FileStatus, History, InProgress, LeftBy, Source,
     Staging, Tracking, Version,
     fixtures::{
+        BranchCommit,
         contract::git as contract,
         states::{State, Step},
     },
@@ -1457,6 +1458,47 @@ fn keeps_the_contract_for_a_revert() {
 }
 
 #[test]
+fn keeps_the_contract_for_a_cherry_pick() {
+    for keeps in [
+        contract::a_cherry_pick_is_committed,
+        contract::a_cherry_pick_settled_to_nothing_ends,
+    ] {
+        keeps(&GitCli::from_env(), &in_state(State::PickStopped).path());
+    }
+    let repo = in_state(State::Clean);
+    contract::a_run_of_cherry_picks_goes_on(&GitCli::from_env(), &repo.path(), |commits| {
+        stop_picking(&repo, &[&off_main(&repo, commits)]);
+    });
+}
+
+/// Makes commits on top of the one before `main`'s, and returns their range.
+fn off_main(repo: &Repo, commits: Vec<BranchCommit>) -> String {
+    repo.run(&["switch", "-q", "--detach", "main~1"]);
+    for BranchCommit { message, files } in commits {
+        for (path, text) in files {
+            repo.write(path, &text);
+        }
+        repo.run(&["add", "-A"]);
+        repo.run(&["commit", "-q", "--allow-empty", "-m", message]);
+    }
+    let picked = format!("main~1..{}", repo.rev_parse("HEAD"));
+    repo.run(&["switch", "-q", "main"]);
+    picked
+}
+
+fn commit_of(message: &'static str, path: &'static str, text: &str) -> BranchCommit {
+    BranchCommit {
+        message,
+        files: vec![(path, text.to_owned())],
+    }
+}
+
+fn stop_picking(repo: &Repo, args: &[&str]) {
+    let picked = repo.command().arg("cherry-pick").args(args).output();
+    assert!(!picked.unwrap().status.success(), "it didn't stop");
+}
+
+#[test]
 fn keeps_the_contract_for_a_stash_that_conflicts() {
     for keeps in [
         contract::a_popped_stash_is_dropped_with_its_conflicts,
@@ -1701,7 +1743,7 @@ fn a_failed_download_leads_with_what_git_said() {
 
 /// Leaves `repo` as the sample dotfiles are on their work-setup branch, with `commits` that main,
 /// its upstream, lacks.
-fn on_work_setup(repo: &Repo, commits: &[model::fixtures::BranchCommit]) {
+fn on_work_setup(repo: &Repo, commits: &[BranchCommit]) {
     use model::fixtures::{WORK_SETUP, work_setup};
     let files = work_setup();
     let write = |path: &Path, version: &Version| match version.bytes() {
@@ -1893,7 +1935,7 @@ fn a_commit_being_copied_or_undone_is_named_until_its_conflicts_end() {
         repo.run(&["switch", "-qc", "side"]);
         repo.write("file", "side\n");
         repo.run(&["add", "file"]);
-        repo.run(&["commit", "-qm", "Side", "--author=Ana <ana@example.com>"]);
+        repo.run(&["commit", "-qm", "Side"]);
         let sha = repo.rev_parse("HEAD");
         if copies {
             repo.run(&["switch", "-q", "main"]);
@@ -1911,7 +1953,7 @@ fn a_commit_being_copied_or_undone_is_named_until_its_conflicts_end() {
         };
         let named = left_by();
         let picked = match &named {
-            Some(LeftBy::CherryPick(picked)) if copies => picked,
+            Some(LeftBy::CherryPick(copying)) if copies => &copying.picked,
             Some(LeftBy::Revert(picked)) if !copies => picked,
             other => panic!("{other:?} left the conflicts of a {verb}"),
         };
@@ -1921,12 +1963,490 @@ fn a_commit_being_copied_or_undone_is_named_until_its_conflicts_end() {
         repo.write("file", "both\n");
         repo.run(&["add", "file"]);
         assert_eq!(left_by(), named, "settling them ended it");
-        git.end_settling(&repo.path(), Trust::Trusted, None)
-            .unwrap();
+        match copies {
+            true => git
+                .continue_cherry_pick(&repo.path(), Trust::Trusted, message)
+                .map(drop),
+            false => git.end_settling(&repo.path(), Trust::Trusted, None),
+        }
+        .unwrap();
         assert_eq!(left_by(), None);
-        git.commit(&repo.path(), Trust::Trusted, message).unwrap();
-        let author = repo.command().args(["log", "-1", "--format=%an"]).output();
-        assert_eq!(author.unwrap().stdout == b"Ana\n", copies);
+    }
+}
+
+/// A repository stopped copying a commit of Ana's to `main`, with its conflict settled.
+fn settled_pick(flags: &[&str], [key, value]: [&str; 2]) -> Repo {
+    let repo = in_state(State::Clean);
+    repo.run(&["switch", "-q", "side"]);
+    repo.run(&[
+        "commit",
+        "-q",
+        "--amend",
+        "--author=Ana <ana@example.com>",
+        "--date=2020-01-02T03:04:05Z",
+        "--message=#42 Round the scale\n\n# Half pixels blur a façade.",
+    ]);
+    repo.run(&["switch", "-q", "main"]);
+    repo.run(&["config", key, value]);
+    stop_picking(&repo, &[flags, &["side"]].concat());
+    settle(&repo, "both\n");
+    repo
+}
+
+fn settle(repo: &Repo, text: &str) {
+    repo.write("f.txt", text);
+    repo.run(&["add", "f.txt"]);
+}
+
+fn go_on(repo: &Repo, message: &str) -> anyhow::Result<Merged> {
+    GitCli::from_env().continue_cherry_pick(&repo.path(), Trust::Trusted, message)
+}
+
+/// Git's message for the commit a cherry-pick stopped on.
+fn offered(repo: &Repo) -> String {
+    let changes = repo.changes();
+    let copying = changes.copying().expect("a commit is left");
+    copying.picked.message.to_string()
+}
+
+fn newest(repo: &Repo, format: &str) -> String {
+    let format = format!("--format={format}");
+    let newest = repo
+        .command()
+        .args(["log", "-1", "--encoding=UTF-8", &format])
+        .output();
+    String::from_utf8(newest.unwrap().stdout).unwrap()
+}
+
+/// Git lists the conflicted files under the message, which aren't part of it. Lines that start as
+/// its comments do are.
+#[test]
+fn a_cherry_picks_commit_has_its_author_date_and_message() {
+    for config in [
+        ["core.commentChar", "#"],
+        ["core.commentChar", ";"],
+        ["commit.cleanup", "scissors"],
+        ["commit.cleanup", "strip"],
+        ["i18n.commitEncoding", "ISO-8859-1"],
+    ] {
+        let repo = settled_pick(&["-x", "-s"], config);
+        let sha = repo.rev_parse("side");
+        let message = format!(
+            "#42 Round the scale\n\n# Half pixels blur a façade.\n\n(cherry picked from commit {sha})\n\
+             Signed-off-by: Tarkka <tarkka@example.com>"
+        );
+        assert_eq!(offered(&repo), message, "{config:?}");
+        go_on(&repo, &message).unwrap();
+        let made = newest(&repo, "%an <%ae> %ad by %cn%n%B");
+        let made_by = "Ana <ana@example.com> Thu Jan 2 03:04:05 2020 +0000 by Tarkka";
+        assert_eq!(
+            made.trim_end(),
+            format!("{made_by}\n{message}"),
+            "{config:?}"
+        );
+    }
+}
+
+#[test]
+fn a_cherry_pick_git_cant_commit_stays_settled_to_try_again() {
+    for (set, why) in [
+        (["user.name", "", "Tarkka"], "empty ident name"),
+        (["commit.gpgsign", "true", "false"], "no-such-program"),
+    ] {
+        let repo = settled_pick(&[], ["gpg.program", "no-such-program"]);
+        let left = || {
+            let changes = repo.changes();
+            (changes.staged_count(), changes.in_progress)
+        };
+        let settled = left();
+        let [key, breaks, works] = set;
+        repo.run(&["config", key, breaks]);
+        for _ in 0..2 {
+            let error = format!("{:#}", go_on(&repo, "Round").unwrap_err());
+            assert!(error.contains(why), "{error}");
+            assert_eq!(left(), settled);
+        }
+        repo.run(&["config", key, works]);
+        go_on(&repo, "Round").unwrap();
+        assert_eq!(newest(&repo, "%an: %s"), "Ana: Round\n");
+        assert_eq!(repo.changes().in_progress, None);
+    }
+}
+
+#[cfg(unix)]
+fn add_hook(repo: &Repo, name: &str, script: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let hook = repo.path().join(".git/hooks").join(name);
+    fs::write(&hook, format!("#!/bin/sh\n{script}\n")).unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    hook
+}
+
+#[cfg(unix)]
+#[test]
+fn a_message_a_hook_refuses_can_be_typed_again() {
+    let repo = settled_pick(&[], ["gpg.program", "no-such-program"]);
+    let refuses = "grep -q Fixes \"$1\" || { echo say what it fixes >&2; exit 1; }";
+    add_hook(&repo, "commit-msg", refuses);
+    let error = format!("{:#}", go_on(&repo, &offered(&repo)).unwrap_err());
+    assert!(error.contains("say what it fixes"), "{error}");
+    go_on(&repo, "Fixes #42").unwrap();
+    assert_eq!(newest(&repo, "%an: %s"), "Ana: Fixes #42\n");
+}
+
+/// The second commit has no conflict, so Git keeps only that it stopped there.
+#[cfg(unix)]
+#[test]
+fn a_run_of_cherry_picks_waits_at_a_commit_a_hook_refuses() {
+    let repo = in_state(State::Clean);
+    let commits = vec![
+        commit_of("One", "f.txt", "one\n"),
+        commit_of("Two\n\nSettles these Conflicts:", "new.txt", "two\n"),
+        commit_of("Three", "other.txt", "three\n"),
+    ];
+    let before = repo.rev_parse("HEAD");
+    stop_picking(&repo, &[&off_main(&repo, commits)]);
+    settle(&repo, "both\n");
+    let refuses = "grep -q Two \"$1\" || exit 0\necho refused by the hook >&2\nexit 1";
+    let hook = add_hook(&repo, "prepare-commit-msg", refuses);
+    for message in ["One", "Two"] {
+        let error = format!("{:#}", go_on(&repo, message).unwrap_err());
+        assert!(error.contains("refused by the hook"), "{error}");
+        let waiting = repo.changes();
+        assert_eq!(offered(&repo), "Two\n\nSettles these Conflicts:");
+        assert!(waiting.copying().unwrap().more_follow);
+        assert!(waiting.is_held(), "what it brought in could be unstaged");
+    }
+    fs::remove_file(hook).unwrap();
+    assert_eq!(go_on(&repo, "Two, typed").unwrap(), Merged::Done);
+    assert_eq!(titles_since(&repo, &before), ["One", "Two, typed", "Three"]);
+}
+
+/// The titles of the commits since `from`, oldest first.
+fn titles_since(repo: &Repo, from: &str) -> Vec<String> {
+    let range = format!("{from}..");
+    let listed = ["log", "--reverse", "--format=%s", &range];
+    let listed = repo.command().args(listed).output().unwrap();
+    let listed = String::from_utf8(listed.stdout).unwrap();
+    listed.lines().map(str::to_owned).collect()
+}
+
+/// As a rebase does. Git would stop at both, and ask in a terminal what to do.
+#[test]
+fn a_run_of_cherry_picks_leaves_out_what_is_here_already_and_keeps_an_empty_commit() {
+    let repo = in_state(State::Clean);
+    repo.write("other.txt", "same\n");
+    repo.run(&["commit", "-q", "--amend", "-am", "main"]);
+    let commits = vec![
+        commit_of("One", "f.txt", "one\n"),
+        commit_of("Here already", "other.txt", "same\n"),
+        commit_of("Empty", "other.txt", "same\n"),
+        commit_of("Last", "new.txt", "new\n"),
+    ];
+    let before = repo.rev_parse("HEAD");
+    stop_picking(&repo, &[&off_main(&repo, commits)]);
+    settle(&repo, "both\n");
+    assert_eq!(go_on(&repo, "One").unwrap(), Merged::Done);
+    assert_eq!(titles_since(&repo, &before), ["One", "Empty", "Last"]);
+    assert_eq!(repo.changes().in_progress, None);
+}
+
+/// Git stops at an empty commit that's picked by itself too, and with no conflict.
+#[test]
+fn an_empty_commit_is_picked_with_what_is_typed() {
+    for is_first in [false, true] {
+        let repo = in_state(State::Clean);
+        if is_first {
+            repo.run(&["switch", "-q", "--orphan", "first"]);
+        } else {
+            repo.run(&["switch", "-q", "--detach"]);
+        }
+        repo.commit_all_empty("Empty");
+        let empty = repo.rev_parse("HEAD");
+        repo.run(&["switch", "-q", "main"]);
+        let before = repo.rev_parse("HEAD");
+        stop_picking(&repo, &[&empty]);
+        let changes = repo.changes();
+        assert!(!changes.copies_nothing());
+        assert!(!changes.copying().unwrap().more_follow);
+        go_on(&repo, "Typed").unwrap();
+        assert_eq!(titles_since(&repo, &before), ["Typed"]);
+    }
+}
+
+/// It has no commit before it to compare with.
+#[test]
+fn the_first_commit_of_a_history_settled_to_nothing_makes_no_commit() {
+    let repo = in_state(State::Clean);
+    let first = repo
+        .command()
+        .args(["rev-list", "--max-parents=0", "HEAD"])
+        .output();
+    let first = String::from_utf8(first.unwrap().stdout).unwrap();
+    let before = repo.rev_parse("HEAD");
+    stop_picking(&repo, &[first.trim()]);
+    settle(&repo, "main\n");
+    go_on(&repo, "First").unwrap();
+    assert_eq!(repo.rev_parse("HEAD"), before);
+}
+
+/// Runs what `error` says to run in a terminal, each part once the one before it worked.
+fn do_as_told(repo: &Repo, error: &anyhow::Error) {
+    let error = error.to_string();
+    let (_, told) = error.split_once("run `").expect("it says what to run");
+    let (told, _) = told.split_once('`').unwrap();
+    for command in told.split(" && ") {
+        let args = command.strip_prefix("git ").unwrap();
+        repo.run(&args.split(' ').collect::<Vec<_>>());
+    }
+}
+
+/// Git takes the commit it was refused for done once anything else is committed, by itself or by
+/// picking another.
+#[test]
+fn what_a_refused_cherry_pick_says_to_do_loses_no_commit() {
+    let repo = in_state(State::Clean);
+    let commits = vec![
+        commit_of("One", "f.txt", "one\n"),
+        commit_of("Two", "new.txt", "two\n"),
+        commit_of("Three", "other.txt", "three\n"),
+    ];
+    let before = repo.rev_parse("HEAD");
+    stop_picking(&repo, &["-x", "-s", &off_main(&repo, commits)]);
+    settle(&repo, "both\n");
+    repo.write("new.txt", "in the way\n");
+    let error = go_on(&repo, "One").unwrap_err();
+    assert!(error.to_string().contains("new.txt"), "{error}");
+    assert_eq!(repo.changes().in_progress, None);
+
+    repo.commit_all_empty("By hand");
+    stop_picking(&repo, &["side"]);
+    assert!(!repo.changes().copying().unwrap().more_follow);
+    settle(&repo, "both again\n");
+    assert_eq!(go_on(&repo, "side").unwrap(), Merged::Done);
+
+    fs::remove_file(repo.path().join("new.txt")).unwrap();
+    do_as_told(&repo, &error);
+    assert_eq!(
+        titles_since(&repo, &before),
+        ["One", "By hand", "side", "Two", "Three"]
+    );
+    repo.run(&["reset", "-q", "--hard", "HEAD~1"]);
+    let two = newest(&repo, "%B");
+    assert!(two.contains("(cherry picked from commit "), "{two}");
+    assert!(two.contains("Signed-off-by: Tarkka"), "{two}");
+}
+
+/// Git has to be told which parent a merge is compared with, and is refused the merge otherwise.
+#[test]
+fn what_a_refused_merge_says_to_do_loses_no_commit() {
+    for more in [&[][..], &["Last"]] {
+        let repo = in_state(State::Clean);
+        repo.run(&["switch", "-q", "--detach", "main~1"]);
+        repo.write("topic.txt", "topic\n");
+        repo.commit_all("Topic");
+        let topic = repo.rev_parse("HEAD");
+        let picked = off_main(&repo, vec![commit_of("One", "f.txt", "one\n")]);
+        let one = picked.trim_start_matches("main~1..");
+        repo.run(&["switch", "-q", "--detach", one]);
+        repo.run(&["merge", "-q", "-m", "Merge", &topic]);
+        let mut args = vec![one.to_owned(), repo.rev_parse("HEAD")];
+        for title in more {
+            repo.write("last.txt", "last\n");
+            repo.commit_all(title);
+            args.push(repo.rev_parse("HEAD"));
+        }
+        repo.run(&["switch", "-q", "main"]);
+        let before = repo.rev_parse("HEAD");
+        stop_picking(&repo, &args.iter().map(|it| &**it).collect::<Vec<_>>());
+        settle(&repo, "both\n");
+        let error = go_on(&repo, "One").unwrap_err();
+        assert!(error.to_string().contains("is a merge"), "{error}");
+        assert_eq!(repo.changes().in_progress, None);
+        do_as_told(&repo, &error);
+        let titles = [&["One", "Merge"], more].concat();
+        assert_eq!(titles_since(&repo, &before), titles);
+    }
+}
+
+/// Of two merges picked for what their first parents did, the first settles to nothing and the
+/// second is refused.
+#[test]
+fn a_refused_merge_is_compared_with_the_parent_the_run_was_given() {
+    let repo = in_state(State::Clean);
+    let on_base = |title, path, text: &str| {
+        let made = off_main(&repo, vec![commit_of(title, path, text)]);
+        made.trim_start_matches("main~1..").to_owned()
+    };
+    let merge = |into: &str, other: &str, title| {
+        repo.run(&["switch", "-q", "--detach", into]);
+        repo.run(&["merge", "-q", "--no-ff", "-m", title, other]);
+        let merged = repo.rev_parse("HEAD");
+        repo.run(&["switch", "-q", "main"]);
+        merged
+    };
+    let other = on_base("Topic", "topic.txt", "topic\n");
+    let first = merge(&on_base("One", "f.txt", "one\n"), &other, "First");
+    let second = merge(&on_base("New", "new.txt", "new\n"), &first, "Second");
+    let before = repo.rev_parse("HEAD");
+    stop_picking(&repo, &["-m", "2", &first, &second]);
+    settle(&repo, "main\n");
+    repo.write("new.txt", "in the way\n");
+    let error = go_on(&repo, "First").unwrap_err();
+    fs::remove_file(repo.path().join("new.txt")).unwrap();
+    do_as_told(&repo, &error);
+    assert_eq!(titles_since(&repo, &before), ["Second"]);
+    assert!(!repo.path().join("topic.txt").exists());
+}
+
+/// Git leaves no tree of what it merged with this one.
+#[test]
+fn a_run_of_cherry_picks_goes_on_with_another_merge_strategy() {
+    let repo = in_state(State::Clean);
+    let commits = vec![
+        BranchCommit {
+            message: "One",
+            files: vec![
+                ("f.txt", "one\n".to_owned()),
+                ("new.txt", "new\n".to_owned()),
+            ],
+        },
+        commit_of("Two", "f.txt", "two\n"),
+    ];
+    let picked = off_main(&repo, commits);
+    let before = repo.rev_parse("HEAD");
+    stop_picking(&repo, &["--strategy=resolve", &picked]);
+    settle(&repo, "both\n");
+    let first = repo.changes();
+    assert_eq!(offered(&repo), "One");
+    assert!(first.is_held(), "what it brought in could be unstaged");
+    assert_eq!(go_on(&repo, "One").unwrap(), Merged::Conflicted);
+    let second = repo.changes();
+    assert_ne!(first.stopped(), second.stopped());
+    settle(&repo, "both again\n");
+    assert_eq!(go_on(&repo, "Two").unwrap(), Merged::Done);
+    assert_eq!(titles_since(&repo, &before), ["One", "Two"]);
+    assert_eq!(repo.changes().in_progress, None);
+}
+
+/// Its folder stays at the commit it was at, and staging it would go back to that.
+#[test]
+fn a_submodule_that_came_in_is_held() {
+    for start in ["merge", "cherry-pick"] {
+        let repo = in_state(State::Clean);
+        let sub = |args: &[&str]| repo.run(&[&["-C", "sub"], args].concat());
+        repo.run(&["init", "-q", "sub"]);
+        sub(&["commit", "-q", "--allow-empty", "-m", "Old"]);
+        repo.run(&["add", "sub"]);
+        repo.run(&["commit", "-q", "-m", "Add it"]);
+        repo.run(&["switch", "-q", "-c", "other"]);
+        sub(&["commit", "-q", "--allow-empty", "-m", "New"]);
+        repo.write("f.txt", "other\n");
+        repo.run(&["commit", "-q", "-am", "Move it"]);
+        sub(&["reset", "-q", "--hard", "HEAD~1"]);
+        repo.run(&["switch", "-q", "main"]);
+        repo.write("f.txt", "moved on\n");
+        repo.run(&["commit", "-q", "-am", "Move on"]);
+        let stopped = repo.command().args([start, "other"]).output().unwrap();
+        assert!(!stopped.status.success(), "it didn't stop");
+        let changes = repo.changes();
+        let held = changes.file(Path::new("sub")).unwrap().is_held();
+        assert!(held, "{start}: {:?}", changes.uncommitted);
+
+        // Unstaged in a terminal, it's what the user has there that shows.
+        repo.run(&["reset", "-q", "--", "sub"]);
+        sub(&["commit", "-q", "--allow-empty", "-m", "Theirs"]);
+        let changes = repo.changes();
+        let sub = changes.file(Path::new("sub")).unwrap();
+        assert_eq!(sub.staging(), Staging::Unstaged);
+        assert_eq!(sub.worktree, Some(FileStatus::Modified));
+    }
+}
+
+/// Git keeps a list of the commits it was given past a reset, and with `-n`, which makes none.
+#[test]
+fn a_run_git_stopped_nowhere_in_isnt_in_progress() {
+    let commits = || {
+        vec![
+            commit_of("One", "f.txt", "one\n"),
+            commit_of("Two", "new.txt", "two\n"),
+        ]
+    };
+    let repo = in_state(State::Clean);
+    stop_picking(&repo, &[&off_main(&repo, commits())]);
+    repo.run(&["reset", "-q", "--hard"]);
+    assert!(repo.path().join(".git/sequencer").exists());
+    assert_eq!(repo.changes().in_progress, None);
+
+    let repo = in_state(State::Clean);
+    stop_picking(&repo, &["-n", &off_main(&repo, commits())]);
+    settle(&repo, "both\n");
+    assert!(repo.path().join(".git/sequencer").exists());
+    assert_eq!(repo.changes().in_progress, None);
+}
+
+/// Of a commit that changes `f.txt`, which conflicts, and adds a file, each in turn is left out with
+/// the other as it was.
+#[test]
+fn a_cherry_pick_isnt_ended_while_what_it_changes_is_unstaged() {
+    for (settled, left_out) in [("main\n", "new/file.txt"), ("both\n", "f.txt")] {
+        let repo = in_state(State::Clean);
+        let files = vec![
+            ("f.txt", "one\n".to_owned()),
+            ("new/file.txt", "new\n".to_owned()),
+        ];
+        let message = "One";
+        let commits = vec![BranchCommit { message, files }];
+        stop_picking(&repo, &[&off_main(&repo, commits)]);
+        settle(&repo, settled);
+        repo.run(&["reset", "-q", "--", "new/file.txt", "f.txt"]);
+        if left_out != "new/file.txt" {
+            fs::remove_file(repo.path().join("new/file.txt")).unwrap();
+        }
+        repo.write("users.txt", "their own\n");
+        let error = go_on(&repo, "One").unwrap_err().to_string();
+        assert!(error.contains(left_out), "{error}");
+        match left_out {
+            "new/file.txt" => fs::remove_file(repo.path().join("new/file.txt")).unwrap(),
+            _ => repo.write("f.txt", "main\n"),
+        }
+        go_on(&repo, "One").unwrap();
+        assert_eq!(newest(&repo, "%s"), "main\n");
+        assert!(repo.path().join("users.txt").exists());
+    }
+}
+
+/// Git's diffs leave out a submodule that's set to be ignored, staged or not.
+#[test]
+fn a_staged_submodule_that_is_ignored_is_committed() {
+    let repo = in_state(State::Clean);
+    let ignored = "[submodule \"sub\"]\n\tpath = sub\n\turl = ../sub\n\tignore = all\n";
+    repo.write(".gitmodules", ignored);
+    repo.commit_all("Ignore it");
+    stop_picking(&repo, &["side"]);
+    settle(&repo, "main\n");
+    let at = format!("160000,{},sub", repo.rev_parse("side"));
+    repo.run(&["update-index", "--add", "--cacheinfo", &at]);
+    go_on(&repo, "side").unwrap();
+    assert_eq!(repo.rev_parse("HEAD:sub"), repo.rev_parse("side"));
+}
+
+/// Git's rerere settles the same conflict by itself the next time, whether or not it was settled to
+/// what was there before, which leaves nothing to commit.
+#[test]
+fn ending_a_cherry_pick_has_git_remember_how_it_settled() {
+    for settled in ["both\n", "main\n"] {
+        let repo = in_state(State::Clean);
+        repo.run(&["config", "rerere.enabled", "true"]);
+        let before = repo.rev_parse("HEAD");
+        stop_picking(&repo, &["side"]);
+        settle(&repo, settled);
+        go_on(&repo, "side").unwrap();
+        repo.run(&["reset", "-q", "--hard", &before]);
+        stop_picking(&repo, &["side"]);
+        let again = fs::read_to_string(repo.path().join("f.txt"));
+        assert_eq!(again.unwrap(), settled);
     }
 }
 

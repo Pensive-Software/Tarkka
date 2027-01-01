@@ -1,12 +1,12 @@
 //! Checks staging the opposite of a commit, and taking that back.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use gpui::SharedString;
 
 use crate::{Checkout, GitBackend, InProgress, LeftBy, Picked, Trust::Trusted, Version, short_sha};
 
-use super::support::{Snapshot, changes};
+use super::support::{Snapshot, changes, read, stage, write};
 
 const FILE: &str = "f.txt";
 const NEW: &str = "new.txt";
@@ -137,21 +137,4 @@ fn edit_others(backend: &dyn GitBackend, worktree: &Path) {
     write(backend, worktree, STAGED, "staged\n");
     stage(backend, worktree, &[STAGED]);
     write(backend, worktree, EDITED, "edited\n");
-}
-
-fn write(backend: &dyn GitBackend, worktree: &Path, path: &str, text: &str) {
-    let path = Path::new(path);
-    if backend.read_file(worktree, path).unwrap() == Version::Missing {
-        backend.create_file(worktree, path).unwrap();
-    }
-    backend.write_file(worktree, path, text.as_bytes()).unwrap();
-}
-
-fn stage(backend: &dyn GitBackend, worktree: &Path, paths: &[&str]) {
-    let paths: Vec<_> = paths.iter().map(PathBuf::from).collect();
-    backend.set_staged(worktree, Trusted, &paths, true).unwrap();
-}
-
-fn read(backend: &dyn GitBackend, worktree: &Path, path: &str) -> Version {
-    backend.read_file(worktree, Path::new(path)).unwrap()
 }

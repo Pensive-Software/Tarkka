@@ -65,6 +65,24 @@ pub(super) fn changes(backend: &dyn GitBackend, worktree: &Path) -> Changes {
     changes.unwrap()
 }
 
+/// Saves `text` at `path`, making the file when it isn't there.
+pub(super) fn write(backend: &dyn GitBackend, worktree: &Path, path: &str, text: &str) {
+    let path = Path::new(path);
+    if backend.read_file(worktree, path).unwrap() == Version::Missing {
+        backend.create_file(worktree, path).unwrap();
+    }
+    backend.write_file(worktree, path, text.as_bytes()).unwrap();
+}
+
+pub(super) fn stage(backend: &dyn GitBackend, worktree: &Path, paths: &[&str]) {
+    let paths: Vec<_> = paths.iter().map(PathBuf::from).collect();
+    backend.set_staged(worktree, Trusted, &paths, true).unwrap();
+}
+
+pub(super) fn read(backend: &dyn GitBackend, worktree: &Path, path: &str) -> Version {
+    backend.read_file(worktree, Path::new(path)).unwrap()
+}
+
 /// The files the commit at `sha` changes.
 pub(super) fn files_in(backend: &dyn GitBackend, worktree: &Path, sha: &str) -> Arc<[FileChange]> {
     let commit = backend.commit_changes(worktree, Trusted, sha);

@@ -4,7 +4,7 @@ use gpui::{App, AppContext as _, TestAppContext};
 
 use super::*;
 use crate::{
-    FileStatus, Head, Notices, Staging, TrustedRepositories,
+    Earlier, FileStatus, Head, Notices, Staging, TrustedRepositories,
     fixtures::{self, FakeGit, RefusedWrite, RemoteCall},
 };
 
@@ -353,6 +353,30 @@ async fn a_pull_and_a_background_fetch_never_overlap(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let calls = git.reached_remote();
     assert_eq!(calls[2..], [RemoteCall::Pull], "fetched beside the pull");
+}
+
+/// It could be edited since, or a submodule, whose folder stays at the commit it was at.
+#[gpui::test]
+async fn staging_everything_leaves_what_a_merge_brought_in_as_it_came(cx: &mut TestAppContext) {
+    let (root, config) = (
+        Path::new(fixtures::DOTFILES_ROOT),
+        Path::new(".config/ghostty/config"),
+    );
+    let git = Arc::<FakeGit>::default();
+    let projects = cx.new(|_| fixtures::trusting(git.clone()));
+    let merge = projects.update(cx, |projects, cx| {
+        projects.merge(root, fixtures::WORK_SETUP.into(), cx)
+    });
+    merge.await.unwrap();
+    cx.run_until_parked();
+    git.write_file(root, config, b"edited\n").unwrap();
+    projects.update(cx, |projects, cx| {
+        projects.set_all_staged(root, true, cx);
+    });
+    cx.run_until_parked();
+    let changes = git.changes(root, Trust::Trusted, Earlier::up_to(0), None);
+    let file = changes.unwrap().file(config).unwrap().clone();
+    assert_eq!(file.staging(), Staging::Partly);
 }
 
 /// .config/ghostty/config is only on work-setup.

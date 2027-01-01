@@ -56,7 +56,8 @@ impl ConflictScreen {
         let head = self.worktree.head(cx);
         let branch = head.and_then(|head| head.held().cloned());
         let branch = branch.unwrap_or_else(|| "HEAD".into());
-        let doing = changes.in_progress.as_ref().map(|in_progress| {
+        let in_progress = changes.in_progress.as_ref().zip(Wording::of(&changes));
+        let doing = in_progress.map(|(in_progress, wording)| {
             let [doing, from, to, onto] = title(in_progress, branch);
             let says = format!("{doing} {from} {to} {onto}");
             div()
@@ -67,7 +68,7 @@ impl ConflictScreen {
                 .items_center()
                 .gap_1p5()
                 .child(
-                    Icon::new(Wording::of(in_progress).icon)
+                    Icon::new(wording.icon)
                         .size(IconSize::Medium)
                         .color(colors.diff_modified),
                 )

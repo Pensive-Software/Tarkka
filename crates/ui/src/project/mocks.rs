@@ -124,7 +124,7 @@ fn window_mocks() -> Vec<Mock> {
             framed_on(projects, TARKKA, untouched, window, cx)
         }),
         mock_window::mock("project", "cherry_pick_stopped", |window, cx| {
-            let projects = fixtures::cherry_picking_projects(cx);
+            let projects = fixtures::cherry_picking_projects(|_, _| {}, cx);
             framed_on(projects, DOTFILES, untouched, window, cx)
         }),
         mock_window::mock("project", "discarded", |window, cx| {

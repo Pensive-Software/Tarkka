@@ -163,7 +163,12 @@ fn edited_since(
 }
 
 /// The files that differ between two trees, narrowed by `filter`, which is Git's own arguments.
-fn differing(cli: &Runner<'_>, from: &str, to: &str, filter: &[&str]) -> Result<HashSet<PathBuf>> {
+pub(crate) fn differing(
+    cli: &Runner<'_>,
+    from: &str,
+    to: &str,
+    filter: &[&str],
+) -> Result<HashSet<PathBuf>> {
     let names = ["diff-tree", "-r", "-z", "--name-only", "--no-renames"];
     listed(cli, &[&names[..], filter, &[from, to]].concat())
 }

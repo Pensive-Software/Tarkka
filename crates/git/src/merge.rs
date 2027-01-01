@@ -7,9 +7,9 @@ use std::{
 };
 
 use anyhow::Result;
-use model::{InProgress, Merged, Merging, short_sha};
+use model::{InProgress, LeftBy, Merged, Merging, Settling, short_sha};
 
-use crate::{command::Runner, conflicts, parse, rebase, settling};
+use crate::{command::Runner, conflicts, parse, rebase, revert, settling};
 
 /// Merges `branch` into the worktree's branch with Git's message. Stopping on conflicts leaves
 /// the merge to finish. Any other failure, such as a hook refusing the commit or a merge already
@@ -51,15 +51,19 @@ fn merging(cli: &Runner<'_>) -> Option<Merging> {
 
 /// What Git has ready for the next commit to say, partway through making it.
 pub(crate) fn prepared_message(cli: &Runner<'_>) -> Option<String> {
+    let wrote = wrote_message(cli)?;
+    Some(message(&String::from_utf8(wrote).unwrap_or_default()))
+}
+
+/// The file Git writes the message of the next commit to, as it has it there.
+pub(crate) fn wrote_message(cli: &Runner<'_>) -> Option<Vec<u8>> {
     let path = text(&cli.git(&["rev-parse", "--git-path", "MERGE_MSG"]).ok()?);
-    Some(message(
-        &fs::read_to_string(cli.dir().join(path)).unwrap_or_default(),
-    ))
+    Some(fs::read(cli.dir().join(path)).unwrap_or_default())
 }
 
 /// The files that what's `in_progress` brought in without a conflict, by the paths they have here:
-/// what the branch being merged changed since the two split, or the commit a rebase stopped on
-/// changed, and HEAD hasn't changed the same way.
+/// what the branch being merged changed since the two split, or the commit a rebase or a cherry-pick
+/// stopped on changed, and HEAD hasn't changed the same way.
 ///
 /// `git merge-tree` would say the same, but it writes the merge into the repository each time and
 /// runs the merge drivers its config names.
@@ -73,6 +77,20 @@ pub(crate) fn brought_in(cli: &Runner<'_>, in_progress: &InProgress) -> Result<H
         // It stopped to have the commit edited, or was refused it, so what's staged is the user's.
         InProgress::Rebase(_) if conflicted.is_empty() => return Ok(HashSet::new()),
         InProgress::Rebase(_) => ("REBASE_HEAD^".to_owned(), "REBASE_HEAD"),
+        InProgress::Settling(Settling {
+            left_by: LeftBy::CherryPick(_),
+            merged: Some(merged),
+            ..
+        }) => {
+            let mut changed = revert::differing(cli, "HEAD", merged, &[])?;
+            changed.retain(|path| !conflicted.contains(path));
+            return Ok(changed);
+        }
+        // Some of Git's merge strategies leave no tree.
+        InProgress::Settling(Settling {
+            left_by: LeftBy::CherryPick(_),
+            ..
+        }) => ("CHERRY_PICK_HEAD^".to_owned(), "CHERRY_PICK_HEAD"),
         // It's in no commit, so there's nothing to hold a file for.
         InProgress::Settling(_) => return Ok(HashSet::new()),
     };

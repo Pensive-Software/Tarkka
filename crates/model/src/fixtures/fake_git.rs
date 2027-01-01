@@ -2,6 +2,7 @@
 //! the samples, along with the repositories' branches and stashes.
 
 mod blame;
+mod cherry_pick;
 mod leftovers;
 mod pull_requests;
 mod rebase;
@@ -114,6 +115,8 @@ pub enum RefusedWrite {
     /// Downloading a pull request's commits, for the same reason.
     PullRequest,
     Push,
+    /// Committing a cherry-pick, by a hook.
+    Commit,
     Stash,
     /// Keeping a trust key, as on a read-only mount.
     TrustKey,
@@ -346,6 +349,10 @@ impl FakeGit {
             RefusedWrite::Push => {
                 bail!("`git push --quiet` failed in {worktree}: ! [rejected] (fetch first)")
             }
+            RefusedWrite::Commit => bail!(
+                "`git commit -q --allow-empty --cleanup=whitespace --file=-` failed in {worktree}: \
+                 the title needs an issue number"
+            ),
             RefusedWrite::Stash => bail!(
                 "`git stash push --include-untracked` failed in {worktree}: \
                  error: could not write index"
@@ -475,6 +482,14 @@ impl FakeGit {
     pub fn make_stopped_commit(&self, root: &Path) {
         self.in_worktree(root, FakeWorktree::commit_stopped)
             .expect("a sample worktree");
+    }
+
+    /// Copies `commits` to the worktree at `root`, as far as the first that conflicts, as another
+    /// program can. They were made on top of the files there, except that the one at `split`'s path
+    /// had `split`'s text then.
+    pub fn cherry_pick(&self, root: &Path, split: (&str, &str), commits: Vec<BranchCommit>) {
+        self.in_worktree(root, |state| state.cherry_pick(split, commits))
+            .expect("nothing is uncommitted there");
     }
 
     /// Ends what's in progress in the worktree at `root` and leaves its conflicts, as `left_by`
@@ -1108,6 +1123,16 @@ impl GitBackend for FakeGit {
         })
     }
 
+    fn continue_cherry_pick(&self, worktree: &Path, trust: Trust, message: &str) -> Result<Merged> {
+        trust.allow_write()?;
+        self.refuse_write(RefusedWrite::Commit, worktree)?;
+        let allows = |changes: &Changes| changes.copying().is_some() && changes.can_finish();
+        let refused = "no cherry-pick is in progress, or a conflict is left to settle";
+        self.refuse_unless(worktree, allows, refused)?;
+        let sha = self.new_sha("c0b1");
+        self.in_worktree(worktree, |state| state.continue_cherry_pick(sha, message))
+    }
+
     fn push(&self, worktree: &Path, trust: Trust) -> Result<()> {
         trust.allow_write()?;
         self.reach_remote(RemoteCall::Push);
@@ -1246,6 +1271,8 @@ impl GitBackend for FakeGit {
         trust.allow_write()?;
         let allows = |changes: &Changes| changes.conflicted_count() == 0;
         self.refuse_unless(worktree, allows, "a conflict is left to settle")?;
+        let allows = |changes: &Changes| changes.copying().is_none();
+        self.refuse_unless(worktree, allows, "a cherry-pick ends with its commit")?;
         self.in_worktree(worktree, |state| {
             let merged = match &state.in_progress {
                 Some(InProgress::Settling(settling)) => settling.merged.as_ref(),

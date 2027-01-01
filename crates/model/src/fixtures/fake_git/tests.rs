@@ -118,6 +118,21 @@ fn keeps_the_contract_for_a_revert() {
 }
 
 #[test]
+fn keeps_the_contract_for_a_cherry_pick() {
+    for keeps in [
+        contract::git::a_cherry_pick_is_committed,
+        contract::git::a_cherry_pick_settled_to_nothing_ends,
+    ] {
+        let (git, worktree) = FakeGit::in_state(State::PickStopped);
+        keeps(&git, &worktree);
+    }
+    let (git, worktree) = FakeGit::in_state(State::Clean);
+    contract::git::a_run_of_cherry_picks_goes_on(&git, &worktree, |commits| {
+        git.cherry_pick(&worktree, ("f.txt", "base\n"), commits);
+    });
+}
+
+#[test]
 fn keeps_the_contract_for_a_stash_that_conflicts() {
     for keeps in [
         contract::git::a_popped_stash_is_dropped_with_its_conflicts,

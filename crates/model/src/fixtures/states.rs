@@ -7,8 +7,8 @@
 
 use super::fake_git::{BeforeRebase, ConflictStages, FakeWorktree, SetAside};
 use crate::{
-    Changes, Checkout, FileStatus, GitBackend, InProgress, LeftBy, Merging, Picked, Rebasing,
-    Replayed, Repository, Restore, Staging, Version,
+    Changes, Checkout, Copying, FileStatus, GitBackend, InProgress, LeftBy, Merging, Picked,
+    Rebasing, Replayed, Repository, Restore, Staging, Version,
 };
 
 /// A worktree partway through something, or not.
@@ -322,9 +322,13 @@ impl State {
                 if resolved {
                     worktree.index.insert("f.txt".into(), text(on_disk));
                 }
-                worktree.leave_conflicts(LeftBy::CherryPick(Picked {
-                    sha: "0000000".into(),
-                    message: "side".into(),
+                worktree.leave_conflicts(LeftBy::CherryPick(Copying {
+                    picked: Picked {
+                        sha: "0000000".into(),
+                        message: "side".into(),
+                    },
+                    more_follow: false,
+                    was_empty: false,
                 }));
             }
             StashPopConflicts | StashPopSettled => {

@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 use gpui::{AnyView, App, Context, Entity, Pixels, Point, Window, div, prelude::*};
 use mock::Mock;
 use model::{
-    Changes, FileKey, GitBackend as _, InProgress, Notice, Operation, Origin, ProjectId, Projects,
-    Source, Trust,
-    fixtures::{self, CONFLICTED_SAMPLE, DOTFILES, FakeGit, HARBOR, TARKKA},
+    Changes, ConflictSide, Earlier, FileKey, GitBackend as _, GitWork, InProgress, Notice,
+    Operation, Origin, ProjectId, Projects, Source, Trust,
+    fixtures::{self, BranchCommit, CONFLICTED_SAMPLE, DOTFILES, FakeGit, HARBOR, TARKKA},
     skipped_conflicted,
 };
 use settings::Scope;
@@ -301,6 +301,74 @@ pub(in crate::project) fn mocks() -> Vec<Mock> {
             let settled = fixtures::merge_settled_projects(cx);
             panel(settled, TARKKA, PANEL, |_, _, _| {}, window, cx)
         }),
+        mock("cherry_pick_settled", |window, cx| {
+            let take = |git: &FakeGit, root: &Path| take_side(git, root, ConflictSide::Theirs);
+            let settled = fixtures::cherry_picking_projects(take, cx);
+            panel(settled, DOTFILES, PANEL, |_, _, _| {}, window, cx)
+        }),
+        // A hook wants another message, which is typed.
+        mock("cherry_pick_refused", |window, cx| {
+            let refuse = |panel: &mut ChangesPanel, window: &mut Window, cx: &mut Context<_>| {
+                panel.write_message("Set up for work, for #42", window, cx);
+                let error = anyhow::anyhow!(
+                    "`git commit -q --allow-empty --cleanup=whitespace --file=-` failed in \
+                     ~/dotfiles: say which issue it's for"
+                );
+                let failed = GitWork::ContinueCherryPick.failed();
+                let notice = Notice::failed(failed, Origin::Git, &error);
+                panel.show_lasting(Control::Commit, notice, cx)
+            };
+            let take = |git: &FakeGit, root: &Path| take_side(git, root, ConflictSide::Theirs);
+            let settled = fixtures::cherry_picking_projects(take, cx);
+            panel(settled, DOTFILES, PANEL, refuse, window, cx)
+        }),
+        mock("cherry_pick_next", |window, cx| {
+            let next = fixtures::picking_two_projects(commit_first, cx);
+            panel(next, DOTFILES, PANEL, |_, _, _| {}, window, cx)
+        }),
+        // The next adds a file that's there untracked, so Git was refused it.
+        mock("cherry_pick_refused_partway", |window, cx| {
+            let refuse = |panel: &mut ChangesPanel, _: &mut Window, cx: &mut Context<_>| {
+                let error = anyhow::anyhow!(
+                    "`git cherry-pick --continue` failed in ~/dotfiles: error: The following \
+                     untracked working tree files would be overwritten by merge:\n\tstarship.toml\n\
+                     Please move or remove them before you merge.\nAborting\nfatal: cherry-pick \
+                     failed\n\nThe commits before 9c70001 are done. To go on, run `git cherry-pick \
+                     9c70001 && git cherry-pick --continue` in a terminal. `--continue` on its own \
+                     would leave 9c70001 out."
+                );
+                let failed = GitWork::ContinueCherryPick.failed();
+                let notice = Notice::failed(failed, Origin::Git, &error);
+                panel.show_lasting(Control::Commit, notice, cx)
+            };
+            let prompt = BranchCommit {
+                message: "Add a prompt",
+                files: vec![("starship.toml", "add_newline = false\n".to_owned())],
+            };
+            let stop = |git: &FakeGit, root: &Path| {
+                git.write_file(root, Path::new("starship.toml"), b"format = '$all'\n")
+                    .expect("nothing has it");
+                settle_first(git, root);
+                let message = "Keep more history in tmux";
+                let refused = git.continue_cherry_pick(root, Trust::Trusted, message);
+                refused.expect_err("its file is in the way");
+            };
+            let refused = fixtures::picking_and_then_projects(prompt, stop, cx);
+            panel(refused, DOTFILES, PANEL, refuse, window, cx)
+        }),
+        mock("cherry_pick_of_nothing_with_more", |window, cx| {
+            let take = |git: &FakeGit, root: &Path| take_side(git, root, ConflictSide::Ours);
+            let settled = fixtures::picking_two_projects(take, cx);
+            panel(settled, DOTFILES, PANEL, |_, _, _| {}, window, cx)
+        }),
+        mock("cherry_pick_of_nothing", |window, cx| {
+            let take = |git: &FakeGit, root: &Path| {
+                commit_first(git, root);
+                take_side(git, root, ConflictSide::Ours);
+            };
+            let settled = fixtures::picking_two_projects(take, cx);
+            panel(settled, DOTFILES, PANEL, |_, _, _| {}, window, cx)
+        }),
         // A merge asked not to commit, which stopped on no conflict.
         mock("merge_ready", |window, cx| {
             let ready = fixtures::in_progress_projects(|_| fixtures::merging_master(vec![]), cx);
@@ -396,6 +464,31 @@ fn discarded_files(window: &mut Window, cx: &mut App) -> AnyView {
         _tarkka: tarkka,
     })
     .into()
+}
+
+/// Settles every conflict at `root` to `side`.
+fn take_side(git: &FakeGit, root: &Path, side: ConflictSide) {
+    let changes = git.changes(root, Trust::Trusted, Earlier::up_to(0), None);
+    let stopped = changes.expect("it's a sample").in_progress;
+    for path in stopped.expect("it conflicts").conflicted() {
+        git.take_side(root, Trust::Trusted, path, side)
+            .expect("it conflicts");
+    }
+}
+
+/// Settles and commits the first of the commits being copied at `root`, which stops at the next.
+fn commit_first(git: &FakeGit, root: &Path) {
+    settle_first(git, root);
+    git.continue_cherry_pick(root, Trust::Trusted, "Keep more history in tmux")
+        .expect("it's settled");
+}
+
+fn settle_first(git: &FakeGit, root: &Path) {
+    let (path, trusted) = (Path::new("tmux.conf"), Trust::Trusted);
+    let both = b"set -g mouse on\nset -g history-limit 50000\n";
+    git.write_file(root, path, both)
+        .and_then(|()| git.set_staged(root, trusted, &[path.into()], true))
+        .expect("it's there");
 }
 
 /// Leaves room on each side for the tooltips and menus that run past the panel.

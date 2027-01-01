@@ -103,6 +103,12 @@ pub(super) fn a_restricted_repository_is_only_read(backend: &dyn GitBackend, wor
             backend.abort_merge(worktree, Restricted),
         ),
         (
+            "committing a cherry-pick",
+            backend
+                .continue_cherry_pick(worktree, Restricted, "side")
+                .map(drop),
+        ),
+        (
             "adding a worktree",
             backend
                 .add_worktree(worktree, Restricted, &root.join("restricted"), &branch)

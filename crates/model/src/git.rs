@@ -217,6 +217,15 @@ pub trait GitBackend: Send + Sync + Debug {
     /// Fails with none.
     fn abort_rebase(&self, worktree: &Path, trust: Trust) -> Result<()>;
 
+    /// Commits the commit that the cherry-pick in progress stopped on with `message`, as it's now
+    /// settled, and goes on with the rest of several. The commit has its author, and one that
+    /// changes nothing here is left out. Stops again on the next commit that conflicts. Fails with
+    /// no cherry-pick, while a conflict is left to settle, and when nothing is staged but the
+    /// commit's files have changes that aren't. When a hook refuses a commit, the cherry-pick waits
+    /// at it. When Git is refused one of several, nothing is in progress and the error says how to
+    /// go on.
+    fn continue_cherry_pick(&self, worktree: &Path, trust: Trust, message: &str) -> Result<Merged>;
+
     /// Sends the branch's commits to its upstream, setting one up on the repository's remote when
     /// the branch has none.
     fn push(&self, worktree: &Path, trust: Trust) -> Result<()>;
@@ -287,8 +296,8 @@ pub trait GitBackend: Send + Sync + Debug {
     /// Ends the [`Settling`](crate::Settling) in progress: Git forgets its conflicts, so none can be
     /// reopened, and every file and what's staged stay as they are. A revert is then over, so Git
     /// switches branches again, unless it's one of several left to undo. Fails while a conflict is
-    /// left. Drops the stash `popped` too, if it's still there, and fails when the conflicts aren't
-    /// the ones it left.
+    /// left, and for a cherry-pick, which [`Self::continue_cherry_pick`] ends. Drops the stash
+    /// `popped` too, if it's still there, and fails when the conflicts aren't the ones it left.
     fn end_settling(&self, worktree: &Path, trust: Trust, popped: Option<&Popped>) -> Result<()>;
 
     /// Sets aside every uncommitted change in the worktree, untracked files too but not ignored
@@ -440,12 +449,12 @@ pub enum Reconcile {
     Rebase,
 }
 
-/// How a merge or a rebase went.
+/// How a merge, a rebase or a cherry-pick went.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Merged {
     /// Finished, or there was nothing to bring in.
     Done,
-    /// Stopped on conflicts, with the merge or the rebase left to finish.
+    /// Stopped on conflicts, with it left to finish.
     Conflicted,
 }
 

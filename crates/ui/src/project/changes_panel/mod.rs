@@ -29,7 +29,7 @@ use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Subscription, Task,
     Window, div, prelude::*,
 };
-use model::{FileKey, Load, Source, Stopped};
+use model::{FileKey, Load, Picked, Source, Stopped};
 use settings::Settings;
 use theme::ActiveTheme;
 
@@ -106,8 +106,12 @@ pub(crate) struct ChangesPanel {
     hovered: HoveredRow,
 
     message: Entity<TextInput>,
-    /// What was typed there when a merge stopped, which is for another commit.
-    typed_before_merge: SharedString,
+    /// What was typed there when a merge or a cherry-pick stopped, which is for another commit.
+    typed_before: SharedString,
+    /// The commit a cherry-pick stopped on, as the message there knows it.
+    copying: Option<Picked>,
+    /// The message last asked to commit it with.
+    committed_with: SharedString,
     /// The commit the commit box is amending, which only counts while it's the newest.
     amending: Option<SharedString>,
     /// The commit whose menu opened last, whose row shows how reverting it goes.
@@ -162,7 +166,7 @@ impl ChangesPanel {
                 cx.notify()
             }),
         ];
-        Self {
+        let mut this = Self {
             worktree,
             notice,
             focus_handle,
@@ -182,11 +186,15 @@ impl ChangesPanel {
             reverting: None,
             warning: Popover::default(),
             unsaved: Popover::default(),
-            typed_before_merge: SharedString::default(),
+            typed_before: SharedString::default(),
+            copying: None,
+            committed_with: SharedString::default(),
             pull_menu: Popover::default(),
             aborting: None,
             _subscriptions,
-        }
+        };
+        this.follow_cherry_pick(cx);
+        this
     }
 
     /// Once Git has gone on from where Abort asked, aborting would lose something else.
@@ -195,6 +203,7 @@ impl ChangesPanel {
             self.aborting = None;
         }
         self.follow_head(cx);
+        self.follow_cherry_pick(cx);
         cx.notify();
     }
 
@@ -270,10 +279,7 @@ impl Render for ChangesPanel {
             .border_color(colors.border_subtle)
             .bg(colors.surface_panel)
             .child(self.header(&changes, cx))
-            .children(
-                (changes.in_progress.as_ref())
-                    .map(|in_progress| self.in_progress_card(in_progress, &changes, cx)),
-            )
+            .children(self.in_progress_card(&changes, cx))
             .children(self.search_box(window, cx))
             .child(
                 div()
