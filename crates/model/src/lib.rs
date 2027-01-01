@@ -88,7 +88,8 @@ pub use language_server::{
 };
 pub use live_pull_request::{
     Asked, Changing, DraftReply, DraftReview, EarlierTextArrived, KnownPullRequest,
-    LivePullRequest, NotSaved, OpenPage, PendingComment, PendingId, ReviewSent, SAVE_AGAIN_AFTER,
+    LivePullRequest, MergeTaken, NotSaved, OpenPage, PendingComment, PendingId, ReviewSent,
+    SAVE_AGAIN_AFTER,
 };
 pub use load::{Load, ReadError};
 pub use merge_queue::{DropReason, Dropped, MergeQueue, QueuePlace};

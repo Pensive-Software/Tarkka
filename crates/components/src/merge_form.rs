@@ -9,7 +9,8 @@ use gpui::{
 use theme::{ActiveTheme, ColorRole, dp};
 
 use crate::{
-    Button, ButtonStyle, Callback, FadeText, Icon, IconName, SegmentedControl, callback, child_id,
+    Button, ButtonStyle, Callback, FadeText, Icon, IconName, SegmentedControl, Tone, callback,
+    child_id,
     form_panel::{FormLine, FormPanel, clicks},
     text_area::text_area,
 };
@@ -40,6 +41,7 @@ pub struct MergeForm {
     blocked: Option<SharedString>,
     failed: Option<SharedString>,
     merging: bool,
+    done: Option<&'static str>,
     keys: [Option<SharedString>; 2],
     on_method: Option<Callback<usize>>,
     on_show_commits: Option<Callback<()>>,
@@ -73,6 +75,7 @@ impl MergeForm {
             blocked: None,
             failed: None,
             merging: false,
+            done: None,
             keys: [None, None],
             on_method: None,
             on_show_commits: None,
@@ -157,6 +160,12 @@ impl MergeForm {
         self
     }
 
+    /// Says that it worked, such as "Merged", until it's put away.
+    pub fn done(mut self, done: Option<&'static str>) -> Self {
+        self.done = done;
+        self
+    }
+
     /// The keys that cancel and that merge.
     pub fn keys(mut self, cancel: Option<SharedString>, merge: Option<SharedString>) -> Self {
         self.keys = [cancel, merge];
@@ -195,7 +204,7 @@ impl MergeForm {
             .iter()
             .map(|[name, short]| if roomy { *name } else { *short });
         let control = SegmentedControl::new(id, methods, Some(self.method));
-        let control = control.fill().locked(self.merging);
+        let control = control.fill().locked(self.merging || self.done.is_some());
         Some(
             control.when_some(self.on_method.take(), |control, handler| {
                 control.on_select(move |at, window, cx| handler(at, window, cx))
@@ -283,7 +292,7 @@ impl RenderOnce for MergeForm {
                 .child(part(body, MessagePart::Body))
         });
         let [cancel_keys, merge_keys] = self.keys;
-        let cancel = match self.merging {
+        let cancel = match self.merging || self.done.is_some() {
             true => "Close",
             false => "Cancel",
         };
@@ -297,7 +306,12 @@ impl RenderOnce for MergeForm {
             .style(ButtonStyle::Primary)
             .busy(self.merging)
             .disabled(stuck && !self.merging);
-        let merge = clicks(merge, self.on_merge);
+        let merge = match self.done {
+            Some(done) => Button::new("merge", done)
+                .style(ButtonStyle::Outline)
+                .outcome(Tone::Success),
+            None => clicks(merge, self.on_merge).when_some(merge_keys, Button::shortcut),
+        };
         FormPanel::new(self.id, "merge-form", self.title, self.room)
             .stuck(stuck || self.failed.is_some())
             .children(queue)
@@ -305,10 +319,7 @@ impl RenderOnce for MergeForm {
             .children(pulls)
             .children(message)
             .children(lines.into_iter().map(|line| line.draw(cx)))
-            .buttons([
-                cancel.when_some(cancel_keys, Button::shortcut),
-                merge.when_some(merge_keys, Button::shortcut),
-            ])
+            .buttons([cancel.when_some(cancel_keys, Button::shortcut), merge])
     }
 }
 

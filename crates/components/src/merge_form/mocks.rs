@@ -107,6 +107,13 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                         },
                     ),
                     (
+                        "Merged",
+                        Sample {
+                            with: |form| form.done(Some("Merged")),
+                            ..ONE
+                        },
+                    ),
+                    (
                         "Not merged",
                         Sample {
                             with: |form| {

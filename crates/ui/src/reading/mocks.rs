@@ -852,6 +852,13 @@ pub(crate) fn mocks() -> Vec<Mock> {
             };
             from_git(FakeGit::default(), |_| {}, then, window, cx)
         }),
+        mock_window::mock("reading", "merge_done", |window, cx| {
+            let then: Then = |view, window, cx| {
+                open_merge(view, window, cx);
+                view.merge(cx);
+            };
+            from_git(FakeGit::default(), |_| {}, then, window, cx)
+        }),
         mock_window::mock("reading", "merge_failed", |window, cx| {
             let offline = |forge: &FakeForge, _: &_, _: &mut _| {
                 forge.fail_writes(Some(WriteProblem::Unanswered));

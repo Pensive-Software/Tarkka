@@ -1,11 +1,13 @@
 //! The form that merges a pull request with the ones under it, over the page.
 
-use components::{MergeForm, MessagePart};
+use std::rc::Rc;
+
+use components::{DONE_FOR, MergeForm, MessagePart};
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, Focusable, SharedString, Window, div, prelude::*,
+    AnyElement, App, Context, Entity, FocusHandle, Focusable, Task, Window, div, prelude::*,
 };
 use model::{
-    Asked, Changing, Merge, MergeMethod, MergeQueue, Mergeable, PullRequest, PullRequestLists,
+    Claim, Merge, MergeMethod, MergeQueue, MergeTaken, Mergeable, PullRequest, PullRequestLists,
     PullRequestState, PullRequestSummary, merging_before,
 };
 
@@ -16,7 +18,8 @@ use super::{
     stands::why_blocked,
 };
 use crate::{
-    age::about, shortcut::shortcut, text_input::TextInput, view_callback, view_callback_with,
+    age::about, change_after, shortcut::shortcut, text_input::TextInput, view_callback,
+    view_callback_with, while_drawn::keep_while_drawn,
 };
 
 /// While the message is being written, whose fields take the keys that type.
@@ -36,6 +39,17 @@ struct Form {
     /// Empty when there's no way to merge, or it goes through a merge queue, which has its own method
     /// and message.
     messages: Vec<Message>,
+    sent: Option<Sent>,
+}
+
+/// What the form asked the forge for, until that's refused.
+struct Sent {
+    /// As it was then, which the form goes on showing while the one on the page changes.
+    full: Rc<PullRequest>,
+    /// Until the form is drawn.
+    claim: Option<Claim>,
+    /// Closes the form once it has said for a moment that it's done.
+    done: Option<Task<()>>,
 }
 
 /// The message for one way to merge. Each has its own, since the forge's differ too.
@@ -237,6 +251,7 @@ impl ReadingView {
                 focus: cx.focus_handle(),
                 method: known.or(first).unwrap_or(MergeMethod::MergeCommit),
                 messages: (ways.iter()).map(|way| Message::new(way, cx)).collect(),
+                sent: None,
             }
         });
         form.focus(window, cx);
@@ -251,14 +266,47 @@ impl ReadingView {
         let Some(pull_request) = &mut self.pull_request else {
             return;
         };
-        if std::mem::take(&mut pull_request.merging.open) {
-            let form = pull_request.merging.form.as_ref();
+        let merging = &mut pull_request.merging;
+        if std::mem::take(&mut merging.open) {
+            let is_done = |form: &mut Form| form.sent.as_ref().is_some_and(|it| it.done.is_some());
+            let form = merging.form.as_ref();
             self.put_away = form.map(|form| form.focus.clone());
+            merging.form.take_if(is_done);
             cx.notify();
         }
     }
 
-    /// Closes the form once the pull request merged, or can't any more.
+    /// Has the form say so for a moment before it closes.
+    pub(super) fn merge_taken(&mut self, _: &MergeTaken, cx: &mut Context<Self>) {
+        let Some(pull_request) = &mut self.pull_request else {
+            return;
+        };
+        let Merging { form, open } = &mut pull_request.merging;
+        let Some(form) = form else {
+            return;
+        };
+        if !*open {
+            form.sent = None;
+        } else if let Some(sent) = &mut form.sent {
+            let close = |view: &mut Self| {
+                if let Some(pull_request) = &mut view.pull_request {
+                    let merging = std::mem::take(&mut pull_request.merging);
+                    view.put_away = merging.form.map(|form| form.focus);
+                }
+            };
+            sent.done = Some(change_after(DONE_FOR, close, cx));
+        }
+        cx.notify();
+    }
+
+    /// Whether the forge is asked to merge it now.
+    fn is_merging(&self, cx: &App) -> bool {
+        let forge = self.pull_request.as_ref().map(|it| it.forge.read(cx));
+        let changing = forge.and_then(|forge| forge.changing());
+        changing.is_some_and(|it| it.asked.merges() && it.failed.is_none())
+    }
+
+    /// Closes the form once the pull request can't merge any more, unless the form did that.
     pub(super) fn follow_merging(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(form) = self.merging_form() else {
             return;
@@ -267,20 +315,40 @@ impl ReadingView {
             // The field that had it is gone, such as once a merge queue was turned on.
             form.focus(window, cx);
         }
-        if !self.offers_merge(cx) {
+        if form.sent.is_some() {
+            self.claim_merge(window, cx);
+        } else if !self.offers_merge(cx) {
             self.close_merge(cx);
+        }
+    }
+
+    /// The form says how it went for as long as the active window draws it, so a toast doesn't.
+    fn claim_merge(&mut self, window: &mut Window, cx: &App) {
+        let Some(pull_request) = &mut self.pull_request else {
+            return;
+        };
+        let sent = pull_request.merging.form.as_mut();
+        let first = sent.and_then(|form| form.sent.as_mut()?.claim.take());
+        if window.is_window_active() {
+            let claim = first.unwrap_or_else(|| pull_request.forge.read(cx).claim_merge());
+            keep_while_drawn("merge-claim", window, |_| claim);
         }
     }
 
     /// Has a message that nobody changed say what the forge would write now, such as after someone
     /// else changed the title.
     pub(super) fn show_messages(&mut self, cx: &mut Context<Self>) {
+        let under_way = self.is_merging(cx);
         let Some(pull_request) = &mut self.pull_request else {
             return;
         };
         let Some(form) = &mut pull_request.merging.form else {
             return;
         };
+        form.sent.take_if(|sent| sent.done.is_none() && !under_way);
+        if form.sent.is_some() {
+            return;
+        }
         let Some(full) = pull_request.forge.read(cx).known().full().cloned() else {
             return;
         };
@@ -344,7 +412,7 @@ impl ReadingView {
             return;
         };
         let forge = &pull_request.forge;
-        let Some(full) = forge.read(cx).known().full() else {
+        let Some(full) = forge.read(cx).known().full().cloned() else {
             return;
         };
         let blocked = matches!(full.mergeable, None | Some(Mergeable::Blocked(_)));
@@ -355,6 +423,16 @@ impl ReadingView {
                 (false, Some(merge)) => forge.merge(plan, merge, cx),
                 (false, None) => {}
             });
+            let under_way = self.is_merging(cx);
+            if let Some(pull_request) = self.pull_request.as_mut().filter(|_| under_way)
+                && let Some(form) = &mut pull_request.merging.form
+            {
+                form.sent = Some(Sent {
+                    full,
+                    claim: Some(pull_request.forge.read(cx).claim_merge()),
+                    done: None,
+                });
+            }
         }
     }
 
@@ -362,7 +440,8 @@ impl ReadingView {
         let form = self.merging_form()?;
         let message = form.message();
         let forge = self.pull_request.as_ref()?.forge.read(cx);
-        let full = forge.known().full()?;
+        let sent = form.sent.as_ref();
+        let full = sent.map_or(forge.known().full()?, |sent| &sent.full);
         let room = room_for_form(self.bounds.get()?, window);
         let merging = those_that_merge(full);
         let picked = form
@@ -374,14 +453,13 @@ impl ReadingView {
             _ => None,
         };
         let new = self.new_commits(cx);
-        let (under_way, failed) = match forge.changing() {
-            Some(Changing {
-                asked: Asked::Merge(_) | Asked::Enqueue,
-                failed,
-            }) => (failed.is_none(), failed.is_some()),
-            _ => (false, false),
-        };
-        let failed: Option<SharedString> = self.not_changed(cx).filter(|_| failed);
+        let failed = forge.changing().is_some_and(|it| it.asked.merges());
+        let failed = self.not_changed(cx).filter(|_| failed);
+        let done = sent.filter(|sent| sent.done.is_some());
+        let done = done.map(|_| match full.queue {
+            Some(_) => "Queued",
+            None => "Merged",
+        });
         let queue = full.queue.as_ref();
         let queue = queue.map(|queue| queues(full, queue, merging.len()));
         let makes = message.map(|_| makes(full, merging.len(), form.method));
@@ -402,7 +480,8 @@ impl ReadingView {
             .pushed(new.map(|new| (who_pushed(&new), show_label(&new))))
             .blocked(blocked)
             .failed(failed)
-            .merging(under_way)
+            .merging(self.is_merging(cx))
+            .done(done)
             .keys(shortcut(&Dismiss, cx), shortcut(&Submit, cx))
             .on_method(view_callback_with(cx, Self::pick_method))
             .on_show_commits(view_callback(cx, |this: &mut Self, _, cx| {

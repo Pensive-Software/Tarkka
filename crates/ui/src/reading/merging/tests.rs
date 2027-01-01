@@ -1,7 +1,9 @@
-use gpui::{TestAppContext, size};
+use components::DONE_FOR;
+use gpui::{SharedString, TestAppContext, size};
 use model::{
     Block, CommitOnForge, ForgeBackend as _, ForgeProblem, MergeMethod, MergeQueue, Mergeable,
-    PullRequest, PullRequestLists, PullRequestState, PullRequests, StateChange, WriteProblem,
+    Notices, PullRequest, PullRequestLists, PullRequestState, PullRequests, Severity, StateChange,
+    WriteProblem,
     fixtures::{FailingRead, pull_requests, reading},
 };
 
@@ -25,6 +27,27 @@ impl Shown<'_> {
         Some((merge.method, merge.title, merge.body))
     }
 
+    /// Merges it, or adds it to the queue, and waits until the form is closed again.
+    pub fn merge(&mut self) {
+        self.press("m");
+        self.press(&secondary("enter"));
+        self.wait_until_said();
+    }
+
+    fn wait_until_said(&mut self) {
+        self.cx.executor().advance_clock(DONE_FOR);
+        settle(self.cx);
+    }
+
+    fn toasts(&mut self) -> Vec<(Severity, SharedString)> {
+        let notices = self.cx.update(|_, cx| Notices::global(cx));
+        notices.read_with(self.cx, |notices, _| {
+            let toasts = notices.toasts().iter();
+            let toasts = toasts.map(|(_, it)| (it.severity, it.title.clone()));
+            toasts.collect()
+        })
+    }
+
     fn read_again(&mut self) {
         let reading = self.on_forge.update(self.cx, |pull, cx| pull.read(cx));
         reading.detach();
@@ -46,7 +69,10 @@ fn it_merges_with_the_message_in_the_form(cx: &mut TestAppContext) {
         "For late trains.".into(),
     );
     assert_eq!(page.merged(), Some(sent));
-    assert!(page.has("stands:Merged") && !page.has("merge-form"));
+    assert!(page.has("stands:Merged") && page.has("button:Merged"));
+    page.wait_until_said();
+    assert!(!page.has("merge-form"));
+    assert_eq!(page.toasts(), []);
     assert_eq!(page.read_there().pull.state, PullRequestState::Merged);
     // The keyboard is the page's again.
     page.press("?");
@@ -177,6 +203,7 @@ fn one_that_failed_says_why_until_it_merges(cx: &mut TestAppContext) {
     page.press(&secondary("enter"));
     assert!(page.has("merge-form") && page.has("button:Try again"));
     assert!(!page.has("not-changed"), "the form says it");
+    assert_eq!(page.toasts(), []);
     page.press("escape");
     assert!(page.has("not-changed"));
     page.forge.fail_writes(None);
@@ -205,6 +232,22 @@ fn the_form_can_be_put_away_while_it_merges(cx: &mut TestAppContext) {
     drop(hold);
     settle(page.cx);
     assert!(page.has("stands:Merged"));
+    let merged = format!("Merged #{}", page.pull.number);
+    assert_eq!(page.toasts(), [(Severity::Success, merged.into())]);
+}
+
+#[gpui::test]
+fn one_that_fails_once_the_form_is_put_away_is_toasted(cx: &mut TestAppContext) {
+    let mut page = Shown::new(cx);
+    page.forge.fail_writes(Some(WriteProblem::Gone));
+    let hold = page.on_forge.update(page.cx, |pull, cx| pull.hold(cx));
+    page.press("m");
+    page.press(&secondary("enter"));
+    page.press("escape");
+    drop(hold);
+    settle(page.cx);
+    let failed = format!("Couldn't merge #{}", page.pull.number);
+    assert_eq!(page.toasts(), [(Severity::Error, failed.into())]);
 }
 
 #[gpui::test]
@@ -253,6 +296,8 @@ fn a_stack_merges_from_the_lowest_and_then_offers_the_next(cx: &mut TestAppConte
     assert!(page.has("merges:412") && page.has("merges:418"));
     assert!(!page.has("merges:421"));
     page.press(&secondary("enter"));
+    assert!(page.has("button:Merged") && page.has("merges:412"));
+    page.wait_until_said();
     let full = page.read_there();
     let is_open = |number| {
         let pull = full.stack.iter().find(|pull| pull.number == number);
@@ -425,13 +470,16 @@ fn the_queue_takes_it_without_a_method_or_a_message_and_gives_it_back(cx: &mut T
     page.press("m");
     assert!(!page.has("segment:Squash") && !page.has("message:Title"));
     page.press(&secondary("enter"));
-    assert!(page.has("stands:In the merge queue") && !page.has("merge-form"));
+    assert!(page.has("stands:In the merge queue") && page.has("button:Queued"));
     assert!(page.read_there().queued().is_some());
     assert_eq!(page.merged(), None);
+    page.press("escape");
     page.press("m");
     assert!(!page.has("merge-form"), "it's in there already");
     page.click("button:Leave the queue");
     assert!(page.has("stands:Ready to merge") && page.has("button:Merge"));
+    page.press("m");
+    assert!(page.has("merge-form") && !page.has("button:Queued"));
 }
 
 #[gpui::test]

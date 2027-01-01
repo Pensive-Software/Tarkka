@@ -33,26 +33,40 @@ pub(crate) fn outline<E: Styled + IntoElement + 'static>(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let change = transition(&child_id(id, "outline"), tone, window, cx);
+    filled_outline(control, id, rest, None, tone, window, cx)
+}
+
+/// [`outline`] for a control whose `fill` changes with its tone, easing between those too.
+pub(crate) fn filled_outline<E: Styled + IntoElement + 'static>(
+    control: E,
+    id: &ElementId,
+    rest: Option<Hsla>,
+    fill: Option<Hsla>,
+    tone: Tone,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let change = transition(&child_id(id, "outline"), (tone, fill), window, cx);
+    let ((was, filled), (tone, fill)) = (change.from, change.to);
     let colors = &cx.theme().colors;
     // Without an outline at rest, a tone fades in from its own hue rather than from gray.
-    let shown = if change.to == Tone::Neutral {
-        change.from
-    } else {
-        change.to
-    };
+    let shown = if tone == Tone::Neutral { was } else { tone };
     let color = |tone: Tone| match (tone, rest) {
         (Tone::Neutral, Some(rest)) => rest,
         (Tone::Neutral, None) => faded(shown.outline(colors), 0.),
         (tone, _) => tone.outline(colors),
     };
-    let (from, to) = (color(change.from), color(change.to));
-    if change.moved() {
+    let (from, to) = (color(was), color(tone));
+    if change.moved() && was != tone {
         control
             .animate(
                 change.animation_id(id, "outline"),
                 Animation::new(EASE).with_easing(ease_in_out),
-                move |control, delta| control.border_color(mix(from, to, delta)),
+                move |control, delta| {
+                    let fill = filled.zip(fill);
+                    let control = control.border_color(mix(from, to, delta));
+                    control.when_some(fill, |it, (from, to)| it.bg(mix(from, to, delta)))
+                },
             )
             .into_any_element()
     } else {

@@ -326,7 +326,7 @@ impl ReadingView {
     fn why_not_changed(&self, cx: &App) -> Option<Div> {
         let why = self.not_changed(cx)?;
         let changing = self.pull_request.as_ref()?.forge.read(cx).changing()?;
-        if self.is_merge_open() && matches!(changing.asked, Asked::Merge(_) | Asked::Enqueue) {
+        if self.is_merge_open() && changing.asked.merges() {
             // The form says it.
             return None;
         }

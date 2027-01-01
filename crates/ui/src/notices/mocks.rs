@@ -90,10 +90,21 @@ fn git_too_old(window: &mut Window, cx: &mut App) -> AnyView {
     mock_window::tarkka(Some(TARKKA), window, cx).into()
 }
 
+/// What no control on screen could say.
+fn merged(window: &mut Window, cx: &mut App) -> AnyView {
+    let notice = Notice {
+        detail: Some("Hold boats for late trains".into()),
+        ..Notice::done("Merged #418", Origin::Forge)
+    };
+    Notices::post(notice, cx);
+    mock_window::tarkka(Some(TARKKA), window, cx).into()
+}
+
 pub(crate) fn mocks() -> Vec<mock::Mock> {
     vec![
         mock_window::mock("notices", "toasting", |w, cx| window(false, w, cx)),
         mock_window::mock("notices", "list_open", |w, cx| window(true, w, cx)),
         mock_window::mock("notices", "git_too_old", git_too_old),
+        mock_window::mock("notices", "merged", merged),
     ]
 }

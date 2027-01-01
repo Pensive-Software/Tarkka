@@ -147,11 +147,12 @@ fn is_queued(pull: &Entity<LivePullRequest>, cx: &mut TestAppContext) -> bool {
     })
 }
 
-/// The severity and the title of each toast, and what it says of it.
+/// The severity and the title of each toast about a drop, and what it says of it.
 fn toasts(cx: &mut TestAppContext) -> Vec<(Severity, SharedString, Option<Detail>)> {
     let notices = cx.update(Notices::global);
     notices.read_with(cx, |notices, _| {
         let toasts = notices.toasts().iter();
+        let toasts = toasts.filter(|(_, it)| it.title.contains("dropped"));
         let toasts = toasts.map(|(_, it)| (it.severity, it.title.clone(), it.detail.clone()));
         toasts.collect()
     })

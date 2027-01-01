@@ -8,9 +8,9 @@ use web_time::Instant;
 
 use super::{KnownPullRequest, LivePullRequest};
 use crate::{
-    Dropped, ForgeBackend, ForgeProblem, Merge, MergeMethod, MergePlan, Notice, Notices, Origin,
-    PullRequest, PullRequestState, PullRequestSummary, QueuePlace, StateChange, WriteProblem,
-    clock,
+    Claim, Dropped, ForgeBackend, ForgeProblem, Merge, MergeMethod, MergePlan, Notice, Notices,
+    Origin, PullRequest, PullRequestState, PullRequestSummary, QueuePlace, StateChange,
+    WriteProblem, clock,
 };
 
 /// Something the person asks of the whole pull request.
@@ -22,12 +22,24 @@ pub enum Asked {
     Enqueue,
 }
 
+impl Asked {
+    /// Whether it's to merge, now or through the queue.
+    pub fn merges(self) -> bool {
+        matches!(self, Asked::Merge(_) | Asked::Enqueue)
+    }
+}
+
 /// Something the forge hasn't done yet.
 pub struct Changing {
     pub asked: Asked,
     /// Why the forge didn't do it. `None` while it's asked.
     pub failed: Option<Error>,
 }
+
+/// The person's pull request merged or is in the merge queue now, because they asked.
+pub struct MergeTaken;
+
+impl EventEmitter<MergeTaken> for LivePullRequest {}
 
 /// It was closed, merged, made a draft or the like, here or elsewhere.
 pub(crate) struct StateChanged;
@@ -42,6 +54,11 @@ impl EventEmitter<MergedWith> for LivePullRequest {}
 impl LivePullRequest {
     pub fn changing(&self) -> Option<&Changing> {
         self.changing.as_ref()
+    }
+
+    /// A claim on how merging it goes, for a control that says so.
+    pub fn claim_merge(&self) -> Claim {
+        self.merge_claims.claim(())
     }
 
     /// Does nothing while the forge is asked for something else, and so do the others here.
@@ -70,8 +87,7 @@ impl LivePullRequest {
     pub fn forget_newer_commits(&mut self, cx: &mut Context<Self>) {
         let newer = |it: &mut Changing| {
             let failed = it.failed.as_ref().and_then(|why| why.downcast_ref());
-            matches!(it.asked, Asked::Merge(_) | Asked::Enqueue)
-                && failed == Some(&WriteProblem::NewerCommits)
+            it.asked.merges() && failed == Some(&WriteProblem::NewerCommits)
         };
         if self.changing.take_if(newer).is_some() {
             cx.notify();
@@ -101,6 +117,7 @@ impl LivePullRequest {
                     match done {
                         Ok(method) => this.did(asked, method, cx),
                         Err(error) => {
+                            this.report_refusal(asked, &error, cx);
                             this.changing = Some(Changing {
                                 asked,
                                 failed: Some(error),
@@ -121,12 +138,7 @@ impl LivePullRequest {
         ask: impl FnOnce(&dyn ForgeBackend) -> Result<Option<MergeMethod>> + Send + 'static,
         cx: &mut AsyncApp,
     ) -> Result<Option<MergeMethod>> {
-        let failure = match asked {
-            Asked::Change(_) => "Couldn't change the pull request",
-            Asked::Merge(_) => "Couldn't merge the pull request",
-            Asked::Enqueue => "Couldn't add the pull request to the merge queue",
-        };
-        let asking = this.update(cx, |this, cx| this.call(failure, move |it| ask(it), cx))?;
+        let asking = this.update(cx, |this, cx| this.backend.ask(move |it| ask(it), cx))?;
         let error = match asking.await {
             Ok(method) => return Ok(method),
             Err(error) => error,
@@ -160,6 +172,39 @@ impl LivePullRequest {
         }
     }
 
+    fn report_refusal(&self, asked: Asked, error: &Error, cx: &mut Context<Self>) {
+        let number = self.known.pull().number;
+        let title = match asked {
+            Asked::Change(_) => "Couldn't change the pull request".into(),
+            Asked::Merge(_) => format!("Couldn't merge #{number}"),
+            Asked::Enqueue => format!("Couldn't add #{number} to the merge queue"),
+        };
+        let notice = Notice::failed(title, Origin::Forge, error);
+        let shown = !asked.merges() || self.merge_claims.claimed(&());
+        Notices::global(cx).update(cx, |notices, cx| match shown {
+            true => notices.replace_shown(notice, cx),
+            false => notices.report(notice, cx),
+        });
+    }
+
+    /// Toasts that it merged, or is in the queue, unless a control says so.
+    fn announce_merge(&self, asked: Asked, cx: &mut Context<Self>) {
+        cx.emit(MergeTaken);
+        if self.merge_claims.claimed(&()) {
+            return;
+        }
+        let pull = self.known.pull();
+        let done = match asked {
+            Asked::Enqueue => "Queued",
+            _ => "Merged",
+        };
+        let notice = Notice {
+            detail: Some(pull.title.clone().into()),
+            ..Notice::done(format!("{done} #{}", pull.number), Origin::Forge)
+        };
+        Notices::post(notice, cx);
+    }
+
     /// Shows it at once, and reads what else that changed, such as which checks have to pass.
     fn did(&mut self, asked: Asked, method: Option<MergeMethod>, cx: &mut Context<Self>) {
         if !self.is_done(asked) {
@@ -182,6 +227,9 @@ impl LivePullRequest {
         }
         if let Some(method) = method {
             cx.emit(MergedWith(method));
+        }
+        if asked.merges() {
+            self.announce_merge(asked, cx);
         }
         match asked {
             Asked::Enqueue => {

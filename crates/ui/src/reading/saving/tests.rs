@@ -49,6 +49,7 @@ impl<'a> Shown<'a> {
         let projects = cx.new(|_| trusting(git.clone()));
         let (_, cx) = cx.add_window_view(|_, _| gpui::Empty);
         cx.simulate_resize(size(px(1200.), px(900.)));
+        cx.update(|window, _| window.activate_window());
         let mut shown = Self {
             git,
             projects,

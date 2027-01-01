@@ -24,12 +24,12 @@ pub use self::{
     replying::{DraftReply, EarlierTextArrived},
     rereading::OpenPage,
     sending::{DraftReview, ReviewSent},
-    standing::{Asked, Changing},
+    standing::{Asked, Changing, MergeTaken},
 };
 use crate::{
-    Backend, CommentsOn, Failure, ForgeBackend, ForgeId, ForgeProblem, ForgeRepository, NewComment,
-    PullRequest, PullRequestSummary, ReviewThread, UnsentComment, UnsentPage, WriteProblem, clock,
-    queue::Queue,
+    Backend, Claims, CommentsOn, Failure, ForgeBackend, ForgeId, ForgeProblem, ForgeRepository,
+    NewComment, PullRequest, PullRequestSummary, ReviewThread, UnsentComment, UnsentPage,
+    WriteProblem, clock, queue::Queue,
 };
 
 mod deleting;
@@ -89,6 +89,7 @@ pub struct LivePullRequest {
     replies: Vec<DraftReply>,
     deletions: Vec<Deletion>,
     changing: Option<Changing>,
+    merge_claims: Claims,
     rereading: Rereading,
     pages: OpenPage,
     /// When [`Self::catch_up`] last read the pull request.
@@ -120,6 +121,7 @@ impl LivePullRequest {
             replies: Vec::new(),
             deletions: Vec::new(),
             changing: None,
+            merge_claims: Claims::default(),
             rereading: Rereading::default(),
             pages: OpenPage::default(),
             caught_up_at: None,

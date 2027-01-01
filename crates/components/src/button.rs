@@ -419,7 +419,7 @@ impl RenderOnce for Button {
                     })
                     .on_click_callback(self.on_click)
             });
-        outcome::outline(button, &id, Some(border), outcome, window, cx)
+        outcome::filled_outline(button, &id, Some(border), Some(fill), outcome, window, cx)
     }
 }
 

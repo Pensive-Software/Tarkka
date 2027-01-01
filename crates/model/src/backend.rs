@@ -44,11 +44,19 @@ impl<B: ?Sized + Send + Sync + 'static> Backend<B> {
         work: impl FnOnce(&B) -> Result<T> + Send + 'static,
         cx: &mut App,
     ) -> Task<Result<T>> {
-        let backend = self.backend.clone();
-        let running = cx
-            .background_executor()
-            .spawn(async move { work(&backend) });
+        let running = self.ask(work, cx);
         self.report(failure.into(), running, cx)
+    }
+
+    /// Runs `work` on the background executor, for a caller that reports a failure itself.
+    pub fn ask<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&B) -> Result<T> + Send + 'static,
+        cx: &App,
+    ) -> Task<Result<T>> {
+        let backend = self.backend.clone();
+        let executor = cx.background_executor();
+        executor.spawn(async move { work(&backend) })
     }
 
     /// Runs `work` on the background executor as the app quits. By then no notice can show, so a

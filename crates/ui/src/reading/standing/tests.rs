@@ -198,8 +198,7 @@ fn leaving_the_queue_asks_first_when_it_takes_others_out_too(cx: &mut TestAppCon
         full.queue = Some(MergeQueue::default());
     };
     let mut page = Shown::with(queued, cx);
-    page.press("m");
-    page.press(&secondary("enter"));
+    page.merge();
     page.click("button:Leave the queue");
     assert!(page.has("confirm-warning"));
     page.press("escape");
@@ -209,8 +208,7 @@ fn leaving_the_queue_asks_first_when_it_takes_others_out_too(cx: &mut TestAppCon
     page.change_elsewhere(StateChange::LeaveQueue);
     assert!(page.has("stands:Ready to merge") && !page.has("confirm-warning"));
 
-    page.press("m");
-    page.press(&secondary("enter"));
+    page.merge();
     page.click("button:Leave the queue");
     page.press(&secondary("enter"));
     assert!(page.has("stands:Ready to merge"));
@@ -245,8 +243,7 @@ fn leaving_the_queue_asks_about_those_under_it_and_drafts_but_not_about_closed_o
     ];
     for (queued, asks) in shown {
         let mut page = Shown::with(queued, cx);
-        page.press("m");
-        page.press(&secondary("enter"));
+        page.merge();
         page.click("button:Leave the queue");
         assert_eq!(page.has("confirm-warning"), asks);
         assert_eq!(page.has("stands:Ready to merge"), !asks);
@@ -272,8 +269,7 @@ fn one_in_the_queue_has_no_button_for_someone_who_may_not_take_it_out(cx: &mut T
 fn one_in_the_queue_isn_t_made_a_draft_there(cx: &mut TestAppContext) {
     let queued = |full: &mut PullRequest| full.queue = Some(MergeQueue::default());
     let mut page = Shown::with(queued, cx);
-    page.press("m");
-    page.press(&secondary("enter"));
+    page.merge();
     page.click("more-actions");
     assert!(page.has("menu-item:Close") && !page.has("menu-item:Convert to draft"));
     page.press("escape");

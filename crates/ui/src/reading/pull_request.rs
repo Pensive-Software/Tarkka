@@ -94,6 +94,8 @@ impl ReadingView {
         .detach();
         cx.subscribe(&forge, |this, _, sent, cx| this.review_sent(sent, cx))
             .detach();
+        cx.subscribe(&forge, |this, _, taken, cx| this.merge_taken(taken, cx))
+            .detach();
         cx.observe(&sign_in, |this, _, cx| this.explain_again(cx))
             .detach();
         cx.subscribe(&sign_in, |this, _, _: &StepEnded, cx| {

@@ -200,6 +200,9 @@ impl NoticeOverlay {
             move |this: &mut Self, hovered, _, cx| this.hover(id, hovered, cx),
         ));
         let toast = match &notice.detail {
+            Some(detail) if notice.severity == Severity::Success => {
+                toast.note(desktop.shown_in(&detail.text))
+            }
             Some(detail) => toast
                 .detail(desktop.shown_in(&detail.text))
                 .fixes(fixes(detail))
