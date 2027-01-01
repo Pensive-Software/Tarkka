@@ -247,7 +247,7 @@ impl Button {
     }
 
     /// Says `words` with a success's look while `shown`, over its label and icon, so it keeps their
-    /// size.
+    /// size. The words and their check mark have to fit in that.
     pub fn done(mut self, words: impl Into<SharedString>, shown: bool) -> Self {
         self.done = Some((words.into(), shown));
         self

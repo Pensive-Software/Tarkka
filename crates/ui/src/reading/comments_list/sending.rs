@@ -65,12 +65,7 @@ impl ReadingView {
     ) {
         let comments = match what {
             Copying::Included => self.included(),
-            Copying::Open => {
-                let open = self.comment_list.chosen;
-                open.and_then(|id| self.comments.get(id))
-                    .into_iter()
-                    .collect()
-            }
+            Copying::Open(id) => self.comments.get(id).into_iter().collect(),
         };
         if comments.is_empty() {
             return;

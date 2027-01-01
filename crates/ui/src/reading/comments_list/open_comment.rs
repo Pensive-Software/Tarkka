@@ -32,7 +32,7 @@ impl ReadingView {
         cx: &mut Context<Self>,
     ) -> Div {
         let id = comment.id;
-        let copy = self.copy_button(Copying::Open, self.copy_label("this"), cx);
+        let copy = self.copy_button(Copying::Open(id), self.copy_label("this"), cx);
         let go = comment.lines().map(|_| {
             Button::new("go-to-lines", "Go to line")
                 .when_some(shortcut(&GoToLines, cx), Button::shortcut)

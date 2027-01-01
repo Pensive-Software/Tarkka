@@ -665,12 +665,26 @@ fn a_comment_is_copied_for_an_agent_where_nothing_sends_it(cx: &mut TestAppConte
     assert!(cx.debug_bounds("button:Send 1 to #418").is_none());
     let copy = cx.debug_bounds("button:Copy 1 as prompt").unwrap();
     click(cx, copy.center());
-    assert!(cx.debug_bounds("button:Copied").is_some());
+    assert_eq!(cx.debug_bounds("button:Copied"), Some(copy));
     let copied = cx.read_from_clipboard().and_then(|it| it.text()).unwrap();
     assert!(copied.contains("Say which berth this is"), "{copied}");
     settle(cx);
     let left = cx.debug_bounds("button:Comments 10");
     assert!(left.is_some(), "copying discarded it");
+}
+
+#[gpui::test]
+fn only_the_comment_that_was_copied_says_so(cx: &mut TestAppContext) {
+    let (view, cx) = page(Arc::new(FakeGit::default()), cx);
+    view.update_in(cx, |view, window, cx| window.focus(&view.focus_handle, cx));
+    let list = cx.debug_bounds("button:Comments 9").unwrap();
+    click(cx, list.center());
+    press(cx, "space");
+    let copy = cx.debug_bounds("button:Copy this as prompt").unwrap();
+    click(cx, copy.center());
+    assert!(cx.debug_bounds("button:Copied").is_some());
+    press(cx, "space");
+    assert!(cx.debug_bounds("button:Copy this as prompt").is_some());
 }
 
 #[gpui::test]

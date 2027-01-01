@@ -4,7 +4,7 @@ use components::{
     Button, ButtonRow, ButtonStyle, Checkbox, FadeText, IconName, SegmentedControl, Ticked,
     height_at,
 };
-use gpui::{AnyElement, Context, Div, Pixels, SharedString, Window, div, prelude::*};
+use gpui::{AnyElement, Context, Div, ElementId, Pixels, SharedString, Window, div, prelude::*};
 use theme::{ActiveTheme, Dp, HAIRLINE, Shadow, Typeset, dp};
 
 use super::{
@@ -248,8 +248,8 @@ impl ReadingView {
         let copied = self.comment_list.copied.as_ref();
         let copied = copied.is_some_and(|(copied, _)| *copied == what);
         let id = match what {
-            Copying::Included => "copy-comments",
-            Copying::Open => "copy-comment",
+            Copying::Included => "copy-comments".into(),
+            Copying::Open(id) => ElementId::from(("copy-comment", id)),
         };
         Button::new(id, label)
             .done("Copied", copied)

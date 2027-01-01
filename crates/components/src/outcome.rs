@@ -14,7 +14,7 @@ use crate::{
     transition::{mix, transition},
 };
 
-/// How long an icon says that it copied.
+/// How long an icon or a tooltip says that it copied.
 pub const COPIED_FOR: Duration = Duration::from_secs(1);
 /// How long a labeled button says what it did.
 pub const DONE_FOR: Duration = Duration::from_millis(1500);

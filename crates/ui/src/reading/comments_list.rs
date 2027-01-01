@@ -20,7 +20,7 @@ use components::SmoothScroll;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Copying {
     Included,
-    Open,
+    Open(CommentId),
 }
 
 /// Where the page was before the list opened, to go back to.
