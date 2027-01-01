@@ -26,7 +26,9 @@ use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, Subscription, Window, div,
     prelude::*,
 };
-use model::{Changes, Document, FileKey, Load, OpenTabs, Opened, PullRequestSummary, Source};
+use model::{
+    Changes, Document, FileKey, Load, OpenTabs, Opened, PullRequestSummary, Source, Unpicked,
+};
 
 use self::{
     close_unsaved::UnsavedClose,
@@ -97,12 +99,8 @@ pub(crate) struct MainView {
     tab_drag: TabDrag,
     tab_menu: Popover<TabMenu>,
     unsaved_close: Popover<UnsavedClose>,
-    /// Whether the user closed every tab, which leaves the main view empty until they select a
-    /// file, rather than showing the uncommitted changes.
-    emptied: bool,
-    /// Whether a page showed when the worktree last did, so the uncommitted changes show again if the
-    /// view opens beside the Changes panel.
-    was_on_page: bool,
+    /// Decides whether the uncommitted changes show beside the Changes panel by themselves.
+    unpicked: Unpicked,
     /// Whether tabs were reopened whose files may be gone.
     reopened_unchecked: bool,
     /// The tabs as last remembered.
@@ -157,8 +155,7 @@ impl MainView {
             tab_drag: TabDrag::default(),
             tab_menu: Popover::default(),
             unsaved_close: Popover::default(),
-            emptied: false,
-            was_on_page: false,
+            unpicked: Unpicked::default(),
             reopened_unchecked: false,
             remembered: OpenTabs::default(),
             sign_in: None,
@@ -221,8 +218,7 @@ impl MainView {
 
     /// Lets the uncommitted changes show again after the user closed every tab.
     pub(super) fn stop_being_emptied(&mut self) {
-        self.emptied = false;
-        self.was_on_page = false;
+        self.unpicked = Unpicked::Nothing;
     }
 
     pub(super) fn show_changes_unless_file(&mut self, cx: &mut Context<Self>) {
@@ -293,8 +289,7 @@ impl MainView {
 
     /// Shows the file in its tab if it has one, or in a new tab at the end of the half used last.
     pub(super) fn select(&mut self, key: FileKey, cx: &mut Context<Self>) {
-        self.emptied = false;
-        self.was_on_page = false;
+        self.unpicked = Unpicked::Nothing;
         let id = TabId::File(key.clone());
         let which = self.halves.use_half_with(&id);
         let mode = TABS.get_in(self.worktree.scope(), cx);
@@ -326,13 +321,13 @@ impl MainView {
         self.show_picked(self.halves.which_used(), cx);
     }
 
-    /// Shows the file whose tab was just selected, trying again to open one that failed.
+    /// Shows the file whose tab was just selected, opening one that isn't yet or that failed.
     fn show_picked(&mut self, which: Which, cx: &mut Context<Self>) {
         let Some(tab) = self.halves[which].tabs.selected_file() else {
             return;
         };
         let key = tab.key.clone();
-        if matches!(tab.opened, Load::Failed(_)) {
+        if tab.unread() || matches!(tab.opened, Load::Failed(_)) {
             self.open(key.clone(), cx);
         }
         cx.emit(MainViewEvent::Picked(key));
@@ -482,11 +477,18 @@ impl MainView {
     /// Does nothing when the user closed them all or the panel isn't Changes.
     fn show_changes_if_none(&mut self, cx: &mut Context<Self>) {
         let beside_changes = self.rail.read(cx).panel() == Panel::Changes;
-        let none = self.halves.used().tabs.selected().is_none() && !self.emptied;
-        if beside_changes && (none || self.was_on_page) {
-            self.open_page(&Source::Uncommitted, cx);
+        let shows = match self.unpicked {
+            Unpicked::Nothing => self.halves.used().tabs.selected().is_none(),
+            Unpicked::ClosedAll => false,
+            Unpicked::LeftOnPage => true,
+        };
+        if !beside_changes || !shows {
+            return;
+        }
+        self.open_page(&Source::Uncommitted, cx);
+        if self.worktree.state.read(cx).changes().is_some() {
             // Changes made later mustn't take the place of the file that shows.
-            self.was_on_page &= self.worktree.state.read(cx).changes().is_none();
+            self.unpicked = Unpicked::Nothing;
         }
     }
 
@@ -496,8 +498,7 @@ impl MainView {
         item: Entity<T>,
         cx: &mut Context<Self>,
     ) {
-        self.emptied = false;
-        self.was_on_page = false;
+        self.unpicked = Unpicked::Nothing;
         let id = TabId::Item(item.entity_id());
         let which = self.halves.use_half_with(&id);
         let tabs = &mut self.halves[which].tabs;

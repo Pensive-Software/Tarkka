@@ -2,7 +2,7 @@
 //! those open now.
 
 use gpui::{App, Context, Window};
-use model::{FileKey, Load, OpenTabs, Source, TabRow, TabSplit};
+use model::{FileKey, Load, OpenTabs, Source, TabRow, TabSplit, Unpicked};
 
 use super::{
     MainView,
@@ -20,8 +20,7 @@ impl MainView {
         let Some(tabs) = projects.remembered_tabs(&self.worktree.path).cloned() else {
             return;
         };
-        self.emptied = tabs.emptied;
-        self.was_on_page = tabs.on_page;
+        self.unpicked = tabs.unpicked;
         self.halves[Which::First].tabs = reopened(&tabs.first);
         if let Some(split) = &tabs.split {
             let mut second = Half::new(&self.worktree, window, cx);
@@ -131,8 +130,10 @@ impl MainView {
             split => (first, split.filter(|split| !split.second.files.is_empty())),
         };
         OpenTabs {
-            emptied: self.emptied,
-            on_page: self.was_on_page || self.shown_page().is_some(),
+            unpicked: match self.shown_page() {
+                Some(_) => Unpicked::LeftOnPage,
+                None => self.unpicked,
+            },
             first,
             split,
         }

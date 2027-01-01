@@ -64,6 +64,27 @@ async fn the_next_launch_has_each_worktrees_last_tabs(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_worktree_opens_afresh_until_files_are_left_open_or_all_closed(cx: &mut TestAppContext) {
+    let projects = cx.new(|_| Projects::new(Arc::new(FakeGit::default())));
+    let left = |unpicked| OpenTabs {
+        unpicked,
+        ..OpenTabs::default()
+    };
+    projects.update(cx, |projects, cx| {
+        let root = Path::new(ROOT);
+        assert!(projects.opens_afresh(root));
+        for (tabs, afresh) in [
+            (left(Unpicked::LeftOnPage), true),
+            (left(Unpicked::ClosedAll), false),
+            (open("a.rs"), false),
+        ] {
+            projects.remember_tabs(root, tabs.clone(), cx);
+            assert_eq!(projects.opens_afresh(root), afresh, "{tabs:?}");
+        }
+    });
+}
+
+#[gpui::test]
 async fn deleting_a_worktree_forgets_its_tabs(cx: &mut TestAppContext) {
     let recent = Arc::new(FakeRecent::default());
     let (projects, project) = launch(recent.clone(), cx).await;

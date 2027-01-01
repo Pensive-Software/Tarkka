@@ -2,7 +2,7 @@
 //! edits that aren't saved in their files: save them, or throw them away.
 
 use gpui::{AnyElement, App, Context, Entity, Window};
-use model::Document;
+use model::{Document, Unpicked};
 
 use super::{
     MainView,
@@ -61,7 +61,9 @@ impl MainView {
         let shown = self.shown_focus(cx);
         let focused = shown != self.focus_handle && shown.contains_focused(window, cx);
         self.close_tabs(|tab, _| tabs.contains(&tab.id()), cx);
-        self.emptied = self.halves.used().tabs.selected().is_none();
+        if self.halves.used().tabs.selected().is_none() {
+            self.unpicked = Unpicked::ClosedAll;
+        }
         if focused {
             // The focus is placed, so a join's wait for it to be lost is over.
             self.joined = false;

@@ -5,10 +5,10 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use crate::{OpenTabs, RecentBackend, RecentProject, TabRow, TabSplit, WorktreeTabs};
+use crate::{OpenTabs, RecentBackend, RecentProject, TabRow, TabSplit, Unpicked, WorktreeTabs};
 
 /// A check of the recent contract, run on a backend with nothing written to it yet, remembering
-/// projects at two roots. The roots must exist, since a project or worktree that's gone reads as
+/// projects at two roots. The roots must exist, since a project whose root is gone reads as
 /// forgotten.
 pub type Check = fn(&dyn RecentBackend, [&Path; 2]);
 
@@ -56,7 +56,7 @@ fn each_write_replaces_the_tabs(backend: &dyn RecentBackend, roots: [&Path; 2]) 
     let split = WorktreeTabs {
         worktree: roots[0].into(),
         tabs: OpenTabs {
-            on_page: true,
+            unpicked: Unpicked::LeftOnPage,
             first: TabRow {
                 files: vec!["src/main.rs".into(), "README.md".into()],
                 selected: Some(1),
@@ -72,13 +72,12 @@ fn each_write_replaces_the_tabs(backend: &dyn RecentBackend, roots: [&Path; 2]) 
                     preview: None,
                 },
             }),
-            ..OpenTabs::default()
         },
     };
     let emptied = WorktreeTabs {
         worktree: roots[1].into(),
         tabs: OpenTabs {
-            emptied: true,
+            unpicked: Unpicked::ClosedAll,
             ..OpenTabs::default()
         },
     };

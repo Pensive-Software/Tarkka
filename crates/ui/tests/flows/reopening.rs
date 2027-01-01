@@ -5,7 +5,7 @@ use std::path::Path;
 use gpui::TestAppContext;
 use model::{
     GitBackend as _, Trust,
-    fixtures::{TARKKA, TARKKA_ROOT},
+    fixtures::{FailingRead, FakeGit, TARKKA, TARKKA_ROOT},
 };
 
 use crate::driver::{App, Window};
@@ -104,6 +104,15 @@ fn files_gone_between_launches_are_left_out_without_a_notice(cx: &mut TestAppCon
     assert_eq!(window.tab_rows(&files)[0], ["palette.rs", "README.md"]);
     assert!(window.shows_file("README.md"));
     assert_eq!(window.count("toast"), 0);
+}
+
+#[gpui::test]
+fn a_tab_opens_when_its_clicked_though_the_files_cant_be_listed(cx: &mut TestAppContext) {
+    let mut app = App::on_git(FakeGit::failing(FailingRead::Files), cx);
+    app.left_open(TARKKA_ROOT, &[PALETTE, "crates/ui/src/root.rs"]);
+    let mut window = app.open(TARKKA);
+    window.click("tab:palette.rs");
+    assert!(window.shows_file("palette.rs"));
 }
 
 #[gpui::test]

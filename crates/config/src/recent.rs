@@ -106,13 +106,14 @@ impl RecentBackend for RecentFiles {
     }
 
     fn read_tabs(&self) -> Result<Vec<WorktreeTabs>> {
-        let mut file: TabsFile = read_toml(&self.tabs_path())?;
-        file.worktrees.retain(|it| it.worktree.is_dir());
+        let file: TabsFile = read_toml(&self.tabs_path())?;
         Ok(file.worktrees)
     }
 
     fn write_tabs(&self, tabs: &[WorktreeTabs]) -> Result<()> {
-        let worktrees = tabs.to_vec();
+        // TOML has no way to write a path that isn't Unicode, and one would fail the whole file.
+        let written = tabs.iter().filter(|it| it.worktree.to_str().is_some());
+        let worktrees = written.cloned().collect();
         let text = toml::to_string(&TabsFile { worktrees })?;
         replace_file(&self.tabs_path(), &text)
     }

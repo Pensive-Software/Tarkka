@@ -17,15 +17,24 @@ pub struct RecentProject {
 /// The files open in a worktree's main view.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpenTabs {
-    /// Whether the user closed every tab.
     #[serde(default)]
-    pub emptied: bool,
-    /// Whether a page of changes showed in place of the selected file.
-    #[serde(default)]
-    pub on_page: bool,
+    pub unpicked: Unpicked,
     /// The left or top half's, or the only ones.
     pub first: TabRow,
     pub split: Option<TabSplit>,
+}
+
+/// Why the main view shows no file the user picked.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Unpicked {
+    /// There's no reason to, so it shows the selected file if there is one.
+    #[default]
+    Nothing,
+    /// The user closed every tab.
+    ClosedAll,
+    /// A page of changes showed in place of the selected file.
+    LeftOnPage,
 }
 
 /// A row of tabs. Each index is into `files`.
@@ -64,8 +73,7 @@ pub trait RecentBackend: Send + Sync + Debug {
     fn read(&self) -> Result<Vec<RecentProject>>;
     /// Replaces the projects remembered with `projects`, each one's time kept to the second.
     fn write(&self, projects: &[RecentProject]) -> Result<()>;
-    /// The tabs last written, in the order written. Leaves out each worktree that's gone, and reads
-    /// as empty before anything is written.
+    /// The tabs last written, in the order written, and empty before anything is.
     fn read_tabs(&self) -> Result<Vec<WorktreeTabs>>;
     /// Replaces the tabs remembered with `tabs`.
     fn write_tabs(&self, tabs: &[WorktreeTabs]) -> Result<()>;

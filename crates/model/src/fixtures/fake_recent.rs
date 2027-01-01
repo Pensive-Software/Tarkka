@@ -6,7 +6,7 @@ use anyhow::Result;
 
 use crate::{RecentBackend, RecentProject, WorktreeTabs};
 
-/// It has no folders to check, so it never leaves out a project or a worktree that's gone.
+/// It has no folders to check, so it never leaves out a project whose root is gone.
 #[derive(Debug, Default)]
 pub struct FakeRecent {
     projects: Mutex<Vec<RecentProject>>,

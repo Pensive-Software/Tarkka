@@ -5,7 +5,7 @@ use std::path::Path;
 use gpui::{Context, Task};
 
 use super::Projects;
-use crate::{Backend, Failure, OpenTabs, RecentBackend, WorktreeTabs, queue::Queue};
+use crate::{Backend, Failure, OpenTabs, RecentBackend, Unpicked, WorktreeTabs, queue::Queue};
 
 /// How many worktrees' tabs are remembered.
 const KEPT: usize = 100;
@@ -22,11 +22,16 @@ pub(super) struct RememberedTabs {
 }
 
 impl Projects {
-    /// The tabs last open in `worktree`. `None` when none were ever remembered there, unlike after
-    /// the user closed them all.
+    /// The tabs last open in `worktree`, if any were remembered there.
     pub fn remembered_tabs(&self, worktree: &Path) -> Option<&OpenTabs> {
         let mut known = self.tabs.worktrees.iter();
         Some(&known.find(|it| it.worktree == worktree)?.tabs)
+    }
+
+    /// Whether `worktree` has no files to reopen, and not because the user closed them all.
+    pub fn opens_afresh(&self, worktree: &Path) -> bool {
+        self.remembered_tabs(worktree)
+            .is_none_or(|tabs| tabs.first.files.is_empty() && tabs.unpicked != Unpicked::ClosedAll)
     }
 
     /// Remembers `tabs` as those open in `worktree`, in place of any before.

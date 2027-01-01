@@ -139,6 +139,8 @@ pub enum FailingRead {
     Changes,
     /// Both versions of every file.
     Versions,
+    /// The list of every worktree's files.
+    Files,
     /// Every commit that's read by itself.
     Commit,
     /// The paths that several commits change.
@@ -936,6 +938,10 @@ impl GitBackend for FakeGit {
 
     fn files(&self, worktree: &Path, trust: Trust) -> Result<WorktreeFiles> {
         self.note_trust("files", worktree, trust)?;
+        // Without a Git, the changes alone say so, or a mock of that would show the notice twice.
+        if *self.failing.lock().expect("not poisoned") == Some(FailingRead::Files) {
+            self.refuse(FailingRead::Files, worktree, "ls-files")?;
+        }
         self.in_worktree(worktree, |state| {
             let mut files: Vec<_> = state.unignored().into_keys().collect();
             files.sort_by(|a, b| git_order(a).cmp(git_order(b)));

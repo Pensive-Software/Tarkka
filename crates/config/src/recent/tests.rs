@@ -23,16 +23,19 @@ fn a_project_whose_root_is_gone_is_left_out() {
     assert_eq!(files.read().unwrap(), []);
 }
 
+#[cfg(unix)]
 #[test]
-fn the_tabs_of_a_worktree_that_is_gone_are_left_out() {
+fn a_worktree_whose_path_isnt_unicode_doesnt_stop_the_others_tabs_being_kept() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+
     let dir = tempfile::tempdir().unwrap();
     let files = RecentFiles::new(dir.path().into());
-    let tabs = |worktree| WorktreeTabs {
-        worktree,
+    let tabs = |worktree: &OsStr| WorktreeTabs {
+        worktree: worktree.into(),
         tabs: model::OpenTabs::default(),
     };
-    let here = tabs(dir.path().into());
-    let gone = tabs(dir.path().join("gone"));
-    files.write_tabs(&[gone, here.clone()]).unwrap();
-    assert_eq!(files.read_tabs().unwrap(), [here]);
+    let harbor = tabs("harbor".as_ref());
+    let unwritable = tabs(OsStr::from_bytes(b"caf\xe9"));
+    files.write_tabs(&[unwritable, harbor.clone()]).unwrap();
+    assert_eq!(files.read_tabs().unwrap(), [harbor]);
 }
