@@ -126,7 +126,7 @@ impl ChangesPanel {
         let layout = FileLayout::shown_in(self.worktree.scope(), cx);
         let inputs = TimelineInputs {
             changes: changes.clone(),
-            stashed: self.shows_stashed(changes, cx),
+            shows_stashed: self.shows_stashed(changes, cx),
             discarded: state.discarded().cloned().collect(),
             amended: state.amended().cloned(),
             reverted: (state.reverted().filter(|it| !it.conflicted)).map(|it| it.sha.clone()),
@@ -574,7 +574,7 @@ fn timeline_items(changes: &Changes, inputs: &TimelineInputs) -> Vec<Item> {
         items.extend((!found.shas.is_empty()).then_some(Item::End));
         return items;
     }
-    items.extend(inputs.stashed.then_some(Item::Stashed));
+    items.extend(inputs.shows_stashed.then_some(Item::Stashed));
     items.push(Item::Uncommitted);
     if inputs.uncommitted_open {
         let files = &changes.uncommitted;
@@ -758,8 +758,7 @@ impl RowMetrics {
 /// a row looks.
 struct TimelineInputs {
     changes: Arc<Changes>,
-    /// Whether the Stashed row shows.
-    stashed: bool,
+    shows_stashed: bool,
     discarded: Vec<Discarded>,
     amended: Option<Amended>,
     /// The commit whose opposite is staged.
@@ -793,7 +792,7 @@ impl PartialEq for TimelineInputs {
     fn eq(&self, other: &Self) -> bool {
         // Changes are replaced, never changed in place, while anything else holds them.
         Arc::ptr_eq(&self.changes, &other.changes)
-            && self.stashed == other.stashed
+            && self.shows_stashed == other.shows_stashed
             && self.discarded == other.discarded
             && self.amended == other.amended
             && self.reverted == other.reverted

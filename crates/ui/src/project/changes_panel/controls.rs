@@ -72,7 +72,7 @@ impl ChangesPanel {
         let control = self.worktree.finished(finished);
         if let (Some(control), Some(notice)) = (control, &finished.notice) {
             self.show_notice(control, notice.clone(), cx);
-            if matches!(control, Control::Stashed(_)) && notice.severity == Severity::Success {
+            if matches!(control, Control::Stashed(_)) {
                 self.keep_last_stash(cx);
             }
         }

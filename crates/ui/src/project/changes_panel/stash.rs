@@ -109,8 +109,9 @@ impl ChangesPanel {
             || (self.lists_stashed() && self.uses_stash(cx))
     }
 
+    /// Whatever the changes say now, since a read under way may still find that no stash is left.
     pub(super) fn keep_last_stash(&mut self, cx: &mut Context<Self>) {
-        if !self.lists_stashed() || self.has_stash(&self.worktree.changes(cx), cx) {
+        if !self.lists_stashed() {
             return;
         }
         let leaves = cx.spawn(async move |this, cx| {

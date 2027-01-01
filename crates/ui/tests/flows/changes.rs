@@ -123,8 +123,26 @@ fn a_stash_sets_every_file_aside_and_pop_brings_them_back(cx: &mut TestAppContex
     assert_eq!(uncommitted(&app), before);
     assert_eq!(app.changes(TARKKA_ROOT).stashes, []);
     assert!(window.shows("button:Popped"), "the row left without a word");
-    window.wait(Duration::from_secs(3));
+    window.wait(Duration::from_secs(1));
+    assert!(window.shows("button:Popped"));
+    window.wait(Duration::from_secs(2));
     assert!(!window.shows("button:Popped") && !window.shows("button:Pop"));
+}
+
+#[gpui::test]
+fn popping_a_stash_that_was_dropped_elsewhere_says_why_it_failed(cx: &mut TestAppContext) {
+    let mut app = App::new(cx);
+    let mut window = app.open_changes(TARKKA);
+    window.click("Stash");
+    window.click("menu-item:Stash changes");
+    let stash = app.changes(TARKKA_ROOT).stashes[0].sha.clone();
+    let root = Path::new(TARKKA_ROOT);
+    app.outside_tarkka(|git| git.drop_stash(root, Trust::Trusted, &stash).unwrap());
+
+    window.click("button:Pop");
+    assert!(window.shows("notice-tooltip:Couldn't pop stash"));
+    window.wait(Duration::from_secs(3));
+    assert!(!window.shows("Stashed(Pop)"));
 }
 
 #[gpui::test]
