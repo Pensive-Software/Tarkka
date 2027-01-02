@@ -4,7 +4,7 @@ use std::{path::Path, sync::Arc};
 
 use gpui::TestAppContext;
 use model::{
-    GitBackend as _, Trust,
+    GitBackend as _, Loss, Trust,
     fixtures::{FailingRead, FakeForge, FakeGit, FakeRecent, TARKKA, TARKKA_ROOT},
 };
 
@@ -275,6 +275,37 @@ fn the_changes_dont_come_back_once_there_are_none(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_changes_wait_to_be_read_behind_another_tab(cx: &mut TestAppContext) {
+    let recent = Arc::new(FakeRecent::default());
+    let mut window = App::new(cx).remembering_in(&recent).open_changes(TARKKA);
+    window.click(&format!("commit:{COMMIT}"));
+
+    let mut app = App::new(cx).remembering_in(&recent);
+    let mut window = app.open(TARKKA);
+    assert!(window.shows("tab:Uncommitted"));
+    assert!(!app.has_open(TARKKA_ROOT, PALETTE));
+    window.click("tab:Uncommitted");
+    assert!(window.shows_page_at("palette.rs"));
+}
+
+#[gpui::test]
+fn changes_that_cant_be_read_keep_their_tab_and_can_be_tried_again(cx: &mut TestAppContext) {
+    let recent = Arc::new(FakeRecent::default());
+    (App::new(cx).remembering_in(&recent)).open_changes(TARKKA);
+
+    let git = FakeGit::failing(FailingRead::Changes);
+    let mut app = App::on_git(git, cx).remembering_in(&recent);
+    let mut window = app.open(TARKKA);
+    // The Changes panel has a button to try again too.
+    window.click("rail:Files");
+    window.click("icon-button:Try again");
+    assert!(window.shows("tab-shown:Uncommitted"));
+    app.outside_tarkka(|git| git.fail(None));
+    window.click("icon-button:Try again");
+    assert!(window.shows("reading-file:palette.rs"));
+}
+
+#[gpui::test]
 fn pull_requests_come_back_when_they_showed(cx: &mut TestAppContext) {
     let mut app = App::new(cx).with_forge(Arc::new(FakeForge::default()));
     let mut window = app.open(TARKKA);
@@ -293,5 +324,24 @@ fn a_project_comes_back_at_the_worktree_it_was_left_on(cx: &mut TestAppContext) 
     assert!(window.shows(&format!("branch:{branch}")));
 
     window.pick_in_palette("worktree:feat/command-palette");
+    assert!(window.shows("branch:feat/command-palette"));
+}
+
+#[gpui::test]
+fn a_project_left_on_a_worktree_deleted_since_comes_back_at_its_main_one(cx: &mut TestAppContext) {
+    let branch = "feat/palette-scopes";
+    let mut app = App::new(cx).remembering_in(&Arc::new(FakeRecent::default()));
+    let mut window = app.open(TARKKA);
+    window.pick_in_palette(&format!("worktree:{branch}"));
+    leave_and_return(&mut window, || {
+        app.outside_tarkka(|git| {
+            let root = Path::new(TARKKA_ROOT);
+            let repository = git.repository(root, Trust::Trusted).unwrap();
+            let mut worktrees = repository.worktrees.iter();
+            let left = worktrees.find(|it| it.head.name() == branch).unwrap();
+            git.remove_worktree(root, Trust::Trusted, &left.path, Loss::Accept)
+                .unwrap();
+        })
+    });
     assert!(window.shows("branch:feat/command-palette"));
 }

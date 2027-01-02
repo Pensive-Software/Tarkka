@@ -73,10 +73,10 @@ impl MainView {
         {
             self.open(tab.key.clone(), cx);
         }
-        // Reading the changes reads the page of uncommitted ones.
         let page = (self.halves[which].tabs.selected()).and_then(Tab::item_view::<ReadingView>);
         if let Some(page) = page.filter(|page| page.read(cx).is_untold())
-            && let Some(source @ Source::Commit(_)) = page.read(cx).source()
+            && let Some(source) = page.read(cx).source()
+            && (source != Source::Uncommitted || !self.worktree.changes(cx).uncommitted.is_empty())
         {
             self.read_page(&source, &page, cx);
         }

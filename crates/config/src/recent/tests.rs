@@ -74,3 +74,26 @@ fn tabs_from_before_an_update_are_read() {
     let worktree = "harbor".into();
     assert_eq!(read, [WorktreeTabs { worktree, tabs }]);
 }
+
+#[test]
+fn a_worktree_whose_tabs_cant_be_read_doesnt_lose_the_others() {
+    let dir = tempfile::tempdir().unwrap();
+    let files = RecentFiles::new(dir.path().into());
+    let harbor = WorktreeTabs {
+        worktree: "harbor".into(),
+        tabs: OpenTabs::default(),
+    };
+    files.write_tabs(std::slice::from_ref(&harbor)).unwrap();
+    let path = dir.path().join("tabs.toml");
+    let newer = r#"
+        [[worktree]]
+        worktree = "tarkka"
+
+        [worktree.tabs.first]
+        files = [{ terminal = "zsh" }]
+        pages = []
+    "#;
+    let text = fs::read_to_string(&path).unwrap() + newer;
+    fs::write(&path, text).unwrap();
+    assert_eq!(files.read_tabs().unwrap(), [harbor]);
+}
