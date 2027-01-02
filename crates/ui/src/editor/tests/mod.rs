@@ -1,4 +1,5 @@
 mod blame;
+mod caret;
 mod conflicts;
 mod definition;
 mod editing;

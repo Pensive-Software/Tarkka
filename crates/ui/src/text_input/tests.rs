@@ -195,3 +195,17 @@ fn an_area_scrolls_to_its_cursor(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("up up up up");
     assert_eq!(scrolled(cx), Pixels::ZERO);
 }
+
+#[gpui::test]
+fn the_cursor_glides_after_what_is_typed(cx: &mut TestAppContext) {
+    let (input, cx) = input_window(cx);
+    let gliding = |cx: &mut VisualTestContext| {
+        input.read_with(cx, |input, cx| input.caret.gliding(cx).is_some())
+    };
+    cx.run_until_parked();
+    assert!(!gliding(cx));
+    cx.simulate_input("a");
+    assert!(gliding(cx));
+    crate::test_support::run_frames(cx, std::time::Duration::from_millis(100));
+    assert!(!gliding(cx));
+}

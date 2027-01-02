@@ -9,13 +9,14 @@ use gpui::{
     ShapedLine, Style, TextAlign, TextStyle, WeakEntity, Window, fill, point, prelude::*, relative,
     size,
 };
-use theme::{ActiveTheme, CARET, Dp, dp};
+use theme::{ActiveTheme, Dp, dp};
 
 use super::{
     Editor,
     display_line::DisplayLine,
     wrap::{WrapIndent, WrappedLine, row_count, stops},
 };
+use crate::text_editing::SelectedRows;
 
 const NEWLINE_WIDTH: Dp = dp(6.);
 /// How close to the edge the cursor may get before the text scrolls sideways.
@@ -25,6 +26,10 @@ const SCROLL_MARGIN: Dp = dp(24.);
 pub(super) struct LineLayout {
     pub line: usize,
     pub bounds: Bounds<Pixels>,
+    /// The part of the window its text shows in.
+    pub visible: Bounds<Pixels>,
+    /// The cursor's offset and window position, when it's on this line and the editor has focus.
+    pub cursor: Option<(usize, Point<Pixels>)>,
     wrapped: WrappedLine,
     line_height: Pixels,
 }
@@ -139,6 +144,7 @@ pub(super) struct LineInteraction {
     /// Set to scroll sideways so the cursor shows.
     pub autoscroll: Option<WeakEntity<Editor>>,
     pub layouts: Layouts,
+    pub selected_rows: Rc<RefCell<SelectedRows>>,
 }
 
 /// A line shaped on one unbroken row, before it's broken into rows to fit its bounds.
@@ -148,9 +154,15 @@ pub(super) struct Shaped {
     space: Pixels,
 }
 
+/// A line broken into rows, and which of the editor's selected rows are its own.
+pub(super) struct Placed {
+    wrapped: WrappedLine,
+    selected: Range<usize>,
+}
+
 impl Element for LineElement {
     type RequestLayoutState = Shaped;
-    type PrepaintState = Option<WrappedLine>;
+    type PrepaintState = Option<Placed>;
 
     fn id(&self) -> Option<ElementId> {
         None
@@ -209,16 +221,18 @@ impl Element for LineElement {
         _inspector_id: Option<&gpui::InspectorElementId>,
         bounds: Bounds<Pixels>,
         shaped: &mut Self::RequestLayoutState,
-        _window: &mut Window,
+        window: &mut Window,
         _cx: &mut App,
     ) -> Self::PrepaintState {
-        Some(WrappedLine::new(
+        let wrapped = WrappedLine::new(
             self.display.clone(),
             shaped.shaped.clone(),
             shaped.stops.clone(),
             self.wrap.map(|indent| (indent, bounds.size.width)),
             shaped.space,
-        ))
+        );
+        let selected = self.place_selection(&wrapped, bounds, window);
+        Some(Placed { wrapped, selected })
     }
 
     fn paint(
@@ -227,54 +241,32 @@ impl Element for LineElement {
         _inspector_id: Option<&gpui::InspectorElementId>,
         bounds: Bounds<Pixels>,
         _request_layout: &mut Self::RequestLayoutState,
-        wrapped: &mut Self::PrepaintState,
+        placed: &mut Self::PrepaintState,
         window: &mut Window,
         cx: &mut App,
     ) {
-        let Some(wrapped) = wrapped.take() else {
+        let Some(Placed { wrapped, selected }) = placed.take() else {
             return;
         };
-        let colors = &cx.theme().colors;
-        let (selected_color, cursor_color) = (colors.selection, colors.text_strong);
         let line_height = window.line_height();
-        // Where `x` on `row` is in the window, from the line's left edge.
-        let at = |row: usize, x: Pixels| {
-            point(
-                bounds.left() + x - self.scroll_x,
-                bounds.top() + line_height * row as f32,
-            )
-        };
-        let display_range = |bytes: &Range<usize>| {
-            self.display.display_offset(bytes.start)..self.display.display_offset(bytes.end)
-        };
-        let paint_spans = |bytes: Range<usize>, color: Hsla, window: &mut Window| {
-            for (row, span) in wrapped.spans(bytes) {
+        let at = |row, x| self.place(row, x, bounds, line_height);
+        for (bytes, color) in &self.fills {
+            for (row, span) in wrapped.spans(self.display_range(bytes)) {
                 window.paint_quad(fill(
                     Bounds::from_corners(
                         at(row, wrapped.x_on(row, span.start)),
                         at(row + 1, wrapped.x_on(row, span.end)),
                     ),
-                    color,
+                    *color,
                 ));
             }
-        };
-        for (bytes, color) in &self.fills {
-            paint_spans(display_range(bytes), *color, window);
         }
-        if let Some((selected, past_end)) = self
-            .interaction
-            .as_ref()
-            .and_then(|line| line.selection.as_ref())
-        {
-            paint_spans(display_range(selected), selected_color, window);
-            if *past_end {
-                let last = wrapped.rows.count() - 1;
-                let end = at(last, wrapped.x_on(last, self.display.text.len()));
-                let newline = NEWLINE_WIDTH.to_pixels(window.rem_size());
-                window.paint_quad(fill(
-                    Bounds::new(end, size(newline, line_height)),
-                    selected_color,
-                ));
+        if let Some(line) = &self.interaction {
+            let radius = cx.density().radius_sm.to_pixels(window.rem_size());
+            let color = cx.theme().colors.selection;
+            let rows = line.selected_rows.borrow();
+            for index in selected {
+                rows.paint(index, radius, color, window);
             }
         }
         let mut pieces = wrapped.shaped.cursor();
@@ -295,21 +287,21 @@ impl Element for LineElement {
         let Some(line) = &self.interaction else {
             return;
         };
-        if let Some(cursor) = line.cursor {
+        let cursor = line.cursor.map(|cursor| {
             let (row, x) = wrapped.position(cursor);
-            let cursor_at = at(row, x);
-            window.paint_quad(fill(
-                Bounds::new(cursor_at, size(CARET, line_height)),
-                cursor_color,
-            ));
-            // A wrapped line never reaches past the edge, so it never scrolls sideways.
-            if let Some(editor) = line.autoscroll.as_ref().filter(|_| self.wrap.is_none()) {
-                self.scroll_to_show(editor, cursor_at.x, bounds, window, cx);
-            }
+            (cursor, at(row, x))
+        });
+        // A wrapped line never reaches past the edge, so it never scrolls sideways.
+        if let Some((_, cursor)) = cursor
+            && let Some(editor) = line.autoscroll.as_ref().filter(|_| self.wrap.is_none())
+        {
+            self.scroll_to_show(editor, cursor.x, bounds, window, cx);
         }
         line.layouts.borrow_mut().push(LineLayout {
             line: line.line,
             bounds,
+            visible: window.content_mask().bounds,
+            cursor,
             wrapped,
             line_height,
         });
@@ -317,6 +309,61 @@ impl Element for LineElement {
 }
 
 impl LineElement {
+    /// Where `x` on `row` is in the window, from the left edge of a line at `bounds`.
+    fn place(
+        &self,
+        row: usize,
+        x: Pixels,
+        bounds: Bounds<Pixels>,
+        line_height: Pixels,
+    ) -> Point<Pixels> {
+        point(
+            bounds.left() + x - self.scroll_x,
+            bounds.top() + line_height * row as f32,
+        )
+    }
+
+    /// Document bytes as display bytes.
+    fn display_range(&self, bytes: &Range<usize>) -> Range<usize> {
+        self.display.display_offset(bytes.start)..self.display.display_offset(bytes.end)
+    }
+
+    /// Adds the line's selected rows to the editor's, and returns which ones they are.
+    fn place_selection(
+        &self,
+        wrapped: &WrappedLine,
+        bounds: Bounds<Pixels>,
+        window: &Window,
+    ) -> Range<usize> {
+        let Some(line) = &self.interaction else {
+            return 0..0;
+        };
+        let mut rows = line.selected_rows.borrow_mut();
+        let first = rows.len();
+        if let Some((selected, past_end)) = &line.selection {
+            let end = wrapped.len();
+            let last = wrapped.rows.count() - 1;
+            let newline = match past_end {
+                true => NEWLINE_WIDTH.to_pixels(window.rem_size()),
+                false => Pixels::ZERO,
+            };
+            let mut spans: Vec<_> = wrapped.spans(self.display_range(selected)).collect();
+            // The line break shows even with no text selected before it.
+            if *past_end && spans.last().is_none_or(|(row, _)| *row != last) {
+                spans.push((last, end..end));
+            }
+            let line_height = window.line_height();
+            let at = |row, x| self.place(row, x, bounds, line_height);
+            for (row, span) in spans {
+                let past = if row == last { newline } else { Pixels::ZERO };
+                let (from, to) = (wrapped.x_on(row, span.start), wrapped.x_on(row, span.end));
+                let row = Bounds::from_corners(at(row, from), at(row + 1, to + past));
+                rows.push(row, window);
+            }
+        }
+        first..rows.len()
+    }
+
     /// Scrolls from the next frame, since a change made while painting doesn't draw another.
     fn scroll_to_show(
         &self,
