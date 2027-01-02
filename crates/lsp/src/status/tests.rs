@@ -35,3 +35,13 @@ fn nothing_in_a_message_ends_its_quote_and_a_long_one_is_cut() {
     let description = long.description.unwrap();
     assert!(description.len() < DESCRIPTION + 20 && description.ends_with("…\n```"));
 }
+
+#[test]
+fn progress_cargo_drew_over_is_left_out() {
+    let failed = "Failed to load workspaces.\r\n Downloading 2 crates  \r Downloading 1 crate  \r\
+                  error: no such crate\r\n  caused by: a typo";
+    let item = item_for("error", failed).unwrap();
+    assert_eq!(item.label, "Failed to load workspaces");
+    let quoted = "```\nerror: no such crate\n  caused by: a typo\n```";
+    assert_eq!(item.description.as_deref(), Some(quoted));
+}

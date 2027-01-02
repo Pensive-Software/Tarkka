@@ -11,7 +11,9 @@
 mod cargo_config;
 #[cfg(any(windows, test))]
 mod cargo_members;
+mod cargo_progress;
 mod install;
+mod outside;
 mod packages;
 mod policy;
 mod protocol;
@@ -497,6 +499,7 @@ fn run(
         Server {
             process: Some(child),
             lockfile: launch.lockfile,
+            cargo: launch.cargo,
             // Each import of a package it can't find would be one.
             hides_problems: !packages.all_found,
         },

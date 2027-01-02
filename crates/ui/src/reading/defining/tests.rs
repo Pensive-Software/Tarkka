@@ -1,7 +1,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use gpui::{MouseButton, TestAppContext};
-use model::Source;
+use model::{Source, fixtures::reading::UNCHANGED};
 
 use super::*;
 use crate::reading::{
@@ -106,4 +106,30 @@ fn a_definition_in_a_fold_opens_it_and_one_in_another_file_is_asked_for(cx: &mut
     };
     assert!(!goes(&before, cx), "it's another version of the file");
     assert!(asked.borrow().is_empty());
+}
+
+#[gpui::test]
+fn a_ctrl_click_on_a_name_another_file_defines_asks_for_that_file(cx: &mut TestAppContext) {
+    let (view, document, cx) = page(cx);
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let hears = asked.clone();
+    let _asking = cx.update(|_, cx| {
+        cx.subscribe(&view, move |_, event: &ReadingEvent, _| {
+            if let ReadingEvent::OpenDefinition(key, offset) = event {
+                hears.borrow_mut().push((key.clone(), *offset));
+            }
+        })
+    });
+    let name = place(&view, &document, "Platform) {", cx);
+    let held = cx.update(|_, cx| Modifiers::secondary_key(cx));
+    cx.simulate_mouse_move(name, None, held);
+    cx.simulate_click(name, held);
+    cx.run_until_parked();
+    let (path, text) = UNCHANGED;
+    let source = view.read_with(cx, |view, _| view.source().unwrap());
+    let key = FileKey {
+        source,
+        path: path.into(),
+    };
+    assert_eq!(*asked.borrow(), [(key, text.find("Platform {").unwrap())]);
 }

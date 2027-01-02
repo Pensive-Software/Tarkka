@@ -13,8 +13,8 @@ use text::TextSnapshot;
 use super::*;
 use crate::OptionValue;
 use crate::{
-    FileEvent, FileKey, ItemTone, ItemsSender, ProgressSender, PullRequestCommits, SessionFile,
-    SetupProgress, Source, Starting,
+    DefinedIn, Definition, FileEvent, FileKey, ItemTone, ItemsSender, ProgressSender,
+    PullRequestCommits, SessionFile, SetupProgress, Source, Starting,
     fixtures::{
         self, FAKE_JAVA_SERVERS, FAKE_SERVER, FakeGit, FakeLanguageServers, LANGUAGE_SAMPLE,
         SYNTAX_SAMPLE, TARKKA, TARKKA_ROOT,
@@ -740,6 +740,40 @@ async fn what_a_pull_requests_file_uses_is_defined_in_the_pull_request(cx: &mut 
         .expect("it's where it's declared");
     assert_eq!(offset, name);
     document.read_with(cx, |it, _| assert_eq!(*it.key(), key));
+}
+
+#[gpui::test]
+async fn a_file_a_pull_requests_server_supplies_keeps_that_server(cx: &mut TestAppContext) {
+    let (servers, git) = (Arc::new(Recording::default()), Arc::new(FakeGit::default()));
+    let (projects, documents) = with_pull_request(&servers, &git, cx).await;
+    let started = || std::mem::take(&mut *servers.1.lock().unwrap()).len();
+    assert_eq!(started(), 1);
+    let asked = documents[0].read_with(cx, |it, _| it.key().source.clone());
+    let definition = Definition {
+        file: DefinedIn::Supplied(fixtures::supplied_object()),
+        offset: 0,
+    };
+    let key = definition.key(FAKE_SERVER.into(), &asked);
+    let opening = projects.update(cx, |projects, cx| {
+        projects.open_document(TARKKA_ROOT.into(), key, cx)
+    });
+    let library = opening.await.document().unwrap().clone();
+    cx.update(|_| drop(documents));
+    library.read_with(cx, |it, _| {
+        assert_eq!(it.language_server(), Some(FAKE_SERVER));
+        // What it uses can be in the pull request again.
+        let back = Definition::at("lib.rs", 0).key(FAKE_SERVER.into(), &it.key().source);
+        assert_eq!(back.source, asked);
+    });
+    assert_eq!(started(), 0, "the worktree's was asked for it");
+    let running = |cx: &mut TestAppContext| {
+        projects.read_with(cx, |it, _| {
+            it.language_servers.as_ref().unwrap().sessions.len()
+        })
+    };
+    assert_eq!(running(cx), 1);
+    cx.update(|_| drop(library));
+    assert_eq!(running(cx), 0);
 }
 
 /// Servers a test adds, replaces and removes while Tarkka runs.

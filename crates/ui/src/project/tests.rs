@@ -330,3 +330,49 @@ async fn pull_requests_arent_found_by_commits_from_before_a_failed_read(cx: &mut
     pull.outside(commit).await;
     assert!(!pull.is_nearby());
 }
+
+/// Stays inline, as the other one that goes to a definition does.
+#[gpui::test]
+async fn a_definition_a_pull_request_doesnt_change_opens_from_its_page(cx: &mut TestAppContext) {
+    allow_whole_window();
+    let (view, projects, git, cx) = project_window(cx).await;
+    projects.update(cx, |projects, cx| {
+        projects.set_language_servers(Arc::new(fixtures::FakeLanguageServers), cx)
+    });
+    let page = view.update_in(cx, |view, window, cx| {
+        let list = PullRequestList::read_whole(pull_requests::busy(), fixtures::as_of());
+        let list = cx.new(|_| list);
+        let finder = cx.new(|cx| Finder::new(list, None, cx));
+        view.make_pull_requests(finder, cx);
+        view.rail
+            .update(cx, |rail, cx| rail.show(Panel::PullRequests, cx));
+        let (pull, _, forge) = fixtures::reading::unfinished_on_forge(&git, cx);
+        let projects = view.worktree.projects.clone();
+        let page = cx.new(|cx| {
+            let sign_in = cx.new(|_| crate::sign_in::SignIn::unanswered());
+            ReadingView::pull_request(pull, forge, TARKKA_ROOT.into(), projects, sign_in, cx)
+        });
+        view.show_pull_request(page.clone(), window, cx);
+        page
+    });
+    cx.run_until_parked();
+    let source = page.read_with(cx, |page, _| page.source().unwrap());
+    let key = FileKey {
+        source,
+        path: fixtures::reading::UNCHANGED.0.into(),
+    };
+    page.update(cx, |_, cx| {
+        cx.emit(ReadingEvent::OpenDefinition(key.clone(), 3))
+    });
+    cx.run_until_parked();
+    let main_view = view.read_with(cx, |view, cx| {
+        assert_eq!(view.panel(cx), Panel::Changes);
+        view.main_view.clone()
+    });
+    main_view.read_with(cx, |main_view, cx| {
+        assert_eq!(main_view.selected(), Some(&key));
+        let editor = main_view.editor().read(cx);
+        assert_eq!(editor.document().unwrap().read(cx).key(), &key);
+        assert_eq!(editor.selection().cursor(), 3);
+    });
+}

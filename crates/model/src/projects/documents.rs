@@ -308,8 +308,9 @@ impl Projects {
         paths: Vec<PathBuf>,
         cx: &mut Context<Self>,
     ) -> Task<Vec<Result<FileVersions>>> {
-        if let Source::Supplied { server, file } = source {
-            let text = self.supplied_text(worktree, server, file);
+        if let Source::Supplied { server, file, .. } = source {
+            let commit = source.analyzed_in().commit();
+            let text = self.supplied_text(worktree, commit, server, file);
             let (title, name) = (couldnt_open(&paths), paths[0].clone());
             return cx.spawn(async move |_, cx| {
                 let text = text.await;

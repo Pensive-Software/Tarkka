@@ -228,13 +228,10 @@ impl Document {
         }
     }
 
-    /// The newest commit of the pull request it's a file of, whose files its server analyzes in
-    /// place of the worktree's.
+    /// The newest commit of the pull request it's a file of, or was found from, whose files its
+    /// server analyzes in place of the worktree's.
     pub(crate) fn pull_request_commit(&self) -> Option<&SharedString> {
-        match &self.key.source {
-            Source::Between { to, .. } => Some(to),
-            Source::Uncommitted | Source::Commit(_) | Source::Supplied { .. } => None,
-        }
+        self.key.source.analyzed_in().commit()
     }
 
     /// Follows its project's choice of server for each language, by canonical language ID,

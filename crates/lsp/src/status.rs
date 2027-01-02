@@ -17,7 +17,8 @@ pub(crate) fn item(params: &Value) -> Option<ServerItem> {
         Some("warning") => (ItemTone::Warning, "Workspace problem"),
         _ => return None,
     };
-    let message = params["message"].as_str().unwrap_or_default().trim();
+    let message = drawn(params["message"].as_str().unwrap_or_default());
+    let message = message.trim();
     let (first, rest) = message.split_once('\n').unwrap_or((message, ""));
     let first = first.trim_end().trim_end_matches(['.', ':']);
     // The rest reads on from a first line that's no label.
@@ -36,6 +37,16 @@ pub(crate) fn item(params: &Value) -> Option<ServerItem> {
             label: "Try again".into(),
         }],
     })
+}
+
+/// `text` as a terminal would leave it, with each line only what was drawn over it last. What Cargo
+/// prints has its progress in it, as [`crate::cargo_progress`] asks for that.
+fn drawn(text: &str) -> String {
+    let last = |line: &str| {
+        let line = line.trim_end_matches('\r');
+        line.rsplit('\r').next().unwrap_or_default().to_owned()
+    };
+    text.split('\n').map(last).collect::<Vec<_>>().join("\n")
 }
 
 /// `text` as Markdown that shows it as it is, since what's in it, such as a compiler's output, can

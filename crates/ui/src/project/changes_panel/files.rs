@@ -240,7 +240,14 @@ fn element_name(key: &FileKey) -> String {
         Source::Uncommitted => format!("uncommitted-{path}"),
         Source::Commit(sha) => format!("{sha}-{path}"),
         Source::Between { from, to } => format!("{from}-{to}-{path}"),
-        Source::Supplied { server, file } => format!("{server}-{}", file.id),
+        Source::Supplied {
+            server,
+            file,
+            used_in,
+        } => {
+            let commit = used_in.commit().map_or("", |sha| sha.as_ref());
+            format!("{server}-{commit}-{}", file.id)
+        }
     }
 }
 

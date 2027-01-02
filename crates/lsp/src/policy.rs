@@ -1,7 +1,8 @@
 //! How each server runs, and what it may reach when that's in a sandbox.
 //!
 //! A server starts only in a trusted repository. In one of its worktrees it runs as it would from
-//! the user's editor, with their environment, Cargo home and target folder.
+//! the user's editor, with their environment, Cargo home and target folder. Its Cargo is only told
+//! to show its progress, as [`crate::cargo_progress`] says.
 //!
 //! A pull request can change the repository's build scripts, proc macros, `rust-toolchain.toml` or
 //! `.cargo/config.toml`, and rust-analyzer runs those. So unless the user trusts everyone who can
@@ -46,6 +47,7 @@ use sandbox::{
 
 use crate::{
     cargo_config,
+    cargo_progress::{self, CargoProgress},
     servers::{ServerCommand, ServerKind},
 };
 
@@ -54,14 +56,18 @@ use crate::{
 const REPOSITORIES: &str = "repositories";
 /// Holds a target folder for each checkout there.
 const TARGETS: &str = "targets";
+const LOCKFILE: &str = "Cargo.lock";
 
 /// Changes to a sandboxed program's environment: a value to set, or `None` to remove.
 type Env = Vec<(String, Option<OsString>)>;
 
-/// A server's command, and the copy of the worktree's lockfile it reads, if it has one.
+/// A server's command, and what Tarkka keeps for it while it runs.
 pub(crate) struct Launch {
     pub(crate) command: Command,
+    /// The copy of the worktree's lockfile it reads, if it has one.
     pub(crate) lockfile: Option<Lockfile>,
+    /// Tells how far along the Cargo it runs is, for rust-analyzer.
+    pub(crate) cargo: Option<CargoProgress>,
 }
 
 /// How to start `kind` for `workspace` from `command`. `folder` is where servers are installed,
@@ -90,9 +96,18 @@ pub(crate) fn launch(
         clean_later(Some([repository, worktree.to_path_buf()]));
         let mut unconfined = Command::unconfined(&command.program);
         unconfined.args(&command.args).current_dir(worktree);
+        let mut cargo = None;
+        if kind == ServerKind::RustAnalyzer {
+            for (key, value) in cargo_progress::ENV {
+                unconfined.env(key, value);
+            }
+            cargo = user_folder("CARGO_HOME", ".cargo")
+                .map(|home| CargoProgress::new(worktree.join(LOCKFILE), home));
+        }
         return Ok(Launch {
             command: unconfined,
             lockfile: None,
+            cargo,
         });
     }
     let shared = record(&own.join(REPOSITORIES), &repository)?;
@@ -110,10 +125,11 @@ pub(crate) fn launch(
         listen: false,
     };
     let mut env = Env::new();
-    let mut lockfile = None;
+    let (mut lockfile, mut cargo) = (None, None);
     let mut hidden = Vec::new();
     if kind == ServerKind::RustAnalyzer {
-        lockfile = Some(rust(worktree, &own, &shared, &mut policy, &mut env)?);
+        let (copy, progress) = rust(worktree, &own, &shared, &mut policy, &mut env)?;
+        (lockfile, cargo) = (Some(copy), Some(progress));
         hidden = cargo_settings(worktree, &mut policy)?;
         #[cfg(windows)]
         {
@@ -138,6 +154,7 @@ pub(crate) fn launch(
     Ok(Launch {
         command: sandboxed,
         lockfile,
+        cargo,
     })
 }
 
@@ -150,34 +167,27 @@ pub(crate) fn sandbox_name(kind: ServerKind, repository: &Path) -> String {
 
 /// Lets rust-analyzer, with its folders in `own`, and those for the repository in `shared`, run
 /// Cargo for `worktree`: rustup's toolchains, and a Cargo home, target folder and lockfile of its
-/// own. Gives the copy of the lockfile.
+/// own. Gives the copy of the lockfile, and what tells how far along Cargo is.
 fn rust(
     worktree: &Path,
     own: &Path,
     shared: &Path,
     policy: &mut Policy,
     env: &mut Env,
-) -> Result<Lockfile> {
-    let user_home = env::home_dir();
-    let from_env = |key: &str, default: &str| {
-        env::var_os(key)
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-            .or_else(|| user_home.as_ref().map(|home| home.join(default)))
-    };
+) -> Result<(Lockfile, CargoProgress)> {
     // Not every repository's, so what one pull request's build script plants there, such as a
     // `rustc-wrapper` in its `config.toml`, can't reach another repository.
     let home = shared.join("cargo-home");
     own_folder(&home)?;
     // rustup's proxies, so `cargo` and `rustc` follow the worktree's `rust-toolchain.toml`.
-    if let Some(bin) = from_env("CARGO_HOME", ".cargo")
+    if let Some(bin) = user_folder("CARGO_HOME", ".cargo")
         .map(|cargo| cargo.join("bin"))
         .filter(|bin| bin.is_dir())
     {
         link_folder(&home.join("bin"), &bin)?;
         policy.read.push(bin);
     }
-    if let Some(rustup) = from_env("RUSTUP_HOME", ".rustup") {
+    if let Some(rustup) = user_folder("RUSTUP_HOME", ".rustup") {
         policy.read.push(rustup.clone());
         env.push(("RUSTUP_HOME".into(), Some(rustup.into())));
     }
@@ -185,7 +195,7 @@ fn rust(
     let target = record(&targets, worktree)?;
     let lockfile = Lockfile::new(
         worktree,
-        target.join("Cargo.lock"),
+        target.join(LOCKFILE),
         targets.join(format!("{}.lock", path_key(worktree))),
     )?;
     env.push(("CARGO_HOME".into(), Some(home.clone().into())));
@@ -206,9 +216,21 @@ fn rust(
     ] {
         env.push((wrapper.into(), None));
     }
+    for (key, value) in cargo_progress::ENV {
+        env.push((key.into(), Some(value.into())));
+    }
+    let progress = CargoProgress::new(lockfile.copy.clone(), home.clone());
     policy.write.extend([home, target]);
     policy.network = true;
-    Ok(lockfile)
+    Ok((lockfile, progress))
+}
+
+/// The user's folder that the variable `key` names, or else the one called `default` in their home.
+fn user_folder(key: &str, default: &str) -> Option<PathBuf> {
+    env::var_os(key)
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or_else(|| Some(env::home_dir()?.join(default)))
 }
 
 /// Lets rust-analyzer read the Cargo settings above `worktree`, such as the user's own
@@ -281,7 +303,7 @@ impl Lockfile {
                 .with_context(|| format!("Couldn't make {}", folder.display()))?;
         }
         let lockfile = Self {
-            source: worktree.join("Cargo.lock"),
+            source: worktree.join(LOCKFILE),
             copy,
             staging,
             copied: Mutex::new(None),

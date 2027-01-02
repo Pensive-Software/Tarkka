@@ -105,6 +105,12 @@ pub fn tell_office(hold: &Hold) {
 "#,
 );
 
+/// A file, and its text, that the pull request with [`UNFINISHED`] in it uses and doesn't change.
+pub const UNCHANGED: (&str, &str) = (
+    "crates/ferry/src/screens.rs",
+    "/// The screen on a platform.\npub struct Platform {\n    pub name: String,\n}\n",
+);
+
 /// A pull request that changes what [`everyday`] does, with its threads, and the repository it's
 /// open in, whose remote in `git` has it.
 pub fn everyday_pull_request(git: &FakeGit, cx: &mut App) -> (PullRequest, ForgeRepository) {
@@ -160,7 +166,11 @@ pub fn unfinished_on_forge(
     cx: &mut App,
 ) -> (PullRequestSummary, Arc<FakeForge>, Entity<LivePullRequest>) {
     let (mut full, repository) = everyday_pull_request(git, cx);
-    let (base, mut head) = everyday_trees();
+    let (mut base, mut head) = everyday_trees();
+    let (unchanged, text) = UNCHANGED;
+    for tree in [&mut base, &mut head] {
+        tree.insert(unchanged.into(), Version::Text(text.into()));
+    }
     let (path, text) = UNFINISHED;
     head.insert(path.into(), Version::Text(text.into()));
     full.pull.head_commit = "d".repeat(40);

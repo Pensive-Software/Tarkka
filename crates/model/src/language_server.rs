@@ -649,13 +649,12 @@ impl Definition {
     pub(crate) fn key(self, server: SharedString, asked: &Source) -> FileKey {
         match self.file {
             DefinedIn::Worktree(path) => FileKey {
-                source: match asked {
-                    Source::Between { .. } => asked.clone(),
-                    _ => Source::Uncommitted,
-                },
+                source: asked.analyzed_in().clone(),
                 path,
             },
-            DefinedIn::Supplied(file) => FileKey::supplied(server, file),
+            DefinedIn::Supplied(file) => {
+                FileKey::supplied(server, file, asked.analyzed_in().clone())
+            }
         }
     }
 }

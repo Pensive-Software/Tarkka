@@ -33,7 +33,8 @@ use crate::{
     DefinedIn, Definition, Diagnostic, DiagnosticSeverity, FileEvent, FixtureGap, Hover, InlayHint,
     InlayHintKind, ItemsSender, LanguageGroup, LanguageServerBackend, LanguageSession, OptionKind,
     ProgressSender, Reply, ServerOption, ServerOptions, ServerProvider, SessionFile, Stamped,
-    Started, Starting, SuppliedFile, TokenRole, TokenSpan, Workspace, items_channel,
+    Started, Starting, SuppliedFile, TokenRole, TokenSpan, Workspace, fixtures::reading::UNCHANGED,
+    items_channel,
 };
 
 /// Its Rust server's provider ID.
@@ -489,6 +490,11 @@ fn definition(file: &DefinedIn, text: &str, offset: usize) -> Option<Definition>
             file: DefinedIn::Supplied(supplied_object()),
             offset: declared,
         });
+    }
+    let (elsewhere, its_text) = UNCHANGED;
+    if text[word_at(text, offset)] == *"Platform" && !text.contains("struct Platform") {
+        let declared = its_text.find("Platform {").expect("it's declared");
+        return Some(Definition::at(elsewhere, declared));
     }
     let (_, declared) = declaration(text, offset)?;
     Some(Definition {

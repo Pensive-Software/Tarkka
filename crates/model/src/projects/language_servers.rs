@@ -434,24 +434,20 @@ impl Projects {
     }
 
     /// The text of `file`, which `server` supplies, by provider ID, from the one running for
-    /// `worktree`, or else for a pull request open in it.
+    /// `worktree`, or for the pull request with the newest commit `commit`.
     pub(super) fn supplied_text(
         &self,
         worktree: &Path,
+        commit: Option<&SharedString>,
         server: &str,
         file: &SuppliedFile,
     ) -> BoxFuture<'static, Result<String>> {
         let servers = self.language_servers.as_ref();
-        let slot = servers.and_then(|servers| {
-            let running = |(key, slot): &(&SessionKey, &Slot)| {
-                key.worktree == worktree
-                    && key.provider == server
-                    && matches!(slot, Slot::Running { session, .. } if session.is_running())
-            };
-            let found = servers.sessions.iter().filter(running);
-            found.min_by_key(|(key, _)| key.commit.clone())
-        });
-        match slot.map(|(_, slot)| slot) {
+        let key = SessionKey {
+            commit: commit.cloned(),
+            ..SessionKey::of_worktree(worktree, server)
+        };
+        match servers.and_then(|servers| servers.sessions.get(&key)) {
             Some(Slot::Running { session, .. }) if session.is_running() => {
                 session.supplied_text(file)
             }
