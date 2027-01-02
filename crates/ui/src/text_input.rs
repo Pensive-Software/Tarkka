@@ -21,7 +21,7 @@ use theme::{ActiveTheme, CARET, HAIRLINE};
 use self::laid::Laid;
 use crate::{
     key_binding,
-    text_editing::{self, Caret, SelectedRows, Selection, TextEditing, utf16},
+    text_editing::{self, Caret, GoesOn, SelectedRows, Selection, TextEditing, utf16},
 };
 
 actions!(text_area, [Up, Down, SelectUp, SelectDown, Newline]);
@@ -573,7 +573,7 @@ impl Element for TextElement {
             Some((cursor, origin + laid.position(cursor)))
         } else {
             for row in laid.rows(&selected, width) {
-                selection.push(row + origin, window);
+                selection.push(row + origin, GoesOn::default(), window);
             }
             None
         };

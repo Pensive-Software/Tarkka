@@ -65,3 +65,41 @@ fn a_wrapped_line_maps_each_row_to_its_own_bytes(cx: &mut TestAppContext) {
         assert_eq!(layout.source_under(on_second, Pixels::ZERO), Some(second));
     });
 }
+
+#[gpui::test]
+fn a_selected_line_break_shows_past_a_hint_at_the_lines_end(cx: &mut TestAppContext) {
+    cx.add_empty_window().update(|window, _| {
+        let style = window.text_style();
+        let hint = InlineText {
+            anchor: 3,
+            text: ": int".into(),
+            style: style.to_run(5),
+        };
+        let display = DisplayLine::compose(0, "a=b".into(), vec![style.to_run(3)], &[hint]);
+        let display = Rc::new(display);
+        let wrapped = wrapped_line(display.clone(), None, &style, window);
+        let selected_rows = Rc::<RefCell<SelectedRows>>::default();
+        let element = LineElement {
+            display,
+            fills: Vec::new(),
+            scroll_x: Pixels::ZERO,
+            wrap: None,
+            interaction: Some(LineInteraction {
+                line: 0,
+                selection: Some(LineSelection {
+                    bytes: 0..3,
+                    past_end: true,
+                    goes_on: GoesOn::default(),
+                }),
+                cursor: None,
+                autoscroll: None,
+                layouts: Layouts::default(),
+                selected_rows: selected_rows.clone(),
+            }),
+        };
+        let placed = element.place_selection(&wrapped, Bounds::default(), window);
+        assert_eq!(placed, 0..1);
+        let right = selected_rows.borrow().bounds()[0].right();
+        assert!(right > wrapped.shaped.width, "{right:?}");
+    });
+}

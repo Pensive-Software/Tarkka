@@ -15,7 +15,7 @@ use model::Rope;
 
 pub(crate) use caret::{Caret, SMOOTH_CURSOR};
 pub(crate) use keys::*;
-pub(crate) use selected_rows::SelectedRows;
+pub(crate) use selected_rows::{GoesOn, SelectedRows};
 pub(crate) use selection::Selection;
 
 /// A view that the shared text-editing actions work on.
