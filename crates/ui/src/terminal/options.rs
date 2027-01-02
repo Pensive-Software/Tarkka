@@ -10,7 +10,8 @@ pub(crate) static CATEGORY: Category = Category::new("Terminal", "Keys and run l
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CtrlKeys {
-    /// Every Ctrl key goes to the shell, as in a terminal on its own.
+    /// Ctrl keys go to the shell, as in a terminal on its own, but for the few that
+    /// [`super::keys::shell_first`] leaves to Tarkka.
     Shell,
     /// Tarkka's shortcuts win, and the shell gets the rest.
     Tarkka,

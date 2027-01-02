@@ -48,7 +48,7 @@ fn the_app_keeps_cmd_and_ctrl_shift_characters() {
 }
 
 #[test]
-fn under_shell_first_the_shell_gets_ctrl_keys_but_ctrl_shift_characters() {
+fn under_shell_first_the_shell_gets_ctrl_keys_but_ctrl_tab_and_ctrl_shift_characters() {
     let shell_first = |keys: &'static str| shell_first(&Keystroke::parse(keys).unwrap());
     for keys in [
         "ctrl-p",
@@ -59,7 +59,15 @@ fn under_shell_first_the_shell_gets_ctrl_keys_but_ctrl_shift_characters() {
     ] {
         assert!(shell_first(keys), "{keys}");
     }
-    for keys in ["ctrl-shift-c", "ctrl-shift-v", "p", "alt-p", "cmd-p"] {
+    for keys in [
+        "ctrl-shift-c",
+        "ctrl-shift-v",
+        "ctrl-tab",
+        "ctrl-shift-tab",
+        "p",
+        "alt-p",
+        "cmd-p",
+    ] {
         assert!(!shell_first(keys), "{keys}");
     }
 }

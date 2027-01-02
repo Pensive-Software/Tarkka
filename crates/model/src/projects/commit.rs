@@ -26,8 +26,17 @@ pub(super) enum Entry {
 impl WorktreeState {
     /// The files the commit at `sha` changes, once [`Projects::read_commit`] has read them.
     pub fn commit_files(&self, sha: &str) -> Option<&Arc<[FileChange]>> {
+        Some(&self.read_commit(sha)?.files)
+    }
+
+    /// As [`Self::commit_files`], for any commit read, whether or not the changes list it.
+    pub fn commit_title(&self, sha: &str) -> Option<&SharedString> {
+        Some(&self.read_commit(sha)?.title)
+    }
+
+    fn read_commit(&self, sha: &str) -> Option<&CommitChanges> {
         match self.commits.get(sha)? {
-            Entry::Read(commit) => Some(&commit.files),
+            Entry::Read(commit) => Some(commit),
             Entry::Reading(_) => None,
         }
     }

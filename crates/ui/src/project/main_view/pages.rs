@@ -211,7 +211,7 @@ impl MainView {
         self.halves.used().tabs.selected()?.item_view()
     }
 
-    fn page(&self, source: &Source, cx: &App) -> Option<Entity<ReadingView>> {
+    pub(super) fn page(&self, source: &Source, cx: &App) -> Option<Entity<ReadingView>> {
         (self.halves.tabs()).find_map(|tab| page_of(tab, source, cx))
     }
 }

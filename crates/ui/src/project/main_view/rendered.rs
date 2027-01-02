@@ -64,7 +64,8 @@ impl MainView {
         }
         tab.page = document.map(|document| {
             let worktree = self.worktree.clone();
-            let page = cx.new(|cx| MarkdownPage::new(worktree, document, cx));
+            let top = tab.page_top.take().map(|top| *top);
+            let page = cx.new(|cx| MarkdownPage::new(worktree, document, top, cx));
             cx.subscribe(&page, |this, _, FollowedTo(path), cx| {
                 let key = FileKey {
                     source: Source::Uncommitted,

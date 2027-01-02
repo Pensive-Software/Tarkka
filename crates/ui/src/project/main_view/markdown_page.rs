@@ -70,6 +70,8 @@ pub(in crate::project) struct MarkdownPage {
     finding: Option<Task<()>>,
     /// The sections that were opened or closed.
     turned: BTreeSet<usize>,
+    /// Where to scroll to once there are blocks.
+    opens_at: Option<ListOffset>,
     /// Has an item for each block.
     list: ListState,
     scroll: SmoothScroll<ListState>,
@@ -95,6 +97,7 @@ impl MarkdownPage {
     pub fn new(
         worktree: ShownWorktree,
         document: Entity<Document>,
+        top: Option<ListOffset>,
         cx: &mut Context<Self>,
     ) -> Self {
         let followed = cx.subscribe(&document, |this, _, event, cx| match event {
@@ -115,6 +118,7 @@ impl MarkdownPage {
             behind: false,
             finding: None,
             turned: BTreeSet::new(),
+            opens_at: top,
             scroll: SmoothScroll::of(list.clone()),
             list,
             width: Pixels::ZERO,
@@ -125,6 +129,11 @@ impl MarkdownPage {
         };
         this.read(cx);
         this
+    }
+
+    pub fn top(&self) -> ListOffset {
+        self.opens_at
+            .unwrap_or_else(|| self.list.logical_scroll_top())
     }
 
     /// Waits for what's being read, so typing never has more than one reading at once.
@@ -152,7 +161,12 @@ impl MarkdownPage {
                 let blocks = &this.written.document.blocks;
                 match blocks.is_empty() {
                     // Splicing would put them above the scroll position, and so show the last.
-                    true => this.list.reset(document.blocks.len()),
+                    true => {
+                        this.list.reset(document.blocks.len());
+                        if let Some(top) = this.opens_at.take() {
+                            this.list.scroll_to(top);
+                        }
+                    }
                     false => splice_changed(&this.list, blocks, &document.blocks, PartialEq::eq),
                 }
                 this.written.document = document.into();

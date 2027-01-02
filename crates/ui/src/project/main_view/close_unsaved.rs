@@ -5,7 +5,8 @@ use gpui::{AnyElement, App, Context, Entity, Window};
 use model::{Document, Unpicked};
 
 use super::{
-    MainView,
+    MainView, MainViewEvent,
+    left::recent_view,
     tabs::{Tab, TabId},
 };
 use crate::{
@@ -60,6 +61,10 @@ impl MainView {
     fn close_now(&mut self, tabs: &[TabId], window: &mut Window, cx: &mut Context<Self>) {
         let shown = self.shown_focus(cx);
         let focused = shown != self.focus_handle && shown.contains_focused(window, cx);
+        let closed = (self.halves.tabs())
+            .filter(|tab| tabs.contains(&tab.id()))
+            .filter_map(|tab| recent_view(tab, cx));
+        cx.emit(MainViewEvent::ClosedByHand(closed.collect()));
         self.close_tabs(|tab, _| tabs.contains(&tab.id()), cx);
         if self.halves.used().tabs.selected().is_none() {
             self.unpicked = Unpicked::ClosedAll;

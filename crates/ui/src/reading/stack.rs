@@ -84,7 +84,12 @@ impl ReadingView {
     }
 
     pub fn number(&self) -> Option<usize> {
-        Some(self.overview()?.known.pull().number)
+        Some(self.pull()?.number)
+    }
+
+    /// `None` unless it's on a pull request.
+    pub fn pull(&self) -> Option<&PullRequestSummary> {
+        Some(self.overview()?.known.pull())
     }
 
     fn place_in_stack(&self) -> Option<(&Stack, usize)> {

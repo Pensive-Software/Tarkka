@@ -3,7 +3,8 @@
 
 use components::IconName;
 use gpui::{
-    AnyView, App, Context, Entity, EntityId, FocusHandle, Render, SharedString, Subscription, Task,
+    AnyView, App, Context, Entity, EntityId, FocusHandle, ListOffset, Render, SharedString,
+    Subscription, Task,
 };
 use model::{FileKey, Load, Opened};
 
@@ -107,6 +108,8 @@ pub(in crate::project) struct FileTab {
     pub rendered: bool,
     /// That page, once the file is open.
     pub page: Option<Entity<MarkdownPage>>,
+    /// What the page opens scrolled to, if not its start.
+    pub page_top: Option<Box<ListOffset>>,
 }
 
 pub(in crate::project) struct ItemTab {
@@ -157,6 +160,7 @@ impl FileTab {
             reopened: false,
             rendered: false,
             page: None,
+            page_top: None,
         }
     }
 

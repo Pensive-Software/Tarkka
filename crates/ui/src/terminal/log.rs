@@ -63,6 +63,10 @@ impl RunLogView {
         self.folder == folder && self.kind == kind && self.name == name
     }
 
+    pub(crate) fn configuration(&self) -> (RunKind, SharedString) {
+        (self.kind, self.name.clone())
+    }
+
     /// Follows a run whose command changed into the terminal it prints in now.
     fn follow(&mut self, runs: Entity<Runs>, cx: &mut Context<Self>) {
         let runs = runs.read(cx);
