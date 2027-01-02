@@ -79,7 +79,7 @@ pub struct TabRow {
     pub selected: Option<usize>,
     /// The one the next file opened takes the place of.
     pub preview: Option<usize>,
-    /// The Markdown files that show as a page rather than as text.
+    /// The Markdown files that show as a page, alone or beside their text.
     #[serde(default)]
     pub pages: Vec<usize>,
 }

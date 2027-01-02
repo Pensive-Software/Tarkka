@@ -1,4 +1,4 @@
-//! Which tabs show their Markdown file as a page rather than as text, and the README, which a
+//! Which tabs show their Markdown file as a page, alone or beside its text, and the README, which a
 //! project opens on.
 
 use std::path::{Path, PathBuf};

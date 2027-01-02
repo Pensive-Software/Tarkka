@@ -16,7 +16,6 @@ use super::{
     half::Half,
     halves::Which,
     markdown_page::MarkdownPage,
-    panes::Edge,
     rendered::View,
     tabs::{FileTab, Tab, TabId},
 };
@@ -287,13 +286,13 @@ impl MainView {
             Which::First => ["text-pane", "page-pane", "page-edge"],
             Which::Second => ["text-pane", "page-pane", "second-page-edge"],
         };
-        let panes = (half.page_edge).render(names, panes, Self::page_edge, cx);
+        let panes = half.page_edge.render(
+            names,
+            panes,
+            move |this| Some(&mut this.halves[which].page_edge),
+            cx,
+        );
         div().flex().size_full().child(panes).into_any_element()
-    }
-
-    /// Pressing an edge uses its half.
-    fn page_edge(&mut self) -> Option<&mut Edge> {
-        Some(&mut self.halves.used_mut().page_edge)
     }
 
     fn file_controls(

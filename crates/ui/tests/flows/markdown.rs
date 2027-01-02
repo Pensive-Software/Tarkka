@@ -264,3 +264,53 @@ fn side_by_side_the_page_follows_the_typing_and_the_edge_between_them_drags(
     window.click("segment:Text");
     assert!(!window.shows(PAGE));
 }
+
+#[gpui::test]
+fn typing_in_a_long_list_leaves_the_page_where_it_was(cx: &mut TestAppContext) {
+    let text = format!("{}- ![A ferry](ferry.png)\n", "- Words\n".repeat(200));
+    let (_, mut window) = guide(&text, cx);
+    window.click("segment:Side by side");
+    window.scroll(PAGE, 60.);
+    let before = window.bounds("image").top();
+    window.press(Key::Down);
+    window.type_text("a");
+    let moved = window.bounds("image").top() - before;
+    assert!(moved.abs() < px(50.), "it moved by {moved}");
+}
+
+/// guide.md side by side, and AGENTS.md in a tab after it, which shows.
+fn guide_side_by_side_and_agents(cx: &mut TestAppContext) -> (App, Window) {
+    let (app, mut window) = guide("Words\n", cx);
+    window.click("segment:Side by side");
+    window.double_click("tab:guide.md");
+    window.click("row:AGENTS.md");
+    assert!(window.shows("tab:guide.md"));
+    (app, window)
+}
+
+#[gpui::test]
+fn in_a_split_each_half_has_an_edge_of_its_own(cx: &mut TestAppContext) {
+    let (_, mut window) = guide_side_by_side_and_agents(cx);
+    window.click("segment:Side by side");
+    window.pick_in_menu("tab:AGENTS.md", "Split right");
+    let edges = ["page-edge", "second-page-edge"];
+    let [unused, used] = edges.map(|edge| window.bounds(edge).center());
+
+    window.drag("page-edge", point(unused.x - px(60.), unused.y));
+    assert!(window.bounds("page-edge").center().x < unused.x - px(30.));
+    assert_eq!(window.bounds("second-page-edge").center(), used);
+    window.double_click("page-edge");
+    assert_eq!(window.bounds("page-edge").center(), unused);
+}
+
+#[gpui::test]
+fn closing_a_tab_whose_page_has_the_keyboard_gives_it_to_the_next(cx: &mut TestAppContext) {
+    let (_, mut window) = guide_side_by_side_and_agents(cx);
+    window.click("segment:Text");
+    window.click("tab:guide.md");
+    window.click(PAGE);
+    assert!(!window.focus_is_in(Area::Editor));
+    window.middle_click("tab:guide.md");
+    assert!(window.shows_file("AGENTS.md"));
+    assert!(window.focus_is_in(Area::Editor));
+}

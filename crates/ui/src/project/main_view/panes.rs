@@ -52,7 +52,7 @@ impl Edge {
         &self,
         names: [&'static str; 3],
         [first, second]: [AnyElement; 2],
-        find: fn(&mut MainView) -> Option<&mut Edge>,
+        find: impl Fn(&mut MainView) -> Option<&mut Edge> + Copy + 'static,
         cx: &mut Context<MainView>,
     ) -> AnyElement {
         let (down, share, bounds) = (self.down, self.share, self.bounds.clone());
