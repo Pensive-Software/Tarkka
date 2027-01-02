@@ -81,6 +81,46 @@ impl LineLayout {
 
 pub(super) type Layouts = Rc<RefCell<Vec<LineLayout>>>;
 
+/// Where a page of many documents painted the lines of their text last frame, each by its row in
+/// the page.
+#[derive(Default)]
+pub(crate) struct PaintedLines(Layouts);
+
+impl PaintedLines {
+    /// Call before each frame that paints them.
+    pub fn clear(&self) {
+        self.0.borrow_mut().clear();
+    }
+
+    /// What of a document's text is at `position`, a window position: the line's row in the page,
+    /// the byte, and which of the line's own rows that's on. `None` beside the text.
+    pub fn under(&self, position: Point<Pixels>) -> Option<(usize, usize, usize)> {
+        let layouts = self.0.borrow();
+        let layout = (layouts.iter()).find(|layout| layout.bounds.contains(&position))?;
+        let offset = layout.source_under(position, Pixels::ZERO)?;
+        Some((layout.line, offset, layout.row_of(offset)))
+    }
+
+    /// Has the line in `row` of the page noted where it's painted.
+    pub(super) fn note(&self, row: usize) -> LineInteraction {
+        LineInteraction {
+            line: row,
+            selection: None,
+            cursor: None,
+            autoscroll: None,
+            layouts: self.0.clone(),
+        }
+    }
+
+    /// Where the byte `offset` of the line in `row` was painted.
+    #[cfg(test)]
+    pub fn position_of(&self, row: usize, offset: usize) -> Option<Point<Pixels>> {
+        let layouts = self.0.borrow();
+        let layout = layouts.iter().find(|layout| layout.line == row)?;
+        Some(layout.position_of(offset, Pixels::ZERO))
+    }
+}
+
 /// Shapes `display` in `style`, across boundaries that only change how it's painted.
 pub(super) fn shape(display: &DisplayLine, style: &TextStyle, window: &Window) -> ShapedLine {
     let font_size = style.font_size.to_pixels(window.rem_size());
@@ -145,6 +185,7 @@ pub(super) struct LineSelection {
 }
 
 pub(super) struct LineInteraction {
+    /// What [`LineLayout::line`] says it is.
     pub line: usize,
     pub selection: Option<LineSelection>,
     /// Where the cursor is on this line, while the editor has focus.

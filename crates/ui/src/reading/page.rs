@@ -17,7 +17,7 @@ use super::{
 };
 use crate::{
     blame::hang_card,
-    editor::{self, LineStyle, STEP, Wrap, code_style, request_colors},
+    editor::{self, HoverHost as _, LineStyle, STEP, Wrap, code_style, request_colors},
     view_callback,
 };
 
@@ -34,6 +34,7 @@ impl ReadingView {
                 let top = self.scroll_top().max(Pixels::ZERO);
                 let first = self.geometry.row_at(top);
                 let last = self.geometry.row_at(top + bounds.size.height);
+                self.painted.clear();
                 self.color(first, last, cx);
                 let rows = &self.lines.rows;
                 self.follow_blame(rows[first].file..rows[last].file + 1, cx);
@@ -85,6 +86,12 @@ impl ReadingView {
         let overview = self.draw_overview(bounds.size, self.scroll_top(), window, cx);
         let steps = (!self.files.is_empty()).then(|| self.step_bar(window, cx));
         let height = self.page_height(bounds);
+        let layout = self.layout;
+        let point_at = cx.listener(move |this, event, window, cx| {
+            if this.layout == layout {
+                this.point_at(event, window, cx)
+            }
+        });
         let theme = cx.theme();
         div()
             .relative()
@@ -100,6 +107,14 @@ impl ReadingView {
                     .overflow_hidden()
                     .track_scroll(self.scroll.handle())
                     .on_scroll(cx.listener(Self::wheel))
+                    .on_mouse_move(point_at)
+                    .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                        if !hovered {
+                            this.link = None;
+                            this.leave_text(cx)
+                        }
+                    }))
+                    .when(self.link.is_some(), |page| page.cursor_pointer())
                     .child(
                         div()
                             .relative()
@@ -249,16 +264,20 @@ impl ReadingView {
                     .into_any_element()
             }
             RowKind::Code(code) => {
-                let style = LineStyle {
+                let line_style = LineStyle {
                     viewport: &self.viewport,
                     text: style,
                     wrap: Wrap::of(settings::Scope::Everywhere, cx),
+                    notes: Some((row, &self.painted)),
+                    link: (self.link.as_ref())
+                        .filter(|link| link.row == row)
+                        .map(|link| &link.word),
                 };
                 let line = self.files[file]
                     .file
                     .document
                     .as_ref()
-                    .and_then(|document| style.draw(document.read(cx), code, cx))
+                    .and_then(|document| line_style.draw(document.read(cx), code, window, cx))
                     .map_or_else(
                         || div().into_any_element(),
                         |line| {
@@ -267,6 +286,7 @@ impl ReadingView {
                             self.pickable(row, line.into_any_element(), cx)
                         },
                     );
+                let line = self.hang_code_card(line, row, style, window, cx);
                 match &self.blame {
                     Some(blame) => hang_card(line, &blame.card, row, window, cx),
                     None => line,

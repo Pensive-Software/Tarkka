@@ -21,7 +21,7 @@ use std::{
 
 use anyhow::{Context as _, Result, bail};
 
-pub(crate) use crate::unix::Child;
+pub(crate) use crate::unix::{Child, spawn_unconfined};
 use crate::{Command, Policy, Report, unix};
 
 // Landlock's file rights, by the ABI version that added them.

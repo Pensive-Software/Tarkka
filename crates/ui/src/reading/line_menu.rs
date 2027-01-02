@@ -68,7 +68,7 @@ impl ReadingView {
             None => self.focus_handle.clone(),
         };
         window.focus(&keyboard, cx);
-        self.close_blame_card(cx);
+        self.close_cards(cx);
         if !self.picked_with_others(row) {
             self.pick_row(self.lines.rows[row].file, row, None, PickedBy::Pointer);
         }

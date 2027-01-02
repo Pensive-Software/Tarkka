@@ -49,6 +49,12 @@ pub(crate) fn std_command(
     Ok((std, stdin_writer, stdout_reader))
 }
 
+/// Starts `command` with no sandbox.
+pub(crate) fn spawn_unconfined(command: &Command) -> anyhow::Result<crate::Child> {
+    let (std, stdin, stdout) = std_command(command, &command.program, &command.args)?;
+    Ok(start(std, stdin, stdout)?)
+}
+
 /// Starts `std`, holding the pipes' other ends.
 pub(crate) fn start(
     mut std: process::Command,

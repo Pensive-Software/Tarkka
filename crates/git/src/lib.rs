@@ -1,5 +1,6 @@
 //! A `GitBackend` that runs the `git` command line.
 
+mod apart;
 mod blame;
 mod changes;
 mod checkout;
@@ -35,11 +36,11 @@ use std::{
 
 use anyhow::{Context as _, Result};
 use model::{
-    Blame, Blamed, Branch, ChangedFile, Changes, Checkout, Commit, CommitChanges, Comparison,
-    ConflictSide, ConflictSides, Earlier, FileVersions, FolderContents, GitBackend, GitProblem,
-    Head, Identity, Loss, Merged, Popped, Prompts, PullRequestCommits, Reconcile, RemoteBranch,
-    Repository, Restore, Restored, Reverted, Source, TomlFile, Trust, Unmerged, Version, Worktree,
-    WorktreeFiles,
+    Blame, Blamed, Branch, ChangedFile, Changes, CheckedOut, Checkout, Commit, CommitChanges,
+    Comparison, ConflictSide, ConflictSides, Earlier, FileVersions, FolderContents, GitBackend,
+    GitProblem, Head, Identity, Loss, Merged, Popped, Prompts, PullRequestCommits, Reconcile,
+    RemoteBranch, Repository, Restore, Restored, Reverted, Source, TomlFile, Trust, Unmerged,
+    Version, Worktree, WorktreeFiles,
 };
 
 /// The key in a repository's Git config that holds its project id.
@@ -211,6 +212,16 @@ impl GitBackend for GitCli {
             pull_request::fetch(&self.writing(worktree, trust)?, commits)?;
         }
         pull_request::compare(&git, commits)
+    }
+
+    fn check_out_apart(
+        &self,
+        worktree: &Path,
+        trust: Trust,
+        sha: &str,
+        folder: &Path,
+    ) -> Result<CheckedOut> {
+        apart::check_out(self.writing(worktree, trust)?, sha, folder)
     }
 
     fn conflict_sides(&self, worktree: &Path, trust: Trust, path: &Path) -> Result<ConflictSides> {

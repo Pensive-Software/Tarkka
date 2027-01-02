@@ -67,6 +67,27 @@ fn each_plugin_has_a_page_and_only_its_switch_is_a_projects_too(cx: &mut TestApp
 }
 
 #[gpui::test]
+fn only_a_project_can_trust_its_pull_requests(cx: &mut TestAppContext) {
+    started(FakeLanguageServers, "", cx);
+    let [trusting, other] = [1, 2].map(|id| Scope::Project(model::ProjectId(id)));
+    let trusts = |scope, cx: &TestAppContext| {
+        cx.read(|cx| {
+            let pages = &cx.global::<Plugins>().pages;
+            pages.server_choices(scope, cx).trusts_pull_requests
+        })
+    };
+    let off = "sandbox_pull_requests = false\n";
+    cx.update(|cx| {
+        assert_eq!(Settings::load(off, cx).len(), 1, "it's only a project's");
+    });
+    assert!(!trusts(trusting, cx) && !trusts(other, cx));
+
+    let problems = cx.update(|cx| Settings::load_project(model::ProjectId(1), off, cx));
+    assert_eq!(problems, Vec::<String>::new());
+    assert!(trusts(trusting, cx) && !trusts(other, cx));
+}
+
+#[gpui::test]
 fn turning_a_kind_of_folder_off_tells_the_backend_once(cx: &mut TestAppContext) {
     let backend = started(SamplePlugins::default(), "", cx);
     cx.update(|cx| {
@@ -282,7 +303,7 @@ fn a_server_turned_off_in_an_earlier_version_stays_off(cx: &mut TestAppContext) 
 
         fn start(
             &self,
-            _: &std::path::Path,
+            _: model::Workspace<'_>,
             _: &str,
             _: &model::ServerOptions,
             _: model::ProgressSender,

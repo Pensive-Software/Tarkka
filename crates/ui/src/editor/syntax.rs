@@ -128,10 +128,7 @@ impl Editor {
     fn language_server_request(&self, cx: &App) -> Option<Range<usize>> {
         let document = self.document.as_ref()?.read(cx);
         let [visible, around] = self.rows_in_view()?.map(|rows| rows[RESULT].clone());
-        let covering = |rows: Range<usize>| {
-            let ranges = source_ranges(document, DocumentSide::New, &self.rows[rows]);
-            Some(ranges.first()?.start..ranges.last()?.end)
-        };
+        let covering = |rows: Range<usize>| text_covering(document, &self.rows[rows]);
         let shown = covering(visible)?;
         if !document.language_server_needed(&self.syntax_viewport, &shown) {
             return None;
@@ -162,6 +159,12 @@ impl Editor {
             })
             .collect()
     }
+}
+
+/// The document's text from the first line of it in `rows` to the last.
+pub(super) fn text_covering(document: &Document, rows: &[Row]) -> Option<Range<usize>> {
+    let ranges = source_ranges(document, DocumentSide::New, rows);
+    Some(ranges.first()?.start..ranges.last()?.end)
 }
 
 pub(super) fn source_ranges(

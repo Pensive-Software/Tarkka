@@ -19,7 +19,7 @@ use settings::{
     AnySetting, Choice, Choices, Control, Page, Scope, Scopes, Setting, Settings, ShownWhen,
 };
 
-use super::CATEGORY;
+use super::{CATEGORY, pull_requests};
 
 /// What each setting of a card needs to be listed.
 type Card = (Page, Scopes, Vec<&'static dyn AnySetting>);
@@ -167,6 +167,7 @@ impl Pages {
                 .flat_map(|plugin| plugin.servers.iter().cloned())
                 .collect(),
             options,
+            trusts_pull_requests: pull_requests::trusted(scope, cx),
         }
     }
 }
@@ -412,7 +413,7 @@ fn trust_setting(plugin: &PluginSummary) -> &'static Setting<bool> {
         )),
         name: "Trusted",
         description: leak(format!(
-            "{} Only trust a plugin you know: a project or pull request can affect what it does. \
+            "{} Only trust a plugin you know: it runs without a sandbox except on pull requests. \
              Updates need trusting again",
             asks.join(" ")
         )),

@@ -67,6 +67,7 @@ fn stopping_ends_the_host_and_its_threads() {
         id: "test-plugin",
         name: "test-plugin",
         module: &module,
+        sandboxed: true,
         sandbox: Sandbox::default(),
         compiled: None,
         sandbox_state: None,

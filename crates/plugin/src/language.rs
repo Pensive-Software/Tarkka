@@ -15,6 +15,10 @@
 //! With the `build-tools` permission, it also sees three folders in `/build`, read-only, with what
 //! the worktree's builds made, as [`plugin_protocol::build_folder`] says.
 //!
+//! That's so in and out of a sandbox. A server of a plugin that comes with Tarkka, or that the user
+//! trusts, runs in none for the user's own worktrees, and nor do the builds it asks for, as
+//! [`Workspace::sandboxed`] says. Any other plugin's always runs in one.
+//!
 //! And, read-only, the folders of each kind its manifest asks for that [`Places::find`] finds,
 //! unless the user turned the kind off, and what the user chose for its options that's outside the
 //! worktree, as [`crate::chosen`] says.
@@ -46,7 +50,7 @@ use model::{
     LanguageSession, PluginFolder, PluginPermission, PluginSource, PluginSummary, ProgressSender,
     ProgressUpdate, Reply, ServerItem, ServerOption, ServerOptions, ServerProgress, ServerProvider,
     SessionFile, SetupProgress, Stamped, Started, Starting, SuppliedFile, TokenRole, TokenSpan,
-    Trusted,
+    Trusted, Workspace,
 };
 use plugin_protocol::{self as protocol, DocumentId, FileRef, ServerId, calls, host};
 use sandbox::folders::{prune, record};
@@ -262,18 +266,27 @@ impl PluginServers {
         self.fetch = OnceLock::from(fetch);
     }
 
+    /// Whether `plugin` comes with Tarkka, or the user has said they trust it. It's `None` until
+    /// Settings says which they do.
+    fn trusts(&self, plugin: &Plugin) -> Option<bool> {
+        if plugin.bundled {
+            return Some(true);
+        }
+        let key = (plugin.manifest.id.clone(), plugin.fingerprint.clone());
+        (self.trusted.as_ref()).map(|trusted| trusted.contains(&key))
+    }
+
     /// Each permission `plugin` asks for, and why it's withheld, if it is, in whole sentences
     /// the server shows the user as they are.
     fn permissions(&self, plugin: &Plugin) -> Vec<(PermissionKind, Option<String>)> {
         let name = &plugin.manifest.name;
-        let key = (plugin.manifest.id.clone(), plugin.fingerprint.clone());
+        let trusts = self.trusts(plugin);
         let withheld = |kind: PermissionKind| {
             let label = kind.label();
             let does = label[..1].to_lowercase() + &label[1..];
-            match &self.trusted {
-                _ if plugin.bundled => None,
-                Some(trusted) if trusted.contains(&key) => None,
-                Some(_) => Some(format!(
+            match trusts {
+                Some(true) => None,
+                Some(false) => Some(format!(
                     "{name} may not {does}, as Tarkka doesn't trust it. To trust it, turn on \
                      Trusted on its page in Settings > Plugins. Its servers that start after \
                      that may."
@@ -300,13 +313,14 @@ impl PluginServers {
         self.servers.iter().any(|found| found.server.id == provider)
     }
 
-    /// Starts the server `provider` names for `worktree`, telling `progress` about the work it
-    /// does. When there's a `cache` folder, its folders and its compiled module are kept there, as
+    /// Starts the server `provider` names for `workspace`, telling `progress` about the work it
+    /// does. Only a trusted plugin's runs outside a sandbox when the workspace lets it. When
+    /// there's a `cache` folder, its folders and its compiled module are kept there, as
     /// [`crate::cache`] says. Compiling a large module can take seconds, so starting happens on the
     /// server's own thread.
     pub fn start(
         &self,
-        worktree: &Path,
+        workspace: Workspace<'_>,
         provider: &str,
         options: &ServerOptions,
         cache: Option<PathBuf>,
@@ -326,7 +340,8 @@ impl PluginServers {
         let Some(host) = self.host.clone() else {
             return future::ready(Err(anyhow!("Tarkka can't start plugins here"))).boxed();
         };
-        let worktree = worktree.to_path_buf();
+        let worktree = workspace.folder.to_path_buf();
+        let sandboxed = workspace.sandboxed || self.trusts(&found.plugin) != Some(true);
         let id = &found.plugin.manifest.id;
         let (folders_on, folders_off): (Vec<_>, Vec<_>) = match &self.folders_off {
             Some(off) => (found.plugin.manifest.folders.iter())
@@ -361,6 +376,7 @@ impl PluginServers {
                 let home = places.home.clone();
                 let builds = files.map(|files| (files, places, reads_repository));
                 let asked = Asked {
+                    sandboxed,
                     lent,
                     home,
                     options,
@@ -410,6 +426,8 @@ pub(crate) fn prune_later(folders: Vec<PathBuf>) {
 
 /// What a server is started with, beyond its plugin and worktree.
 struct Asked {
+    /// Whether it and its builds run in sandboxes.
+    sandboxed: bool,
     /// The folders lent to it.
     lent: Lent,
     /// The user's home folder.
@@ -441,6 +459,7 @@ fn start(
     asked: Asked,
 ) -> Result<Ready> {
     let Asked {
+        sandboxed,
         mut lent,
         home,
         options,
@@ -451,6 +470,8 @@ fn start(
         abandoned,
     } = asked;
     let PluginServer { plugin, server } = found;
+    let sandbox_state = cache.map(|cache| cache::sandbox(&cache::servers(cache)));
+    let kept = cache.map(|cache| cache::plugins(cache, sandboxed));
     let mut mounts = vec![
         Mount {
             host: worktree.to_path_buf(),
@@ -463,8 +484,8 @@ fn start(
             writable: false,
         },
     ];
-    if let Some(cache) = cache {
-        let data = cache::data(cache, &plugin.key());
+    if let Some(kept) = &kept {
+        let data = cache::data(kept, &plugin.key());
         fs::create_dir_all(&data)
             .with_context(|| format!("Couldn't make {} for {}", data.display(), server.name))?;
         mounts.push(Mount {
@@ -472,7 +493,7 @@ fn start(
             guest: "/data".into(),
             writable: true,
         });
-        let worktrees = cache::worktree_data(cache, &plugin.key());
+        let worktrees = cache::worktree_data(kept, &plugin.key());
         mounts.push(Mount {
             host: record(&worktrees, worktree)?,
             guest: protocol::WORKTREE_DATA.into(),
@@ -483,9 +504,9 @@ fn start(
     let jdks = lent.jdks();
     mounts.extend(lent.mounts);
     let has_paths = (server.options.iter()).any(|option| option.kind == OptionKind::Paths);
-    let copies = match cache.filter(|_| has_paths) {
-        Some(cache) => {
-            let worktrees = cache::lent(cache, &plugin.key());
+    let copies = match kept.as_ref().filter(|_| has_paths) {
+        Some(kept) => {
+            let worktrees = cache::lent(kept, &plugin.key());
             let copies = record(&worktrees, worktree)?;
             prune_later(vec![worktrees]);
             Some(copies)
@@ -503,18 +524,19 @@ fn start(
         install::prune(copies, &[]);
     }
     mounts.append(&mut options.mounts);
-    let builds = match (builds, cache) {
-        (Some((files, places, reads_repository)), Some(cache)) => {
+    let builds = match (builds, &kept, &sandbox_state) {
+        (Some((files, places, reads_repository)), Some(kept), Some(sandbox_state)) => {
             let tools = Tools {
                 plugin: plugin.key(),
                 host: host.clone(),
                 places,
-                sandbox_state: cache::sandbox(&cache::servers(cache)),
+                sandboxed,
+                sandbox_state: sandbox_state.clone(),
                 files,
                 reads_repository,
                 fetch: downloads.fetch.clone(),
             };
-            let builds = cache::builds(cache, &plugin.key());
+            let builds = cache::builds(kept, &plugin.key());
             Some(WorktreeBuilds::new(worktree, &builds, tools)?)
         }
         _ => None,
@@ -546,8 +568,9 @@ fn start(
         name: &plugin.manifest.name,
         module: &plugin.module(server),
         sandbox: Sandbox { mounts },
-        compiled: cache.map(|cache| cache::modules(cache, &plugin.key())),
-        sandbox_state: cache.map(|cache| cache::sandbox(&cache::servers(cache))),
+        compiled: kept.map(|kept| cache::modules(&kept, &plugin.key())),
+        sandboxed,
+        sandbox_state,
         language: Some(shared.clone()),
         failed: Box::new(move |reason| {
             failed.send(Message::Failed(reason)).ok();

@@ -111,6 +111,8 @@ impl ReadingView {
             viewport: &self.viewport,
             text: &style,
             wrap: None,
+            notes: None,
+            link: None,
         };
         let rows: Vec<AnyElement> = match &comment.thread.place {
             ReviewPlace::Outdated(diff) => diff.lines().map(outdated_line).collect(),
@@ -124,7 +126,7 @@ impl ReadingView {
                     let document = document.read(cx);
                     shortened(snippet(&self.lines, rows))
                         .iter()
-                        .map(|row| snippet_line(row, document, &style, cx))
+                        .map(|row| snippet_line(row, document, &style, window, cx))
                         .collect()
                 })
                 .unwrap_or_default()
@@ -142,8 +144,14 @@ impl ReadingView {
     }
 }
 
-fn snippet_line(row: &SnippetRow, document: &Document, style: &LineStyle, cx: &App) -> AnyElement {
-    let line = |row| match style.draw(document, row, cx) {
+fn snippet_line(
+    row: &SnippetRow,
+    document: &Document,
+    style: &LineStyle,
+    window: &Window,
+    cx: &App,
+) -> AnyElement {
+    let line = |row| match style.draw(document, row, window, cx) {
         Some(line) => line.into_any_element(),
         None => div().into_any_element(),
     };

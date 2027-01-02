@@ -657,7 +657,21 @@ pub(crate) fn spawn(
         CapabilityCount: attributes.len() as u32,
         Reserved: 0,
     };
+    let child = start(command, Some(&security))?;
+    Ok(crate::Child {
+        unreadable,
+        ..child
+    })
+}
 
+/// Starts `command` with no sandbox.
+pub(crate) fn spawn_unconfined(command: &Command) -> Result<crate::Child> {
+    start(command, None)
+}
+
+/// Starts `command` in the AppContainer `security` describes, or outside one without it, in a job
+/// of its own.
+fn start(command: &Command, security: Option<&SECURITY_CAPABILITIES>) -> Result<crate::Child> {
     let (stdin, stdin_writer) = io::pipe()?;
     let (stdout_reader, stdout) = io::pipe()?;
     let stderr = match command.stderr {
@@ -666,7 +680,7 @@ pub(crate) fn spawn(
         Stderr::Output => stdout.try_clone()?.into(),
     };
     let (stdin, stdout): (OwnedHandle, OwnedHandle) = (stdin.into(), stdout.into());
-    let job = job()?;
+    let job = job(security.is_some())?;
 
     let inherited: [HANDLE; 3] = [
         stdin.as_raw_handle(),
@@ -677,11 +691,13 @@ pub(crate) fn spawn(
     let mut list = AttributeList::new(3)?;
     // SAFETY: each value outlives the list, which CreateProcessW reads before it's dropped.
     unsafe {
-        list.set(
-            PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
-            (&raw const security).cast(),
-            size_of::<SECURITY_CAPABILITIES>(),
-        )?;
+        if let Some(security) = security {
+            list.set(
+                PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
+                (&raw const *security).cast(),
+                size_of::<SECURITY_CAPABILITIES>(),
+            )?;
+        }
         list.set(
             PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
             inherited.as_ptr().cast(),
@@ -752,7 +768,7 @@ pub(crate) fn spawn(
     Ok(crate::Child {
         stdin: Some(stdin_writer),
         stdout: Some(stdout_reader),
-        unreadable,
+        unreadable: Vec::new(),
         inner: Child {
             process,
             job,
@@ -816,9 +832,9 @@ impl Child {
     }
 }
 
-/// A job that ends what it holds when its last handle closes, as when Tarkka goes away, and keeps
-/// it off the clipboard, the desktop and other programs' windows.
-fn job() -> Result<OwnedHandle> {
+/// A job that ends what it holds when its last handle closes, as when Tarkka goes away. One that's
+/// `confined` also keeps it off the clipboard, the desktop and other programs' windows.
+fn job(confined: bool) -> Result<OwnedHandle> {
     // SAFETY: the information structs are plain data, set as their classes say.
     unsafe {
         let job = CreateJobObjectW(null(), null());
@@ -845,12 +861,13 @@ fn job() -> Result<OwnedHandle> {
             (&raw const limits).cast(),
             size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
         ) == 0
-            || SetInformationJobObject(
-                job.as_raw_handle(),
-                JobObjectBasicUIRestrictions,
-                (&raw const ui).cast(),
-                size_of::<JOBOBJECT_BASIC_UI_RESTRICTIONS>() as u32,
-            ) == 0
+            || (confined
+                && SetInformationJobObject(
+                    job.as_raw_handle(),
+                    JobObjectBasicUIRestrictions,
+                    (&raw const ui).cast(),
+                    size_of::<JOBOBJECT_BASIC_UI_RESTRICTIONS>() as u32,
+                ) == 0)
         {
             return Err(io::Error::last_os_error().into());
         }

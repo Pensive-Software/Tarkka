@@ -20,14 +20,15 @@ use std::{
 use anyhow::{Result, anyhow, bail};
 use futures::channel::{mpsc, oneshot};
 use model::{
-    Definition, Diagnostic, FileEvent, Hover, InlayHint, LanguageSession, ProgressSender,
-    ProgressUpdate, Reply, ServerProgress, SessionFile, Stamped, Started, TokenSpan,
+    Definition, Diagnostic, FileEvent, Hover, InlayHint, ItemsSender, LanguageSession,
+    ProgressSender, ProgressUpdate, Reply, ServerProgress, SessionFile, Stamped, Started,
+    TokenSpan,
 };
 use sandbox::Child;
 use serde_json::{Value, json};
 use text::{Rope, TextSnapshot};
 
-use crate::{policy::Lockfile, protocol, uri, wire};
+use crate::{policy::Lockfile, protocol, status, uri, wire};
 
 /// Versions of each file kept for diagnostics that arrive for one before the latest.
 const VERSIONS_KEPT: usize = 8;
@@ -54,12 +55,25 @@ pub(crate) struct Session {
     _watching: Option<notify::RecommendedWatcher>,
 }
 
+/// What a session needs to know of its server.
+#[derive(Default)]
+pub(crate) struct Server {
+    /// Killed when the session is dropped.
+    pub(crate) process: Option<Child>,
+    /// The copy of the worktree's lockfile it reads, kept up with the worktree's.
+    pub(crate) lockfile: Option<Lockfile>,
+    /// Whether no file gets its diagnostics, as they'd be wrong.
+    pub(crate) hides_problems: bool,
+}
+
 struct Inner {
     root_uri: String,
     state: Mutex<State>,
     /// To the writer thread.
     writer: std_mpsc::Sender<Value>,
     running: AtomicBool,
+    /// As [`Server::hides_problems`] says.
+    hides_problems: bool,
     /// To the session's progress.
     progress: ProgressSender,
 }
@@ -79,6 +93,8 @@ struct State {
     /// The title of each piece of work the server said it began, by its token, as only its
     /// beginning has one.
     work_titles: HashMap<String, String>,
+    /// To the title bar.
+    items: ItemsSender,
 }
 
 struct OpenFile {
@@ -110,20 +126,24 @@ enum Request {
 
 impl Session {
     /// Starts a session with the server that reads what's written to `writer` and answers on
-    /// `reader`, analyzing the folder at `root_uri`. `process` is killed when it's dropped.
-    /// `lockfile` is the copy of the worktree's lockfile it reads, kept up with the worktree's,
-    /// and `progress` hears about the work the server says it's doing.
+    /// `reader`, analyzing the folder at `root_uri`. `progress` hears about the work the server
+    /// says it's doing.
     pub(crate) fn start(
         label: &str,
         root_uri: String,
         reader: impl BufRead + Send + 'static,
         mut writer: impl Write + Send + 'static,
-        process: Option<Child>,
-        lockfile: Option<Lockfile>,
+        server: Server,
         progress: ProgressSender,
     ) -> Result<Started> {
+        let Server {
+            process,
+            lockfile,
+            hides_problems,
+        } = server;
         let (to_writer, outgoing) = std_mpsc::channel::<Value>();
         let (stopped, stopped_receiver) = oneshot::channel();
+        let (items, shown_items) = model::items_channel();
         let name = root_uri
             .trim_end_matches('/')
             .rsplit('/')
@@ -142,9 +162,11 @@ impl Session {
                 requests: HashMap::new(),
                 stopped: Some(stopped),
                 work_titles: HashMap::new(),
+                items,
             }),
             writer: to_writer,
             running: AtomicBool::new(true),
+            hides_problems,
             progress,
         });
         inner
@@ -238,9 +260,7 @@ impl Session {
                 _watching: watching,
             }),
             stopped: stopped_receiver,
-            // rust-analyzer says how it's doing in `experimental/serverStatus`, which Tarkka doesn't
-            // show yet.
-            items: model::items_channel().1,
+            items: shown_items,
         })
     }
 }
@@ -321,6 +341,11 @@ impl LanguageSession for Session {
         if paths.is_none_or(|paths| paths.iter().any(|path| path == Path::new("Cargo.lock"))) {
             lockfile.send(()).ok();
         }
+    }
+
+    /// Only [`status::item`] makes one, to try again.
+    fn act_on_item(&self, _item: &str, _action: &str) {
+        self.inner.reload_workspace();
     }
 }
 
@@ -551,7 +576,8 @@ impl Inner {
 
     /// Asks again for the diagnostics of the file at `key`, when the server is one that's asked.
     fn pull_diagnostics(&self, state: &mut State, key: &str) {
-        if state.ready && !state.capabilities["diagnosticProvider"].is_object() {
+        let asked = !state.ready || state.capabilities["diagnosticProvider"].is_object();
+        if !asked || self.hides_problems {
             return;
         }
         let Some(file) = state.files.get(key) else {
@@ -633,7 +659,7 @@ impl Inner {
 
     fn notified(&self, state: &mut State, method: &str, params: &Value) {
         match method {
-            "textDocument/publishDiagnostics" => {
+            "textDocument/publishDiagnostics" if !self.hides_problems => {
                 let Some(uri) = params["uri"].as_str() else {
                     return;
                 };
@@ -661,6 +687,9 @@ impl Inner {
                 let Some(quiescent) = params["quiescent"].as_bool() else {
                     return;
                 };
+                // What it said before no longer holds while it loads again.
+                let item = quiescent.then(|| status::item(params)).flatten();
+                state.items.send(item.into_iter().collect());
                 let was_loading = std::mem::replace(&mut state.loading, !quiescent);
                 if was_loading && quiescent {
                     for file in state.files.values_mut() {

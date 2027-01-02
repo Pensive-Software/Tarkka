@@ -8,7 +8,7 @@ use gpui::{Context, Window};
 use model::{Document, TextChange};
 
 use super::{
-    Editor,
+    Editor, HoverHost as _,
     keys::{Newline, Redo, Undo},
     own_text::line_ending,
     saving::AUTO_SAVE_DELAY,

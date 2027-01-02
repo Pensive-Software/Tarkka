@@ -172,6 +172,20 @@ async fn a_file_opens_from_a_commits_page_once_the_changes_dont_list_it(cx: &mut
             let file = file.expect("the editor's header needs it");
             assert_eq!((file.added, file.removed), (first.added, first.removed));
         });
+        // As does one where something on the page is defined, which is there too.
+        let key = FileKey {
+            path: fixtures::commit_files(&commit.sha)[1].path.clone(),
+            ..key
+        };
+        page.update(cx, |_, cx| {
+            cx.emit(ReadingEvent::OpenDefinition(key.clone(), 3))
+        });
+        cx.run_until_parked();
+        view.read_with(cx, |view, cx| {
+            let main_view = view.main_view.read(cx);
+            assert_eq!(main_view.selected(), Some(&key));
+            assert_eq!(main_view.editor().read(cx).selection().cursor(), 3);
+        });
     }
 }
 

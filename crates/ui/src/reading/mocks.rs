@@ -9,22 +9,24 @@ use gpui::{
 };
 use mock::Mock;
 use model::{
-    Block, CheckState, CommentsOn, CommitOnForge, DiffLine, DropReason, Dropped, ForgeCli, ForgeId,
-    ForgeProblem, LivePullRequest, MergeQueue, Mergeable, MergedBy, Projects, PullRequest,
-    PullRequestState, QueuePlace, ReviewThread, StateChange, TokenSource, Verdict, WriteProblem,
+    Block, CheckState, CommentsOn, CommitOnForge, DiffLine, Document, DropReason, Dropped,
+    ForgeCli, ForgeId, ForgeProblem, LivePullRequest, MergeQueue, Mergeable, MergedBy, Projects,
+    PullRequest, PullRequestState, QueuePlace, ReviewThread, StateChange, TokenSource, Verdict,
+    WriteProblem,
     fixtures::{
-        self, FakeForge, FakeGit, RefusedWrite,
+        self, FakeForge, FakeGit, FakeLanguageServers, RefusedWrite,
         reading::{self, ChangedFile},
     },
 };
 use settings::Scope;
-use theme::{ActiveTheme, DensityPreset, dp};
+use theme::{ActiveTheme, DensityPreset, Dp, dp};
 
 use super::{
     AddComment, FindFile, OpenMerge, PickMoreDown, ReadFile, ReadingView, ShowKeys, StepBack,
     StepForward, Subject, WriteComment, WriteReview,
     comments::{CommentId, Status},
     comments_list::Copying,
+    defining::Link,
     lines::RowKind,
     loading::Loading,
     picking::Pick,
@@ -33,7 +35,11 @@ use super::{
     standing::{Confirm, More},
 };
 use crate::{
-    blame::BLAME, changed_files::FileLayout, mock_window, popover::PopoverHost as _,
+    blame::BLAME,
+    changed_files::FileLayout,
+    editor::{HoverHost as _, Pointed, name_at},
+    mock_window,
+    popover::PopoverHost as _,
     sign_in::SignIn,
 };
 
@@ -112,6 +118,63 @@ impl ReadingView {
         after_layout(window, move |window, cx| {
             view.update(cx, |view, cx| view.show_blame_card(row, window, cx));
         });
+    }
+
+    /// On the file with problems.
+    fn show_unfinished(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let file = self.unfinished().expect("the pull request has it");
+        self.go_to_file(file, window, cx);
+    }
+
+    /// That file, and the row and place in its text of the code `on`, once its language server
+    /// runs.
+    fn analyzed_code(&self, on: &str, cx: &App) -> Option<(Entity<Document>, usize, usize)> {
+        let file = self.unfinished().expect("the pull request has it");
+        let document = self.files[file].file.document.clone().expect("it's text");
+        let read = document.read(cx);
+        read.language_server()?;
+        let offset = read.text().to_string().find(on).expect("the file has it");
+        let line = DiffLine::New(read.text().byte_to_line(offset));
+        let row = self.lines.row_of(file, line).expect("it shows");
+        Some((document, row, offset))
+    }
+
+    /// The name `on` in that file as Ctrl underlines it under the pointer.
+    fn show_link(&mut self, on: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((document, row, offset)) = self.analyzed_code(on, cx) else {
+            let view = cx.entity();
+            return after_layout(window, move |window, cx| {
+                view.update(cx, |view, cx| view.show_link(on, window, cx));
+            });
+        };
+        let word = name_at(document.read(cx).text(), offset).expect("it's a name");
+        self.link = Some(Link { row, word });
+        cx.notify();
+    }
+
+    /// The card of the code `on` in that file, once its language server runs. `x` is about where
+    /// the code is.
+    fn show_code_card(
+        &mut self,
+        on: &'static str,
+        x: Dp,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((document, line, offset)) = self.analyzed_code(on, cx) else {
+            let view = cx.entity();
+            return after_layout(window, move |window, cx| {
+                view.update(cx, |view, cx| view.show_code_card(on, x, window, cx));
+            });
+        };
+        let at = Pointed {
+            line,
+            document,
+            offset,
+            x: x.to_pixels(window.rem_size()),
+            row: 0,
+        };
+        self.hover_on(at, Duration::ZERO, cx);
     }
 
     /// On the file that has a comment on all of it.
@@ -333,6 +396,23 @@ fn blamed(then: Then, window: &mut Window, cx: &mut App) -> AnyView {
     crate::declare_settings(cx);
     BLAME.set(true, cx);
     from_git(FakeGit::default(), |_| {}, then, window, cx)
+}
+
+/// One whose code a language server finds problems in, once the file with them shows.
+fn analyzed(then: Then, window: &mut Window, cx: &mut App) -> AnyView {
+    let git = Arc::new(FakeGit::default());
+    let projects = cx.new(|cx| {
+        let mut projects = fixtures::trusting(git.clone());
+        projects.set_language_servers(Arc::new(FakeLanguageServers), cx);
+        projects
+    });
+    let build = |cx: &mut Context<_>| {
+        let (pull, _, on_forge) = reading::unfinished_on_forge(&git, cx);
+        let worktree = fixtures::TARKKA_ROOT.into();
+        let sign_in = cx.new(|_| SignIn::unanswered());
+        ReadingView::pull_request(pull, on_forge, worktree, projects, sign_in, cx)
+    };
+    show(build, then, window, cx)
 }
 
 /// The same, once `set_up` changed how its forge answers.
@@ -1043,6 +1123,34 @@ pub(crate) fn mocks() -> Vec<Mock> {
                 view.line_menu.highlight(Some(0));
             };
             from_git(FakeGit::default(), |_| {}, then, window, cx)
+        }),
+        mock_window::mock("reading", "problems", |window, cx| {
+            analyzed(
+                |view, window, cx| view.show_unfinished(window, cx),
+                window,
+                cx,
+            )
+        }),
+        mock_window::mock("reading", "hover", |window, cx| {
+            let then: Then = |view, window, cx| {
+                view.show_unfinished(window, cx);
+                view.show_code_card("waiting(&hold", dp(185.), window, cx);
+            };
+            analyzed(then, window, cx)
+        }),
+        mock_window::mock("reading", "hover_problem", |window, cx| {
+            let then: Then = |view, window, cx| {
+                view.show_unfinished(window, cx);
+                view.show_code_card("nme", dp(430.), window, cx);
+            };
+            analyzed(then, window, cx)
+        }),
+        mock_window::mock("reading", "language_link", |window, cx| {
+            let then: Then = |view, window, cx| {
+                view.show_unfinished(window, cx);
+                view.show_link("waiting(&hold", window, cx);
+            };
+            analyzed(then, window, cx)
         }),
         mock_window::mock("reading", "blame", |window, cx| {
             let then: Then = |view, window, cx| {

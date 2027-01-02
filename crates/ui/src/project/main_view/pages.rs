@@ -174,6 +174,10 @@ impl MainView {
             ReadingEvent::Shown(document) => self.worktree.projects.update(cx, |projects, cx| {
                 projects.analyze(&self.worktree.path, document, cx)
             }),
+            ReadingEvent::OpenDefinition(key, offset) => {
+                self.halves.use_half_with(&TabId::Item(page.entity_id()));
+                cx.emit(MainViewEvent::OpenDefinition(key.clone(), *offset));
+            }
             // Its tab closes it.
             ReadingEvent::Left => {}
             // Only a pull request is stacked.

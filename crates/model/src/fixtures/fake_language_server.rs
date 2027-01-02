@@ -17,7 +17,7 @@
 use std::{
     collections::HashSet,
     ops::Range,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
 
@@ -33,7 +33,7 @@ use crate::{
     DefinedIn, Definition, Diagnostic, DiagnosticSeverity, FileEvent, FixtureGap, Hover, InlayHint,
     InlayHintKind, ItemsSender, LanguageGroup, LanguageServerBackend, LanguageSession, OptionKind,
     ProgressSender, Reply, ServerOption, ServerOptions, ServerProvider, SessionFile, Stamped,
-    Started, Starting, SuppliedFile, TokenRole, TokenSpan, items_channel,
+    Started, Starting, SuppliedFile, TokenRole, TokenSpan, Workspace, items_channel,
 };
 
 /// Its Rust server's provider ID.
@@ -108,7 +108,7 @@ impl LanguageServerBackend for FakeLanguageServers {
 
     fn start(
         &self,
-        _worktree: &Path,
+        _workspace: Workspace<'_>,
         provider: &str,
         _options: &ServerOptions,
         _progress: ProgressSender,
@@ -133,6 +133,11 @@ impl LanguageServerBackend for FakeLanguageServers {
             items,
         }))
         .boxed()
+    }
+
+    /// Nothing is put there, as [`super::FakeGit`] writes no files.
+    fn checkouts(&self, _worktree: &Path) -> Result<PathBuf> {
+        Ok("/sample/pull-requests".into())
     }
 }
 

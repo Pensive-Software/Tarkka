@@ -46,18 +46,19 @@ use gpui::{
     App, Context, Entity, FocusHandle, Focusable, ListAlignment, ListOffset, ListState, Pixels,
     Subscription, Task, WeakEntity, Window, px,
 };
-use hover::HoverState;
-pub(crate) use hover::{HOVER_DELAY, LEAVE_DELAY};
+pub(crate) use hover::{HOVER_DELAY, HoverHost, HoverState, LEAVE_DELAY, Pointed, hang_hover};
 use model::{Document, DocumentEvent, LinesStamp, Rope, SyntaxViewport};
 use settings::Scope;
 use theme::{Dp, dp};
 
 pub use conflicts::{ConflictAnswered, ConflictStep, ConflictsPassed, ConflictsSettled};
 pub use definition::OpenDefinition;
+pub(crate) use definition::name_at;
 pub(crate) use diff_line::{LineStyle, line_rows, request_colors};
 pub(crate) use display_line::local_range;
 pub(crate) use keys::{Save, bind_keys};
 use line::Layouts;
+pub(crate) use line::PaintedLines;
 #[cfg(feature = "mocks")]
 pub(crate) use pane_render::ACCEPTS_ONE;
 pub(crate) use pane_render::{declare_settings as declare_conflict_settings, side_buttons};

@@ -5040,9 +5040,11 @@ name = "lsp"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "disk",
  "find-msvc-tools",
  "flate2",
  "futures",
+ "glob",
  "libc",
  "model",
  "notify",
@@ -5054,6 +5056,7 @@ dependencies = [
  "tempfile",
  "text",
  "toml 1.2.1+spec-1.1.0",
+ "toml_edit 0.25.19+spec-1.1.0",
  "ureq",
  "zip 9.9.0",
 ]

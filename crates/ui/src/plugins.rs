@@ -7,6 +7,7 @@
 //! stop servers. Finding them reads the disk, so that's done off the main thread.
 
 mod pages;
+mod pull_requests;
 
 use std::{sync::Arc, time::Duration};
 
@@ -78,6 +79,7 @@ pub fn declare_settings(backend: Arc<dyn LanguageServerBackend>, cx: &mut App) {
     for (old, new) in RENAMED {
         Settings::declare_renamed(old, new, cx);
     }
+    pull_requests::declare_settings(cx);
     let pages = Pages::new(backend.plugins(), backend.providers());
     pages.declare(cx);
     cx.set_global(Plugins {

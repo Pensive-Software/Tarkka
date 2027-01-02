@@ -264,6 +264,13 @@ impl Projects {
             DocumentEvent::Changed(_) | DocumentEvent::ReadAgain => {}
         })
         .detach();
+        if let Some(commit) = document.read(cx).pull_request_commit().cloned() {
+            let worktree = worktree.to_path_buf();
+            cx.observe_release(&document, move |this, _, cx| {
+                this.stop_unused_pull_request_servers(&worktree, &commit, cx)
+            })
+            .detach();
+        }
         self.update_worktree(worktree, cx, |state, cx| state.keep(key, &document, cx));
         Load::Ready(Opened::Document(document))
     }

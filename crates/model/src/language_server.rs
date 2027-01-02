@@ -1,8 +1,9 @@
 //! The trait that language server backends implement, and what a server reports about a file.
 //!
-//! A server analyzes the files in one worktree. Tarkka opens its copy of each uncommitted file
-//! there, so the server reads unsaved edits, and asks it about that text. Offsets are UTF-8
-//! bytes in the snapshot a result is stamped with, never the server's own coordinates.
+//! A server analyzes the files in one folder: a worktree, or a checkout of a pull request's newest
+//! commit. Tarkka opens its copy of each file there, so the server reads unsaved edits, and asks it
+//! about that text. Offsets are UTF-8 bytes in the snapshot a result is stamped with, never the
+//! server's own coordinates.
 //!
 //! A server can also supply files that are in no worktree, such as the source of a library's class.
 //! Tarkka opens one to show a definition in it, only to read, and asks the server about it too.
@@ -21,7 +22,7 @@ use std::{
     task::{Context, Poll},
 };
 
-use anyhow::{Result, anyhow};
+use anyhow::{Result, anyhow, bail};
 use futures::{
     FutureExt,
     channel::{mpsc, oneshot},
@@ -33,6 +34,19 @@ use language::TokenSpan;
 use text::{SourceStamp, TextSnapshot};
 
 use crate::{FileKey, Notice, Source};
+
+/// The folder a server analyzes, and whether a sandbox keeps it from the rest of the machine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Workspace<'a> {
+    pub folder: &'a Path,
+    /// For a pull request's files, the user's worktree of the repository they're opened from, whose
+    /// installed packages a server can use. `None` for a worktree itself.
+    pub opened_from: Option<&'a Path>,
+    /// Whether what the folder's code runs, such as Rust build scripts, is kept from the user's
+    /// files and keys. It is for a pull request's files, which whoever opened it wrote, and not
+    /// for a worktree of a repository the user trusts, where they'd run the same code themselves.
+    pub sandboxed: bool,
+}
 
 /// A server a backend can start, and the languages it analyzes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -211,18 +225,25 @@ pub trait LanguageServerBackend: Send + Sync + Debug {
     /// Every server it can start, which changes only when [`Self::refresh_plugins`] is called.
     fn providers(&self) -> Vec<ServerProvider>;
 
-    /// Starts the server `provider` names for the worktree at `worktree`, with `options` holding
+    /// Starts the server `provider` names for `workspace`, with `options` holding
     /// a value for each of its options, answering once it's installed, which can take minutes
     /// the first time, and its process runs. It then initializes in the background, and files
     /// opened meanwhile wait for it. `progress` hears about the work it does, such as setting up
     /// as it starts and indexing once it runs, until the server stops.
     fn start(
         &self,
-        worktree: &Path,
+        workspace: Workspace<'_>,
         provider: &str,
         options: &ServerOptions,
         progress: ProgressSender,
     ) -> Starting;
+
+    /// The folder that the files of pull requests go in, for servers to analyze, for the repository
+    /// that the worktree at `worktree` is of. It can make the folder, so call it off the main
+    /// thread. Fails when there's nowhere to keep one, as in a backend that never needs one.
+    fn checkouts(&self, _worktree: &Path) -> Result<PathBuf> {
+        bail!("there's nowhere to keep a pull request's files")
+    }
 
     /// The plugins its servers are from. A backend without plugins has one for each server.
     fn plugins(&self) -> Vec<PluginSummary> {
@@ -623,11 +644,15 @@ impl Definition {
         }
     }
 
-    /// The file it's in, as `server`, by provider ID, told of it.
-    pub(crate) fn key(self, server: SharedString) -> FileKey {
+    /// The file it's in, as `server`, by provider ID, told a file from `asked` of it. What a pull
+    /// request's file uses is the pull request's too.
+    pub(crate) fn key(self, server: SharedString, asked: &Source) -> FileKey {
         match self.file {
             DefinedIn::Worktree(path) => FileKey {
-                source: Source::Uncommitted,
+                source: match asked {
+                    Source::Between { .. } => asked.clone(),
+                    _ => Source::Uncommitted,
+                },
                 path,
             },
             DefinedIn::Supplied(file) => FileKey::supplied(server, file),

@@ -10,6 +10,10 @@ use std::{
 use anyhow::{Context as _, Result};
 use model::{FolderContents, TomlFile};
 
+mod links;
+
+pub use links::{list_links, remove_links};
+
 /// How many links in a row are followed before they count as a loop.
 const MOST_LINKS: usize = 32;
 

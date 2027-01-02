@@ -1,12 +1,9 @@
-use std::{
-    path::Path,
-    sync::{Arc, Mutex},
-};
+use std::sync::{Arc, Mutex};
 
 use gpui::{AppContext as _, TestAppContext};
 use model::{
     FileKey, LanguageServerBackend, ProgressSender, ServerOptions, ServerProvider, Source,
-    Starting,
+    Starting, Workspace,
     fixtures::{FakeConfig, FakeLanguageServers, SYNTAX_SAMPLE, TARKKA, TARKKA_ROOT},
 };
 
@@ -43,13 +40,13 @@ impl LanguageServerBackend for Started {
 
     fn start(
         &self,
-        worktree: &Path,
+        workspace: Workspace<'_>,
         provider: &str,
         options: &ServerOptions,
         progress: ProgressSender,
     ) -> Starting {
         self.0.lock().unwrap().push(provider.into());
-        FakeLanguageServers.start(worktree, provider, options, progress)
+        FakeLanguageServers.start(workspace, provider, options, progress)
     }
 }
 

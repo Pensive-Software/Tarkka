@@ -2,8 +2,11 @@
 //! source folders, and the libraries each part compiles against. [`gradle`] runs its Gradle
 //! wrapper, and [`maven`] its Maven.
 //!
-//! A build is a program, and a pull request under review can change it, so it runs in a sandbox
-//! of its own, like rust-analyzer's build scripts do. It gets:
+//! In the user's own worktrees a build runs as they'd run it themselves, with their environment and
+//! home folder, but for the copy and the tool's own folders below.
+//!
+//! A build is a program, and a pull request under review can change it, so for one it runs in a
+//! sandbox of its own, like rust-analyzer's build scripts do. It gets:
 //!
 //! - a copy of the worktree, so nothing it writes, such as a Git hook, lands in the worktree. The
 //!   copy leaves out what Git ignores, which is where keys and tokens are kept, and the
@@ -16,8 +19,8 @@
 //!   in the copy or that repository somewhere, but nothing else of the user's.
 //!
 //! Tarkka's own process writes nothing in folders a build may change, where a build could leave a
-//! link that leads elsewhere. The copy is made by a plugin host, in a sandbox that may only read
-//! the worktree and change the build's folder.
+//! link that leads elsewhere. The copy is made by a plugin host, for a pull request in a sandbox
+//! that may only read its files and change the build's folder.
 
 mod gradle;
 mod jdk;
@@ -59,6 +62,8 @@ use crate::{
 const AGENT: &[u8] = include_bytes!("../java-agent/sandbox-agent.jar");
 /// The agent's name in the build's folder.
 const AGENT_NAME: &str = "sandbox-agent.jar";
+/// Names the options every JVM takes from its environment.
+const JAVA_OPTIONS: &str = "JAVA_TOOL_OPTIONS";
 /// The longest a build may take. The first of a large project downloads gigabytes.
 const LONGEST: Duration = Duration::from_secs(45 * 60);
 /// How often a build is checked for having ended, or its server having stopped.
@@ -132,6 +137,8 @@ pub(crate) struct WorktreeBuilds {
     build_sandbox: String,
     host: HostCommand,
     places: Places,
+    /// Whether builds, and the copy they run in, have sandboxes.
+    sandboxed: bool,
     sandbox_state: PathBuf,
     files: ListFiles,
     reads_repository: bool,
@@ -153,6 +160,8 @@ pub(crate) struct Tools {
     pub plugin: String,
     pub host: HostCommand,
     pub places: Places,
+    /// Whether builds run in a sandbox.
+    pub sandboxed: bool,
     pub sandbox_state: PathBuf,
     pub files: ListFiles,
     /// Whether builds may read the user's own local Maven repository.
@@ -178,6 +187,7 @@ impl WorktreeBuilds {
             plugin,
             host,
             places,
+            sandboxed,
             sandbox_state,
             files,
             reads_repository,
@@ -190,6 +200,7 @@ impl WorktreeBuilds {
             build_sandbox: format!("build.{plugin}.{}", path_key(&repository)),
             host,
             places,
+            sandboxed,
             sandbox_state,
             files,
             reads_repository,
@@ -229,8 +240,8 @@ impl WorktreeBuilds {
         }
     }
 
-    /// Copies the worktree, `files` and the agent into the build's folder, in a sandbox, with
-    /// `more` files beside the agent.
+    /// Copies the worktree, `files` and the agent into the build's folder, with `more` files beside
+    /// the agent.
     fn copy(
         &self,
         files: Vec<BuildFile>,
@@ -248,14 +259,14 @@ impl WorktreeBuilds {
             }
             inputs.push((format!("{}/{}", mirror::FILES, file.name), file.contents));
         }
-        let policy = Policy {
+        let policy = self.sandboxed.then(|| Policy {
             name: self.copy_sandbox.clone(),
             read: vec![self.worktree.clone()],
             write: vec![self.folders.build.clone()],
             state: Some(self.sandbox_state.clone()),
             network: false,
             listen: false,
-        };
+        });
         process::mirror(
             &self.host,
             policy,
@@ -289,9 +300,11 @@ impl WorktreeBuilds {
         found.map(|found| found.path)
     }
 
-    /// Runs `jdk`'s Java in the build's sandbox, which may change the worktree's build folder and
-    /// `shared`, the repository's folder for the build tool, and read `jdks` and `read`. Every JVM
-    /// the build starts gets `options`, as well as those that give it folders of its own.
+    /// Runs `jdk`'s Java in the copy of the worktree. Every JVM the build starts gets `options`.
+    ///
+    /// The build's sandbox, if it has one, may change the worktree's build folder and `shared`, the
+    /// repository's folder for the build tool, and read `jdks` and `read`, and more options give it
+    /// folders of its own there.
     fn java(
         &self,
         jdk: &Path,
@@ -300,6 +313,20 @@ impl WorktreeBuilds {
         read: &[PathBuf],
         options: &str,
     ) -> sandbox::Command {
+        if !self.sandboxed {
+            let mut command = sandbox::Command::unconfined(java(jdk));
+            command
+                .current_dir(self.project())
+                .stderr(Stderr::Output)
+                .env("JAVA_HOME", jdk);
+            if !options.is_empty() {
+                // After the user's own, as the last of two alike is used.
+                let mut all = std::env::var_os(JAVA_OPTIONS).unwrap_or_default();
+                all.push(options);
+                command.env(JAVA_OPTIONS, all);
+            }
+            return command;
+        }
         let build = &self.folders.build;
         let (temp, user) = (shared.join("temp"), shared.join("user"));
         let policy = Policy {
@@ -331,7 +358,7 @@ impl WorktreeBuilds {
             .temp(&temp)
             .stderr(Stderr::Output)
             .env("JAVA_HOME", jdk)
-            .env("JAVA_TOOL_OPTIONS", options)
+            .env(JAVA_OPTIONS, options)
             .env("HOME", &user);
         if cfg!(windows) {
             command.env("USERPROFILE", &user);
@@ -431,7 +458,10 @@ impl WorktreeBuilds {
 impl Build for WorktreeBuilds {
     fn run(&self, call: BuildCall, cancelled: Cancelled<'_>) -> Built {
         let settings = maven::installed_settings(&self.places);
-        if let Some(why) = maven::exposed(&settings, sandbox::reads_anyway) {
+        // Without a sandbox, it reads what the user's own builds do.
+        if self.sandboxed
+            && let Some(why) = maven::exposed(&settings, sandbox::reads_anyway)
+        {
             return Err(BuildError::Failed(why));
         }
         match call {

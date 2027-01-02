@@ -1,18 +1,23 @@
 //! The language server backend: it starts rust-analyzer and tsgo over the Language Server
 //! Protocol, from the pinned releases it installs in a folder of its own. A server in a project,
-//! such as one in `node_modules`, never runs, as a repository under review could plant one. Each
-//! runs in a sandbox, since what a server runs from the repository, such as rust-analyzer's build
-//! scripts and proc macros, a pull request under review can change. See [`policy`].
+//! such as one in `node_modules`, never runs, as a pull request could plant one. One that analyzes
+//! a pull request runs in a sandbox, since the pull request can change what a server runs from the
+//! repository, such as rust-analyzer's build scripts and proc macros. See [`policy`].
 //!
-//! It also starts the servers plugins add, which run as WebAssembly in a sandbox. See the
-//! `plugin` crate.
+//! It also starts the servers plugins add, which run as WebAssembly. Those of a plugin the user
+//! hasn't trusted always run in a sandbox too, as that guards against the plugin. See the `plugin`
+//! crate.
 
 mod cargo_config;
+#[cfg(any(windows, test))]
+mod cargo_members;
 mod install;
+mod packages;
 mod policy;
 mod protocol;
 mod servers;
 mod session;
+mod status;
 mod uri;
 mod wire;
 
@@ -30,16 +35,18 @@ use futures::{FutureExt, channel::oneshot, future};
 use model::{
     FoldersOff, LanguageGroup, LanguageServerBackend, Notice, Origin, PluginChoices, PluginSource,
     PluginSummary, ProgressSender, ServerOptions, ServerProvider, SetupProgress, Severity, Started,
-    Starting, Trusted,
+    Starting, Trusted, Workspace,
 };
 pub use plugin::{
     HOST_FLAG as PLUGIN_HOST_FLAG, HostCommand as PluginHost, run_host as run_plugin_host,
 };
 use plugin::{Plugin, PluginServers, bundled::Pin, cache};
+use sandbox::folders::{prune, record, repository};
 
 use install::Installs;
+use packages::Packages;
 use servers::{ServerCommand, ServerKind};
-use session::Session;
+use session::{Server, Session};
 
 /// Where plugins come from.
 #[derive(Clone)]
@@ -251,14 +258,14 @@ impl LanguageServerBackend for LanguageServers {
     /// None of its own servers has options yet. A plugin's get theirs as they start.
     fn start(
         &self,
-        worktree: &Path,
+        workspace: Workspace<'_>,
         provider: &str,
         options: &ServerOptions,
         progress: ProgressSender,
     ) -> Starting {
         let plugins = &self.found().servers;
         if plugins.has(provider) {
-            return plugins.start(worktree, provider, options, self.cache(), progress);
+            return plugins.start(workspace, provider, options, self.cache(), progress);
         }
         let Some(kind) = ServerKind::named(provider) else {
             return future::ready(Err(anyhow!(
@@ -267,7 +274,8 @@ impl LanguageServerBackend for LanguageServers {
             .boxed();
         };
         let folder = self.cache().as_deref().map(cache::servers);
-        let worktree = worktree.to_path_buf();
+        let (at, sandboxed) = (workspace.folder.to_path_buf(), workspace.sandboxed);
+        let opened_from = workspace.opened_from.map(Path::to_path_buf);
         let (answer, answered) = oneshot::channel();
         let spawned = thread::Builder::new()
             .name(format!("{} start", kind.program()))
@@ -280,7 +288,12 @@ impl LanguageServerBackend for LanguageServers {
                 }
                 answer
                     .send(installed.and_then(|(command, folder)| {
-                        run(kind, &worktree, &command, &folder, progress)
+                        let workspace = Workspace {
+                            folder: &at,
+                            opened_from: opened_from.as_deref(),
+                            sandboxed,
+                        };
+                        run(kind, workspace, &command, &folder, progress)
                     }))
                     .ok();
             });
@@ -293,6 +306,16 @@ impl LanguageServerBackend for LanguageServers {
                 .unwrap_or_else(|_| Err(anyhow!("{} stopped starting", kind.program())))
         }
         .boxed()
+    }
+
+    fn checkouts(&self, worktree: &Path) -> Result<PathBuf> {
+        let cache = self.cache().context(
+            "There's no folder to keep a pull request's files in. Set cache.folder in \
+             settings.toml to choose one",
+        )?;
+        let checkouts = checkouts(&cache::servers(&cache));
+        prune(&checkouts);
+        record(&checkouts, &repository(worktree))
     }
 
     fn plugins(&self) -> Vec<PluginSummary> {
@@ -429,19 +452,36 @@ fn install(kind: ServerKind, folder: Option<PathBuf>) -> Result<(ServerCommand, 
     Ok((command, folder))
 }
 
-/// Starts `kind` for `worktree` with `command`, in a sandbox whose folders are in `folder`, telling
-/// `progress` about the work it does.
+/// Holds a folder for each repository with the checkouts of its pull requests, given the folder
+/// servers are installed in.
+fn checkouts(servers: &Path) -> PathBuf {
+    servers.join("pull-requests")
+}
+
+/// Starts `kind` for `workspace` with `command`, with the folders of its sandbox in `folder`,
+/// telling `progress` about the work it does.
 fn run(
     kind: ServerKind,
-    worktree: &Path,
+    workspace: Workspace<'_>,
     command: &ServerCommand,
     folder: &Path,
     progress: ProgressSender,
 ) -> Result<Started> {
-    let root_uri = uri::folder_uri(worktree)?;
-    let sandboxed = policy::command(kind, worktree, command, folder)?;
+    let root_uri = uri::folder_uri(workspace.folder)?;
+    let packages = match workspace.opened_from {
+        Some(worktree) if kind == ServerKind::TsGo => packages::link(workspace.folder, worktree)
+            .unwrap_or_else(|error| {
+                eprintln!("Couldn't link the packages a pull request uses: {error:#}");
+                Packages::default()
+            }),
+        _ => Packages {
+            folders: Vec::new(),
+            all_found: true,
+        },
+    };
+    let launch = policy::launch(kind, workspace, command, folder, packages.folders)?;
     let setup = SetupProgress::new(&progress);
-    let mut child = sandboxed
+    let mut child = launch
         .command
         .spawn_reporting(&|fraction| setup.report(fraction))
         .with_context(|| format!("Couldn't run {}", command.program.display()))?;
@@ -454,8 +494,12 @@ fn run(
         root_uri,
         BufReader::new(stdout),
         stdin,
-        Some(child),
-        sandboxed.lockfile,
+        Server {
+            process: Some(child),
+            lockfile: launch.lockfile,
+            // Each import of a package it can't find would be one.
+            hides_problems: !packages.all_found,
+        },
         progress,
     )
 }

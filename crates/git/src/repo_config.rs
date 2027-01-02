@@ -31,12 +31,29 @@ pub(crate) fn overrides(listed: &[u8]) -> Vec<(OsString, &'static str)> {
         } else if let Some(section) = filter_section(key)
             && !value.is_empty()
         {
-            overrides.push((os_string(key), ""));
-            // Git fails a required filter that has no command.
-            overrides.push((os_string(&[section, b".required"].concat()), "false"));
+            overrides.extend(switched_off(key, section));
         }
     }
     overrides
+}
+
+/// Reads `LIST`: a key and value for each filter any config names, the user's own too, that
+/// switches it off.
+pub(crate) fn without_filters(listed: &[u8]) -> Vec<(OsString, &'static str)> {
+    let settings = listed.split(|&byte| byte == 0).skip(1).step_by(2);
+    let keys = settings.filter_map(|setting| setting.split(|&byte| byte == b'\n').next());
+    keys.filter_map(|key| Some((key, filter_section(key)?)))
+        .flat_map(|(key, section)| switched_off(key, section))
+        .collect()
+}
+
+/// What switches off the filter `section`, whose command is at `key`.
+fn switched_off(key: &[u8], section: &[u8]) -> [(OsString, &'static str); 2] {
+    [
+        (os_string(key), ""),
+        // Git fails a required filter that has no command.
+        (os_string(&[section, b".required"].concat()), "false"),
+    ]
 }
 
 fn filter_section(key: &[u8]) -> Option<&[u8]> {

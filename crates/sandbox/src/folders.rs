@@ -73,13 +73,28 @@ pub fn prune(folders: &Path) {
             continue;
         };
         if gone(Path::new(&of)) {
-            fs::remove_dir_all(entry.path()).ok();
-            let beside = format!("{name}.");
-            for entry in fs::read_dir(folders).into_iter().flatten().flatten() {
-                if (entry.file_name().to_str()).is_some_and(|name| name.starts_with(&beside)) {
-                    fs::remove_file(entry.path()).ok();
-                }
-            }
+            remove(folders, name);
+        }
+    }
+}
+
+/// Removes the folder in `folders` for `of`, a repository or worktree, if it has one, with what's
+/// beside it that starts with its name.
+pub fn forget(folders: &Path, of: &Path) {
+    let name = path_key(of);
+    if folders.join(&name).exists() {
+        remove(folders, &name);
+    }
+}
+
+/// Removes the folder `name` in `folders`, and what's beside it that starts with its name, such as
+/// its record.
+fn remove(folders: &Path, name: &str) {
+    fs::remove_dir_all(folders.join(name)).ok();
+    let beside = format!("{name}.");
+    for entry in fs::read_dir(folders).into_iter().flatten().flatten() {
+        if (entry.file_name().to_str()).is_some_and(|name| name.starts_with(&beside)) {
+            fs::remove_file(entry.path()).ok();
         }
     }
 }

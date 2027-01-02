@@ -24,6 +24,19 @@ fn switches_off_the_commands_the_repository_sets() {
 }
 
 #[test]
+fn switches_off_the_users_own_filters_too_when_asked() {
+    let listed = "system\0filter.lfs.smudge\ngit-lfs smudge -- %f\0\
+                      global\0filter.lfs.required\ntrue\0\
+                      local\0core.editor\nvim\0";
+    let off = without_filters(listed.as_bytes());
+    let expected = [
+        ("filter.lfs.smudge".into(), ""),
+        ("filter.lfs.required".into(), "false"),
+    ];
+    assert_eq!(off, expected);
+}
+
+#[test]
 fn leaves_the_users_own_config_alone() {
     let listed = "global\0filter.lfs.clean\ngit-lfs clean -- %f\0\
                       system\0core.fsmonitor\n./watch\0";

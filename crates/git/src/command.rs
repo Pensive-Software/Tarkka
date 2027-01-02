@@ -79,6 +79,7 @@ impl GitCli {
                 Trust::Restricted => None,
             },
             overrides: Vec::new(),
+            apart: None,
         };
         if trust == Trust::Restricted {
             // Listing the config runs nothing it names, so it needs no overrides itself.
@@ -105,7 +106,15 @@ pub(crate) struct Runner<'a> {
     limit: Option<Duration>,
     /// Missing until a first write has waited for it, which a read never does.
     shell_path: Option<&'a OsStr>,
+    /// Settings that win over every config file.
     overrides: Vec<(OsString, &'static str)>,
+    apart: Option<Apart<'a>>,
+}
+
+/// The files and index Git uses in place of the worktree's.
+struct Apart<'a> {
+    files: &'a Path,
+    index: &'a Path,
 }
 
 /// How long Git that may not ask for a password runs. Nobody can answer it, so a remote that
@@ -141,6 +150,21 @@ impl<'a> Runner<'a> {
         Self {
             prompts,
             limit,
+            ..self
+        }
+    }
+
+    /// Has Git write the worktree's files in `files`, and its index at `index`, with `settings`
+    /// over those of every config file.
+    pub(crate) fn apart(
+        self,
+        files: &'a Path,
+        index: &'a Path,
+        settings: Vec<(OsString, &'static str)>,
+    ) -> Self {
+        Self {
+            overrides: settings,
+            apart: Some(Apart { files, index }),
             ..self
         }
     }
@@ -190,6 +214,13 @@ impl<'a> Runner<'a> {
             // A partial clone fetches an object it's missing, running the transport its config
             // names. This allows no transport, whatever the config says, so the fetch fails first.
             command.env("GIT_ALLOW_PROTOCOL", "none");
+        }
+        if let Some(Apart { files, index }) = self.apart {
+            command
+                .env("GIT_WORK_TREE", files)
+                .env("GIT_INDEX_FILE", index);
+        }
+        if !self.overrides.is_empty() {
             // These win over every config file and, unlike `-c`, keep a key with `=` in it whole.
             command.env("GIT_CONFIG_COUNT", self.overrides.len().to_string());
             for (index, (key, value)) in self.overrides.iter().enumerate() {

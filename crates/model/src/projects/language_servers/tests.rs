@@ -13,11 +13,11 @@ use text::TextSnapshot;
 use super::*;
 use crate::OptionValue;
 use crate::{
-    FileEvent, FileKey, ItemTone, ItemsSender, ProgressSender, SessionFile, SetupProgress, Source,
-    Starting,
+    FileEvent, FileKey, ItemTone, ItemsSender, ProgressSender, PullRequestCommits, SessionFile,
+    SetupProgress, Source, Starting,
     fixtures::{
-        self, FAKE_JAVA_SERVERS, FAKE_SERVER, FakeLanguageServers, LANGUAGE_SAMPLE, SYNTAX_SAMPLE,
-        TARKKA, TARKKA_ROOT,
+        self, FAKE_JAVA_SERVERS, FAKE_SERVER, FakeGit, FakeLanguageServers, LANGUAGE_SAMPLE,
+        SYNTAX_SAMPLE, TARKKA, TARKKA_ROOT,
     },
     items_channel,
 };
@@ -44,14 +44,18 @@ impl LanguageServerBackend for Controlled {
         FakeLanguageServers.providers()
     }
 
+    fn checkouts(&self, worktree: &Path) -> Result<PathBuf> {
+        FakeLanguageServers.checkouts(worktree)
+    }
+
     fn start(
         &self,
-        worktree: &Path,
+        workspace: Workspace<'_>,
         provider: &str,
         options: &ServerOptions,
         progress: ProgressSender,
     ) -> Starting {
-        let starting = FakeLanguageServers.start(worktree, provider, options, progress.clone());
+        let starting = FakeLanguageServers.start(workspace, provider, options, progress.clone());
         let (gate, opened) = oneshot::channel();
         self.gates.lock().unwrap().push(gate);
         let running = Arc::new(AtomicBool::new(true));
@@ -282,7 +286,13 @@ async fn a_servers_items_show_in_its_worktree_until_it_removes_them_or_stops(
     let click = |worktree: &str, cx: &mut TestAppContext| {
         projects.read_with(cx, |projects, _| {
             let worktree = Path::new(worktree);
-            projects.act_on_language_server_item(worktree, FAKE_SERVER, "Build failed", "retry")
+            let server = ServerItems {
+                provider: FAKE_SERVER.into(),
+                commit: None,
+                server: rust.into(),
+                items: Vec::new(),
+            };
+            projects.act_on_language_server_item(worktree, &server, "Build failed", "retry")
         });
         std::mem::take(&mut *servers.clicks.lock().unwrap())
     };
@@ -309,7 +319,7 @@ async fn items_a_server_keeps_changing_are_drawn_only_so_often(cx: &mut TestAppC
         actions: Vec::new(),
     };
     let (mut show, items) = items_channel();
-    let key = (PathBuf::from(TARKKA_ROOT), FAKE_SERVER.to_owned());
+    let key = SessionKey::of_worktree(Path::new(TARKKA_ROOT), FAKE_SERVER);
     projects.update(cx, |projects, cx| {
         let worktree = Path::new(TARKKA_ROOT);
         projects.show_language_server_items(worktree, FAKE_SERVER, Vec::new(), cx);
@@ -437,9 +447,16 @@ async fn a_restarted_server_survives_hearing_the_last_one_stopped(cx: &mut TestA
     });
 }
 
-/// The fake's servers, noting each start with the options it got.
+/// Where [`Recording`] has pull requests' files put.
+const CHECKOUTS: &str = "/checkouts";
+
+/// The fake's servers, noting each start with the options it got, and where it ran.
 #[derive(Debug, Default)]
-struct Recording(Mutex<Vec<(String, ServerOptions)>>);
+struct Recording(Mutex<Vec<(String, ServerOptions)>>, Mutex<Vec<Ran>>);
+
+/// The folder a server was started for, the worktree that was opened from, if any, and whether it
+/// has a sandbox.
+type Ran = (PathBuf, Option<PathBuf>, bool);
 
 impl LanguageServerBackend for Recording {
     fn providers(&self) -> Vec<ServerProvider> {
@@ -448,14 +465,24 @@ impl LanguageServerBackend for Recording {
 
     fn start(
         &self,
-        worktree: &Path,
+        workspace: Workspace<'_>,
         provider: &str,
         options: &ServerOptions,
         progress: ProgressSender,
     ) -> Starting {
         let start = (provider.to_owned(), options.clone());
         self.0.lock().unwrap().push(start);
-        FakeLanguageServers.start(worktree, provider, options, progress)
+        let ran = (
+            workspace.folder.to_path_buf(),
+            workspace.opened_from.map(Path::to_path_buf),
+            workspace.sandboxed,
+        );
+        self.1.lock().unwrap().push(ran);
+        FakeLanguageServers.start(workspace, provider, options, progress)
+    }
+
+    fn checkouts(&self, _worktree: &Path) -> Result<PathBuf> {
+        Ok(CHECKOUTS.into())
     }
 }
 
@@ -578,6 +605,141 @@ async fn a_start_chosen_away_from_while_starting_leaves_the_one_after_it_alone(
     });
     let notices = cx.update(Notices::global);
     notices.read_with(cx, |notices, _| assert_eq!(notices.held().len(), 0));
+}
+
+/// Projects with the sample pull request, and its Rust files opened, each to be analyzed.
+async fn with_pull_request(
+    servers: &Arc<impl LanguageServerBackend + 'static>,
+    git: &Arc<FakeGit>,
+    cx: &mut TestAppContext,
+) -> (Entity<Projects>, Vec<Entity<Document>>) {
+    let root = Path::new(TARKKA_ROOT);
+    let (full, repository) = cx.update(|cx| fixtures::reading::everyday_pull_request(git, cx));
+    let commits = PullRequestCommits::new(&repository, &full.pull);
+    let projects = cx.new(|_| fixtures::trusting(git.clone()));
+    projects.update(cx, |projects, cx| {
+        projects.set_language_servers(servers.clone(), cx)
+    });
+    let compared = projects.update(cx, |projects, cx| projects.compare(root, commits, cx));
+    let compared = compared.await.unwrap();
+    let paths = compared.files.iter().map(|file| file.path.clone());
+    let rust = paths.filter(|path| path.extension().is_some_and(|it| it == "rs"));
+    let opening = projects.update(cx, |projects, cx| {
+        projects.open_files(root, &compared.source, rust, cx)
+    });
+    let mut documents = Vec::new();
+    for opening in opening {
+        let document = opening.await.document().unwrap().clone();
+        projects.update(cx, |projects, cx| projects.analyze(root, &document, cx));
+        documents.push(document);
+    }
+    cx.run_until_parked();
+    (projects, documents)
+}
+
+#[gpui::test]
+async fn a_pull_requests_files_have_a_sandboxed_server_until_none_is_open(cx: &mut TestAppContext) {
+    let (servers, git) = (Arc::new(Recording::default()), Arc::new(FakeGit::default()));
+    let (projects, mut documents) = with_pull_request(&servers, &git, cx).await;
+    let analyzed = |documents: &[Entity<Document>], cx: &mut TestAppContext| {
+        (documents.iter())
+            .filter(|document| {
+                document.read_with(cx, |it, _| it.language_server() == Some(FAKE_SERVER))
+            })
+            .count()
+    };
+    let started = || std::mem::take(&mut *servers.1.lock().unwrap());
+    let checkout = Path::new(CHECKOUTS).join("0");
+    let of_pull_request = |sandboxed| (checkout.clone(), Some(TARKKA_ROOT.into()), sandboxed);
+    assert!(documents.len() > 1);
+    // All but those it deletes.
+    assert!(analyzed(&documents, cx) > 1);
+    // One for all of them.
+    assert_eq!(started(), [of_pull_request(true)]);
+    assert!(git.holds_files_apart());
+
+    // The worktree's own file has another, without a sandbox.
+    let key = FileKey {
+        source: Source::Uncommitted,
+        path: LANGUAGE_SAMPLE.into(),
+    };
+    let opening = projects.update(cx, |projects, cx| {
+        projects.open_document(TARKKA_ROOT.into(), key, cx)
+    });
+    let own = opening.await;
+    cx.run_until_parked();
+    assert_eq!(started(), [(TARKKA_ROOT.into(), None, false)]);
+
+    // Trusting who opens them starts the pull request's alone again.
+    let trust = ServerChoices {
+        trusts_pull_requests: true,
+        ..ServerChoices::default()
+    };
+    projects.update(cx, |projects, cx| {
+        projects.set_server_choices([(TARKKA, trust)], cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(started(), [of_pull_request(false)]);
+    assert!(analyzed(&documents, cx) > 1);
+
+    let last = documents.pop().unwrap();
+    cx.update(|_| documents.clear());
+    assert!(git.holds_files_apart());
+    cx.update(|_| drop(last));
+    assert!(!git.holds_files_apart());
+    let own = own.document().unwrap();
+    own.read_with(cx, |it, _| {
+        assert_eq!(it.language_server(), Some(FAKE_SERVER))
+    });
+    assert_eq!(started(), []);
+}
+
+#[gpui::test]
+async fn what_a_pull_requests_server_shows_says_so_and_a_click_reaches_it(cx: &mut TestAppContext) {
+    let (servers, git) = (
+        Arc::new(Controlled::default()),
+        Arc::new(FakeGit::default()),
+    );
+    let (projects, _documents) = with_pull_request(&servers, &git, cx).await;
+    servers.gates.lock().unwrap().remove(0).send(()).unwrap();
+    cx.run_until_parked();
+    servers.items.lock().unwrap()[0].send(vec![ServerItem {
+        id: "status".into(),
+        label: "Workspace not loaded".into(),
+        icon: None,
+        tone: ItemTone::Error,
+        description: None,
+        actions: Vec::new(),
+    }]);
+    cx.run_until_parked();
+    projects.read_with(cx, |projects, _| {
+        let root = Path::new(TARKKA_ROOT);
+        let shown = projects.language_server_items(root);
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].server, "rust-analyzer (pull request)");
+        projects.act_on_language_server_item(root, &shown[0], "status", "reload");
+    });
+    assert_eq!(*servers.clicks.lock().unwrap(), ["status reload"]);
+}
+
+#[gpui::test]
+async fn what_a_pull_requests_file_uses_is_defined_in_the_pull_request(cx: &mut TestAppContext) {
+    let (servers, git) = (Arc::new(Recording::default()), Arc::new(FakeGit::default()));
+    let (_projects, documents) = with_pull_request(&servers, &git, cx).await;
+    let declares = |document: &Document| {
+        let text = document.snapshot().rope().to_string();
+        let name = text.find("fn ")? + "fn ".len();
+        document.language_server().map(|_| name)
+    };
+    let (document, name) = (documents.iter())
+        .find_map(|it| Some((it, it.read_with(cx, |it, _| declares(it))?)))
+        .expect("one declares a function");
+    let (key, offset) = document
+        .update(cx, |it, cx| it.definition(name, cx))
+        .await
+        .expect("it's where it's declared");
+    assert_eq!(offset, name);
+    document.read_with(cx, |it, _| assert_eq!(*it.key(), key));
 }
 
 /// Servers a test adds, replaces and removes while Tarkka runs.

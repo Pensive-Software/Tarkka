@@ -2,8 +2,10 @@
 //! pointer, and clicking it moves the cursor to the definition, in this file, another, or one that
 //! only the language server has, such as the source of a library's class.
 
+use std::ops::Range;
+
 use gpui::{App, Context, EventEmitter, Modifiers, ModifiersChangedEvent, Pixels, Point, Window};
-use model::FileKey;
+use model::{FileKey, Rope};
 
 use super::{Editor, hover::word_at};
 use crate::text_editing::{Selection, TextEditing as _};
@@ -13,6 +15,12 @@ use crate::text_editing::{Selection, TextEditing as _};
 pub struct OpenDefinition(pub FileKey);
 
 impl EventEmitter<OpenDefinition> for Editor {}
+
+/// The word at the byte `offset` of `text`, when it could be a symbol's name.
+pub(crate) fn name_at(text: &Rope, offset: usize) -> Option<Range<usize>> {
+    let under = text.get_char(text.try_byte_to_char(offset).ok()?)?;
+    (under.is_alphanumeric() || under == '_').then(|| word_at(text, offset))
+}
 
 pub(super) struct PendingDefinition {
     key: FileKey,
@@ -34,11 +42,7 @@ impl Editor {
             .filter(|document| document.read(cx).language_server().is_some())
             .filter(|_| modifiers.secondary(cx) && !self.selecting)
             .and_then(|_| self.source_under(position))
-            .and_then(|offset| {
-                let text = self.text(cx)?;
-                let under = text.char(text.byte_to_char(offset));
-                (under.is_alphanumeric() || under == '_').then(|| word_at(text, offset))
-            });
+            .and_then(|offset| name_at(self.text(cx)?, offset));
         if self.link != link {
             self.link = link;
             cx.notify();

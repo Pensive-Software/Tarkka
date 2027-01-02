@@ -234,6 +234,36 @@ fn a_sandboxed_program_keeps_only_the_variables_it_needs_and_those_it_is_given()
     );
 }
 
+#[test]
+fn an_unconfined_program_reaches_what_the_user_does_and_ends_when_killed() {
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("file.txt");
+    let steps = [
+        step("write", &file),
+        step("read", &file),
+        // Which Cargo sets for the test.
+        "env CARGO_MANIFEST_DIR".into(),
+    ];
+    let unconfined = || Command::unconfined(std::env::current_exe().unwrap());
+    assert_eq!(
+        probe_with(unconfined(), &steps, &|_| panic!(
+            "there's nothing to set up"
+        )),
+        ["write worked", "read worked", "env worked"]
+    );
+
+    let mut command = unconfined();
+    command
+        .args(["tests::probe", "--exact", "--nocapture", "--test-threads=1"])
+        .env(PROBE, "wait -");
+    let mut child = command.spawn().unwrap();
+    // Its input stays open, so only killing it ends it.
+    let _input = child.stdin.take();
+    assert!(child.try_wait().unwrap().is_none());
+    child.kill().unwrap();
+    assert!(!child.wait().unwrap().success());
+}
+
 #[cfg(unix)]
 #[test]
 fn what_a_sandboxed_program_started_ends_with_it_after_it_ends_itself() {

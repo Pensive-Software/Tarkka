@@ -18,6 +18,7 @@ use super::{
     Editor,
     diff_line::{added_words, removed_words},
     display_line::{DisplayLine, InlineText, Underlines, local_range, runs},
+    hover::{HoverHost, hang_hover},
     keys::CONTEXT,
     line::{LineElement, LineInteraction, LineSelection},
     read_only::Look,
@@ -210,24 +211,15 @@ impl Editor {
                 .narrow(panes)
                 .blame(blame.clone())
                 .marks(self.marks_rows());
-            let Some((x, row_below, card)) = self.hover_card(line, cx) else {
-                return row.into_any_element();
-            };
-            // The card hangs from this row, which in the three panes starts a pane in.
-            let x = if panes {
-                x - self.list.viewport_bounds().size.width / 3.
-            } else {
-                x
-            };
-            // Right below the row it's on, so the pointer reaches it without crossing other text,
-            // from where it rests.
-            let top = window.line_height() * (row_below + 1) as f32;
-            let this = this.clone();
-            let on_hover = move |hovered, cx: &mut App| {
-                this.update(cx, |this, cx| this.hover_card_hovered(hovered, cx))
-                    .ok();
-            };
-            hang(row, card, (x, top.into()), on_hover, window)
+            hang_hover(
+                row.into_any_element(),
+                line,
+                self.hover.as_ref(),
+                window.line_height(),
+                this.clone(),
+                window,
+                cx,
+            )
         };
         match row.clone() {
             Row::Line { line, .. } if self.conflicts.is_stray(line) => {
@@ -427,7 +419,7 @@ pub(super) fn read_only(row: impl IntoElement) -> AnyElement {
 
 /// Gives disjoint ranges of the line's text. Where problems overlap, the most severe shows. A
 /// hint's isn't drawn, since it's in the hover card.
-fn problems(
+pub(super) fn problems(
     diagnostics: &[Diagnostic],
     start: usize,
     text: &str,

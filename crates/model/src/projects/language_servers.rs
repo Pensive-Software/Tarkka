@@ -1,5 +1,11 @@
 //! The language servers started for each worktree, and the documents each one analyzes.
 //!
+//! A pull request's files have servers of their own. They read a checkout of its newest commit,
+//! kept apart from the user's worktrees, and stop once none of its files is open. Whoever opened
+//! the pull request wrote what such a server may run, so it's sandboxed unless the project trusts
+//! everyone who can open one. A worktree's servers aren't, since the repository is trusted before
+//! any starts.
+//!
 //! A server starts the first time a document in its language opens in a trusted repository, so a
 //! review of files no server covers never starts one. One that fails to start, or stops, isn't
 //! tried again until it's turned off and on, or replaced, so a broken server can't flood the
@@ -25,16 +31,16 @@ use anyhow::{Result, anyhow};
 use futures::{
     FutureExt as _, StreamExt as _,
     channel::mpsc,
-    future::{self, BoxFuture},
+    future::{self, BoxFuture, Shared},
 };
-use gpui::{Context, Entity, Task, WeakEntity};
+use gpui::{Context, Entity, SharedString, Task, WeakEntity};
 use language::{Capability, ProviderRegistration, Registry};
 
 use super::{ProjectId, Projects, Trust};
 use crate::{
-    Backend, Document, ItemsReceiver, LanguageGroup, LanguageServerBackend, LanguageSession,
-    Notice, Notices, Origin, ProgressUpdate, ServerItem, ServerOptions, ServerProgress,
-    ServerProvider, Severity, Started, SuppliedFile,
+    Backend, CheckedOut, Document, ItemsReceiver, LanguageGroup, LanguageServerBackend,
+    LanguageSession, Notice, Notices, Origin, ProgressUpdate, ServerItem, ServerOptions,
+    ServerProgress, ServerProvider, Severity, Started, SuppliedFile, Workspace,
 };
 
 /// How long after a server's items are drawn they can be drawn again.
@@ -43,15 +49,59 @@ const ITEMS_APART: Duration = Duration::from_millis(100);
 pub(super) struct LanguageServers {
     backend: Backend<dyn LanguageServerBackend>,
     providers: Vec<ServerProvider>,
-    /// By worktree and provider ID.
-    sessions: HashMap<(PathBuf, String), Slot>,
-    /// What each session in `sessions` started as, and with which options.
-    started_with: HashMap<(PathBuf, String), (Option<ServerProvider>, ServerOptions)>,
+    sessions: HashMap<SessionKey, Slot>,
+    /// How each session in `sessions` started.
+    started_with: HashMap<SessionKey, StartedWith>,
+    /// The files of each pull request that `sessions` has a server for, by worktree and commit.
+    checkouts: HashMap<(PathBuf, SharedString), CheckingOut>,
     /// What the next work a server begins is numbered, so the latest begun shows.
     next_work: u64,
     /// What the next start is numbered, so work a replaced start reports is ignored.
     next_start: u64,
 }
+
+/// Which server a session is of, and what it analyzes.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct SessionKey {
+    /// The worktree it's started from, whose trust and whose project's choices it follows.
+    worktree: PathBuf,
+    /// The newest commit of the pull request whose files it analyzes, or `None` for the
+    /// worktree's.
+    commit: Option<SharedString>,
+    /// The server's provider ID.
+    provider: String,
+}
+
+impl SessionKey {
+    /// The server `provider` for the files of `worktree` itself.
+    fn of_worktree(worktree: &Path, provider: &str) -> Self {
+        Self {
+            worktree: worktree.to_path_buf(),
+            commit: None,
+            provider: provider.to_owned(),
+        }
+    }
+
+    /// The server `provider` for `document`, opened in `worktree`.
+    fn of_document(worktree: &Path, document: &Document, provider: &str) -> Self {
+        Self {
+            commit: document.pull_request_commit().cloned(),
+            ..Self::of_worktree(worktree, provider)
+        }
+    }
+}
+
+/// How a server starts. One whose project would start it differently now starts again.
+#[derive(Clone, Debug, PartialEq)]
+struct StartedWith {
+    provider: Option<ServerProvider>,
+    options: ServerOptions,
+    sandboxed: bool,
+}
+
+/// A pull request's files on their way to disk, for each of its servers, or `None` once that
+/// failed, which was reported.
+type CheckingOut = Shared<Task<Option<Arc<CheckedOut>>>>;
 
 /// What a worktree's servers are busy with, for the title bar.
 #[derive(Clone, Debug, PartialEq)]
@@ -67,7 +117,9 @@ pub struct ServerWork {
 pub struct ServerItems {
     /// The server's provider ID.
     pub provider: String,
-    /// What the server is called.
+    /// The newest commit of the pull request it analyzes, or `None` for the worktree's files.
+    pub commit: Option<SharedString>,
+    /// What the server is called, which says when it's a pull request's.
     pub server: String,
     /// At least one.
     pub items: Vec<ServerItem>,
@@ -85,6 +137,9 @@ pub struct ServerChoices {
     /// By provider ID, then option key. An option that isn't listed, or holds a value it doesn't
     /// offer, has its default.
     pub options: HashMap<String, ServerOptions>,
+    /// Whether the servers that analyze pull requests run without a sandbox, as everyone who can
+    /// open one is trusted with the user's files and keys.
+    pub trusts_pull_requests: bool,
 }
 
 /// The work a server's doing, by its ID, each with the number it began as.
@@ -132,6 +187,7 @@ impl Projects {
             backend: Backend::new(backend, Origin::Language),
             sessions: HashMap::new(),
             started_with: HashMap::new(),
+            checkouts: HashMap::new(),
             next_work: 0,
             next_start: 0,
         });
@@ -261,8 +317,22 @@ impl Projects {
             .collect()
     }
 
-    /// Stops each server its worktree's project no longer chooses, or now starts with other
-    /// options, closing the documents open in it first, then opens each document in the server
+    /// How the server at `key` starts now.
+    fn starting_with(&self, key: &SessionKey) -> StartedWith {
+        let servers = self.language_servers.as_ref();
+        let mut providers = servers.iter().flat_map(|servers| &servers.providers);
+        let choices = self.choices_for(&key.worktree);
+        StartedWith {
+            provider: providers.find(|known| known.id == key.provider).cloned(),
+            options: self.server_options(&key.worktree, &key.provider),
+            // Until the settings are read, nobody has said they trust who opens them.
+            sandboxed: key.commit.is_some()
+                && !choices.is_some_and(|choices| choices.trusts_pull_requests),
+        }
+    }
+
+    /// Stops each server its worktree's project no longer chooses, or now starts differently,
+    /// closing the documents open in it first, then opens each document in the server
     /// it now wants. A server stopped on purpose posts no notice.
     fn restart_changed_language_servers(&mut self, cx: &mut Context<Self>) {
         let Some(servers) = &self.language_servers else {
@@ -272,14 +342,12 @@ impl Projects {
             .sessions
             .keys()
             .filter(|key| {
-                let (worktree, provider) = key;
-                let group = servers.providers.iter().find(|known| known.id == *provider);
-                let choices = self.choices_for(worktree);
-                let chosen = group
+                let starting = self.starting_with(key);
+                let choices = self.choices_for(&key.worktree);
+                let chosen = (starting.provider.as_ref())
                     .and_then(|known| chosen_server(&servers.providers, &known.group, choices));
-                chosen.as_deref() != Some(provider.as_str())
-                    || servers.started_with.get(*key)
-                        != Some(&(group.cloned(), self.server_options(worktree, provider)))
+                chosen.as_ref() != Some(&key.provider)
+                    || servers.started_with.get(*key) != Some(&starting)
             })
             .cloned()
             .collect();
@@ -289,8 +357,12 @@ impl Projects {
             .collect();
         for (worktree, document) in documents {
             let chosen = self.chosen_servers(&worktree);
-            let attached = document.read(cx).language_server().map(str::to_owned);
-            let stops = attached.is_some_and(|provider| stopping.contains(&(worktree, provider)));
+            let stops = {
+                let document = document.read(cx);
+                document.language_server().is_some_and(|provider| {
+                    stopping.contains(&SessionKey::of_document(&worktree, document, provider))
+                })
+            };
             document.update(cx, |document, cx| {
                 if stops {
                     document.detach_language_server(cx);
@@ -299,10 +371,7 @@ impl Projects {
             });
         }
         if let Some(servers) = &mut self.language_servers {
-            for key in stopping {
-                servers.sessions.remove(&key);
-                servers.started_with.remove(&key);
-            }
+            servers.stop(&stopping);
         }
         self.attach_language_servers(cx);
     }
@@ -317,8 +386,9 @@ impl Projects {
         }
     }
 
-    /// Opens `document` in its worktree's server for its language, starting the server first
-    /// when none is running. Nothing starts in a repository that isn't trusted.
+    /// Opens `document` in the server for its language, of its worktree or its pull request,
+    /// starting the server first when none is running. Nothing starts in a repository that isn't
+    /// trusted.
     pub(super) fn attach_language_server(
         &mut self,
         worktree: &Path,
@@ -341,7 +411,7 @@ impl Projects {
         if document.read(cx).language_server() == Some(provider.as_str()) {
             return;
         }
-        let key = (worktree.to_path_buf(), provider.clone());
+        let key = SessionKey::of_document(worktree, document.read(cx), &provider);
         match servers.sessions.get_mut(&key) {
             Some(Slot::Running { session, .. }) if session.is_running() => {
                 let session = session.clone();
@@ -364,7 +434,7 @@ impl Projects {
     }
 
     /// The text of `file`, which `server` supplies, by provider ID, from the one running for
-    /// `worktree`.
+    /// `worktree`, or else for a pull request open in it.
     pub(super) fn supplied_text(
         &self,
         worktree: &Path,
@@ -373,10 +443,15 @@ impl Projects {
     ) -> BoxFuture<'static, Result<String>> {
         let servers = self.language_servers.as_ref();
         let slot = servers.and_then(|servers| {
-            let key = (worktree.to_path_buf(), server.to_owned());
-            servers.sessions.get(&key)
+            let running = |(key, slot): &(&SessionKey, &Slot)| {
+                key.worktree == worktree
+                    && key.provider == server
+                    && matches!(slot, Slot::Running { session, .. } if session.is_running())
+            };
+            let found = servers.sessions.iter().filter(running);
+            found.min_by_key(|(key, _)| key.commit.clone())
         });
-        match slot {
+        match slot.map(|(_, slot)| slot) {
             Some(Slot::Running { session, .. }) if session.is_running() => {
                 session.supplied_text(file)
             }
@@ -390,13 +465,15 @@ impl Projects {
         }
     }
 
-    /// Tells each server running for `worktree` that any of its files may have changed on disk.
+    /// Tells each server running for the files of `worktree` that any of them may have changed on
+    /// disk. A pull request's never do.
     pub(super) fn language_server_files_changed(&self, worktree: &Path) {
         let Some(servers) = &self.language_servers else {
             return;
         };
-        for ((at, _), slot) in &servers.sessions {
-            if at == worktree
+        for (key, slot) in &servers.sessions {
+            if key.worktree == worktree
+                && key.commit.is_none()
                 && let Slot::Running { session, .. } = slot
                 && session.is_running()
             {
@@ -414,7 +491,7 @@ impl Projects {
         let stopping: Vec<_> = servers
             .sessions
             .keys()
-            .filter(|(worktree, _)| self.trust(worktree) == Trust::Restricted)
+            .filter(|key| self.trust(&key.worktree) == Trust::Restricted)
             .cloned()
             .collect();
         let documents: Vec<_> = self
@@ -426,27 +503,47 @@ impl Projects {
             document.update(cx, |document, cx| document.detach_language_server(cx));
         }
         if let Some(servers) = &mut self.language_servers {
-            for key in stopping {
-                servers.sessions.remove(&key);
-                servers.started_with.remove(&key);
-            }
+            servers.stop(&stopping);
+        }
+    }
+
+    /// Stops the servers that analyze the pull request whose newest commit is `commit`, once none
+    /// of its files is open in `worktree`, and lets go of its checkout.
+    pub(super) fn stop_unused_pull_request_servers(
+        &mut self,
+        worktree: &Path,
+        commit: &SharedString,
+        cx: &mut Context<Self>,
+    ) {
+        let open = (self.open_documents(cx)).any(|(at, _, document)| {
+            at == worktree && document.read(cx).pull_request_commit() == Some(commit)
+        });
+        let Some(servers) = self.language_servers.as_mut().filter(|_| !open) else {
+            return;
+        };
+        let stopping: Vec<_> = (servers.sessions.keys())
+            .filter(|key| key.worktree == worktree && key.commit.as_ref() == Some(commit))
+            .cloned()
+            .collect();
+        if !stopping.is_empty() {
+            servers.stop(&stopping);
+            // The title bar may show what one was busy with.
+            cx.notify();
         }
     }
 
     fn start_language_server(
         &mut self,
-        key: (PathBuf, String),
+        key: SessionKey,
         document: &Entity<Document>,
         cx: &mut Context<Self>,
     ) {
-        let options = self.server_options(&key.0, &key.1);
+        let starting = self.starting_with(&key);
         let Some(servers) = &mut self.language_servers else {
             return;
         };
-        let known = (servers.providers.iter()).find(|provider| provider.id == key.1);
-        let label = known.map_or_else(|| key.1.clone(), |provider| provider.label.clone());
-        let started = (known.cloned(), options.clone());
-        servers.started_with.insert(key.clone(), started);
+        let label = servers.label(&key.provider);
+        servers.started_with.insert(key.clone(), starting.clone());
         let number = servers.next_start;
         servers.next_start += 1;
         let backend = servers.backend.clone();
@@ -467,8 +564,12 @@ impl Projects {
             }
         })
         .detach();
-        // The server runs what's in the worktree now, so trust is checked again there too.
-        let checked = self.call_git(&key.0, title.clone(), |_, _, trust| Ok(trust), cx);
+        // The server can run what the repository has now, so trust is checked again there too.
+        let checked = self.call_git(&key.worktree, title.clone(), |_, _, trust| Ok(trust), cx);
+        let checked_out = (key.commit.clone()).map(|commit| {
+            let worktree = key.worktree.clone();
+            self.check_out_pull_request(worktree, commit, &backend, cx)
+        });
         let start = cx.spawn({
             let key = key.clone();
             async move |this, cx| {
@@ -476,11 +577,31 @@ impl Projects {
                     this.update(cx, |this, _| this.forget_starting(&key)).ok();
                     return;
                 }
-                let (worktree, provider) = &key;
+                let checked_out = match checked_out {
+                    Some(checking_out) => match checking_out.await {
+                        Some(checked_out) => Some(checked_out),
+                        None => {
+                            this.update(cx, |this, cx| {
+                                let reported = Err(anyhow!("there are no files to analyze"));
+                                this.language_server_started(key, label, reported, cx)
+                            })
+                            .ok();
+                            return;
+                        }
+                    },
+                    None => None,
+                };
+                let folder = (checked_out.as_ref()).map_or(&key.worktree, |it| &it.folder);
+                let workspace = Workspace {
+                    folder,
+                    opened_from: checked_out.as_ref().map(|_| &*key.worktree),
+                    sandboxed: starting.sandboxed,
+                };
+                let (provider, options) = (&key.provider, &starting.options);
                 let started = cx.update(|cx| {
                     backend.wait(
                         title,
-                        |backend| backend.start(worktree, provider, &options, progress),
+                        |backend| backend.start(workspace, provider, options, progress),
                         cx,
                     )
                 });
@@ -504,8 +625,52 @@ impl Projects {
         servers.sessions.insert(key, starting);
     }
 
+    /// Puts the files of the pull request whose newest commit is `commit` on disk, once for all its
+    /// servers started from `worktree`.
+    fn check_out_pull_request(
+        &mut self,
+        worktree: PathBuf,
+        commit: SharedString,
+        backend: &Backend<dyn LanguageServerBackend>,
+        cx: &mut Context<Self>,
+    ) -> CheckingOut {
+        let key = (worktree.clone(), commit.clone());
+        let servers = self.language_servers.as_ref();
+        if let Some(checking_out) = servers.and_then(|servers| servers.checkouts.get(&key)) {
+            return checking_out.clone();
+        }
+        let title = "Couldn't check out the pull request for its language servers";
+        let folder = backend.call(
+            title,
+            {
+                let worktree = worktree.clone();
+                move |backend| backend.checkouts(&worktree)
+            },
+            cx,
+        );
+        let checking_out = cx.spawn(async move |this, cx| {
+            let folder = folder.await.ok()?;
+            let checked_out = this.update(cx, |this, cx| {
+                this.call_git(
+                    &worktree,
+                    title,
+                    move |git, worktree, trust| {
+                        git.check_out_apart(worktree, trust, &commit, &folder)
+                    },
+                    cx,
+                )
+            });
+            checked_out.ok()?.await.ok().map(Arc::new)
+        });
+        let checking_out = checking_out.shared();
+        if let Some(servers) = &mut self.language_servers {
+            servers.checkouts.insert(key, checking_out.clone());
+        }
+        checking_out
+    }
+
     /// Leaves the server at `key` as if it never started, so a document opened later tries again.
-    fn forget_starting(&mut self, key: &(PathBuf, String)) {
+    fn forget_starting(&mut self, key: &SessionKey) {
         let Some(servers) = &mut self.language_servers else {
             return;
         };
@@ -514,11 +679,12 @@ impl Projects {
             // This is `start` finishing, so it has nothing left to cancel.
             start.detach();
         }
+        servers.forget_unused_checkouts();
     }
 
     fn language_server_started(
         &mut self,
-        key: (PathBuf, String),
+        key: SessionKey,
         label: String,
         started: Result<Started>,
         cx: &mut Context<Self>,
@@ -544,7 +710,7 @@ impl Projects {
             }
             None => return,
         };
-        // A failure to start is reported by the backend call.
+        // A failure to start was reported by the call that failed.
         let Ok(Started {
             session,
             stopped,
@@ -564,7 +730,7 @@ impl Projects {
             },
         );
         Self::show_items_from(items, key.clone(), number, cx);
-        let provider = key.1.clone();
+        let provider = key.provider.clone();
         let running = Arc::downgrade(&session);
         cx.spawn(async move |this, cx| {
             // A session dropped without stopping says nothing.
@@ -600,8 +766,8 @@ impl Projects {
 }
 
 impl Projects {
-    /// What the servers for `worktree` are busy with, if anything: one starting, or else the
-    /// work one began last and hasn't finished.
+    /// What the servers for `worktree`, and for pull requests open in it, are busy with, if
+    /// anything: one starting, or else the work one began last and hasn't finished.
     pub fn language_server_work(&self, worktree: &Path) -> Option<ServerWork> {
         let servers = self.language_servers.as_ref()?;
         let label = |provider: &str| servers.label(provider);
@@ -612,9 +778,9 @@ impl Projects {
         let mut starting: Vec<_> = servers
             .sessions
             .iter()
-            .filter(|((at, _), _)| at == worktree)
-            .filter_map(|((_, provider), slot)| match slot {
-                Slot::Starting { work, .. } => Some((provider, work)),
+            .filter(|(key, _)| key.worktree == worktree)
+            .filter_map(|(key, slot)| match slot {
+                Slot::Starting { work, .. } => Some((&key.provider, work)),
                 _ => None,
             })
             .collect();
@@ -628,52 +794,63 @@ impl Projects {
                 },
             });
         }
-        let ((_, provider), progress) = servers
+        let (key, progress) = servers
             .sessions
             .iter()
-            .filter(|((at, _), _)| at == worktree)
+            .filter(|(key, _)| key.worktree == worktree)
             .filter_map(|(key, slot)| match slot {
                 Slot::Running { work, .. } => latest(work).map(|latest| (key, latest)),
                 _ => None,
             })
             .max_by_key(|(_, (begun, _))| *begun)
             .map(|(key, (_, progress))| (key, progress))?;
-        Some(doing(provider, progress))
+        Some(doing(&key.provider, progress))
     }
 
-    /// What the servers for `worktree` show in the title bar, by server, for those that show
-    /// anything.
+    /// What the servers for `worktree`, and for pull requests open in it, show in the title bar, by
+    /// server, for those that show anything.
     pub fn language_server_items(&self, worktree: &Path) -> Vec<ServerItems> {
         let Some(servers) = &self.language_servers else {
             return Vec::new();
         };
         let mut shown: Vec<_> = (servers.sessions.iter())
-            .filter(|((at, _), _)| at == worktree)
-            .filter_map(|((_, provider), slot)| match slot {
+            .filter(|(key, _)| key.worktree == worktree)
+            .filter_map(|(key, slot)| match slot {
                 Slot::Running { items, .. } if !items.is_empty() => Some(ServerItems {
-                    provider: provider.clone(),
-                    server: servers.label(provider),
+                    provider: key.provider.clone(),
+                    commit: key.commit.clone(),
+                    server: match key.commit {
+                        Some(_) => format!("{} (pull request)", servers.label(&key.provider)),
+                        None => servers.label(&key.provider),
+                    },
                     items: items.clone(),
                 }),
                 _ => None,
             })
             .collect();
-        // Two plugins can call their servers the same.
-        shown.sort_by(|a, b| (&a.server, &a.provider).cmp(&(&b.server, &b.provider)));
+        // Two plugins can call their servers the same, and two pull requests can be open.
+        shown.sort_by(|a, b| {
+            let order =
+                |it: &ServerItems| (it.server.clone(), it.provider.clone(), it.commit.clone());
+            order(a).cmp(&order(b))
+        });
         shown
     }
 
-    /// Tells the server `provider` for `worktree` that the action `action` of its item `item` was
-    /// clicked, unless it stopped.
+    /// Tells the server in `worktree` that showed `shown` that the action `action` of its item
+    /// `item` was clicked, unless it stopped.
     pub fn act_on_language_server_item(
         &self,
         worktree: &Path,
-        provider: &str,
+        shown: &ServerItems,
         item: &str,
         action: &str,
     ) {
         let servers = self.language_servers.as_ref();
-        let key = (worktree.to_path_buf(), provider.to_owned());
+        let key = SessionKey {
+            commit: shown.commit.clone(),
+            ..SessionKey::of_worktree(worktree, &shown.provider)
+        };
         if let Some(Slot::Running { session, .. }) =
             servers.and_then(|servers| servers.sessions.get(&key))
         {
@@ -686,7 +863,7 @@ impl Projects {
     /// drawn again only so often.
     fn show_items_from(
         mut items: ItemsReceiver,
-        key: (PathBuf, String),
+        key: SessionKey,
         number: u64,
         cx: &mut Context<Self>,
     ) {
@@ -707,7 +884,7 @@ impl Projects {
     /// Shows `items` as those of the server at `key`, if it's still from the start `number`.
     fn set_language_server_items(
         &mut self,
-        key: &(PathBuf, String),
+        key: &SessionKey,
         number: u64,
         items: Vec<ServerItem>,
         cx: &mut Context<Self>,
@@ -730,7 +907,7 @@ impl Projects {
     /// `number`.
     fn language_server_progressed(
         &mut self,
-        key: &(PathBuf, String),
+        key: &SessionKey,
         number: u64,
         update: ProgressUpdate,
         cx: &mut Context<Self>,
@@ -777,7 +954,7 @@ impl Projects {
         let servers = self.show_language_server(worktree, provider, cx);
         let begun = servers.next_work;
         servers.next_work += 1;
-        let key = (worktree.to_path_buf(), provider.to_owned());
+        let key = SessionKey::of_worktree(worktree, provider);
         if let Some(Slot::Running { work, .. }) = servers.sessions.get_mut(&key) {
             *work = vec![("shown".to_owned(), begun, progress)];
         }
@@ -793,7 +970,7 @@ impl Projects {
         cx: &mut Context<Self>,
     ) {
         let servers = self.show_language_server(worktree, provider, cx);
-        let key = (worktree.to_path_buf(), provider.to_owned());
+        let key = SessionKey::of_worktree(worktree, provider);
         if let Some(Slot::Running { number, .. }) = servers.sessions.get(&key) {
             let number = *number;
             self.set_language_server_items(&key, number, items, cx);
@@ -817,16 +994,21 @@ impl Projects {
                 backend: Backend::new(backend.clone(), Origin::Language),
                 sessions: HashMap::new(),
                 started_with: HashMap::new(),
+                checkouts: HashMap::new(),
                 next_work: 0,
                 next_start: 0,
             });
-        let key = (worktree.to_path_buf(), provider.to_owned());
+        let key = SessionKey::of_worktree(worktree, provider);
         if let Some(Slot::Running { .. }) = servers.sessions.get(&key) {
             return servers;
         }
         let started = backend
             .start(
-                worktree,
+                Workspace {
+                    folder: worktree,
+                    opened_from: None,
+                    sandboxed: false,
+                },
                 provider,
                 &ServerOptions::new(),
                 mpsc::unbounded().0,
@@ -851,6 +1033,23 @@ impl Projects {
 }
 
 impl LanguageServers {
+    /// Stops the servers at `keys`, and then lets go of the checkouts no other server reads.
+    fn stop(&mut self, keys: &[SessionKey]) {
+        for key in keys {
+            self.sessions.remove(key);
+            self.started_with.remove(key);
+        }
+        self.forget_unused_checkouts();
+    }
+
+    fn forget_unused_checkouts(&mut self) {
+        let sessions = &self.sessions;
+        self.checkouts.retain(|(worktree, commit), _| {
+            (sessions.keys())
+                .any(|key| key.worktree == *worktree && key.commit.as_ref() == Some(commit))
+        });
+    }
+
     /// What the server `provider` is called.
     fn label(&self, provider: &str) -> String {
         (self.providers.iter())
