@@ -43,6 +43,16 @@ pub(super) fn mocks() -> Vec<Mock> {
             let projects = fixtures::projects_with_first(git, Vec::new(), cx);
             on_files(projects, &["README.md"], |_, _, _| {}, window, cx)
         }),
+        mock_window::mock("markdown", "side_by_side", |window, cx| {
+            on_readme(
+                |view, window, cx| {
+                    view.main_view
+                        .update(cx, |main_view, cx| main_view.show_side_by_side(window, cx))
+                },
+                window,
+                cx,
+            )
+        }),
         mock_window::mock("markdown", "in_a_half", |window, cx| {
             on_readme(
                 |view, window, cx| {

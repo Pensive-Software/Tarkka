@@ -159,6 +159,7 @@ impl MarkdownPage {
             this.update(cx, |this, cx| {
                 this.reading = None;
                 let blocks = &this.written.document.blocks;
+                let top = this.list.logical_scroll_top();
                 match blocks.is_empty() {
                     // Splicing would put them above the scroll position, and so show the last.
                     true => {
@@ -168,6 +169,10 @@ impl MarkdownPage {
                         }
                     }
                     false => splice_changed(&this.list, blocks, &document.blocks, PartialEq::eq),
+                }
+                if blocks.len() == document.blocks.len() {
+                    // Splicing the block at the top goes to its start, far up in a long list.
+                    this.list.scroll_to(top);
                 }
                 this.written.document = document.into();
                 this.written.look = looks.into();

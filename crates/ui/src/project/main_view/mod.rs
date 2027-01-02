@@ -11,6 +11,7 @@ pub(super) mod markdown_page;
 #[cfg(feature = "mocks")]
 pub(super) mod mocks;
 mod pages;
+mod panes;
 mod remembered;
 mod rendered;
 mod run_logs;
@@ -38,6 +39,7 @@ use self::{
     half::Half,
     halves::{Halves, Which},
     left::{Left, LeftFile},
+    rendered::View,
     tab_drag::TabDrag,
     tab_menu::TabMenu,
     tabs::{FileTab, Tab, TabId, TabItem},
@@ -328,7 +330,7 @@ impl MainView {
                 let mut tab = FileTab::new(key.clone(), changed, preview);
                 match left {
                     Some(left) => left.restore(&mut tab),
-                    None => tab.rendered = self.opens_rendered(&key, cx),
+                    None => tab.view = self.opens_as(&key, cx),
                 }
                 let tab = Tab::File(tab);
                 match self.halves[which].tabs.preview() {
@@ -437,8 +439,8 @@ impl MainView {
         let half = self.halves.used();
         match half.tabs.selected() {
             Some(Tab::File(tab)) => match &tab.page {
-                Some(page) => page.focus_handle(cx),
-                None => half.editor.focus_handle(cx),
+                Some(page) if tab.view == View::Page => page.focus_handle(cx),
+                _ => half.editor.focus_handle(cx),
             },
             Some(Tab::Item(item)) => item.focus(cx).unwrap_or(self.focus_handle.clone()),
             None => self.focus_handle.clone(),
@@ -568,7 +570,7 @@ impl MainView {
         let selected = selected.and_then(|tab| self.worktree.file(&tab.key, cx));
         let conflicted = selected.is_some_and(|file| file.is_conflicted());
         if conflicted && let Some(key) = key {
-            self.show_rendered(&key, false, cx);
+            self.show_as(&key, View::Text, cx);
         }
         let places = self.worktree.side_places(cx);
         let place = self.trade_places(which, document.as_ref(), cx);

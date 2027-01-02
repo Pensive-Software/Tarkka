@@ -1,4 +1,4 @@
-//! Which tabs show their Markdown file as a page rather than as text, and the README, which a
+//! Which tabs show their Markdown file as a page, alone or beside its text, and the README, which a
 //! project opens on.
 
 use std::path::{Path, PathBuf};
@@ -9,9 +9,17 @@ use model::{FileKey, Source, Unpicked};
 use super::{
     MainView,
     markdown_page::{FollowedTo, MarkdownPage},
-    tabs::TabId,
+    tabs::{FileTab, TabId},
 };
 use crate::project::Panel;
+
+/// What shows of a file. Only a Markdown file has a page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::project) enum View {
+    Text,
+    Both,
+    Page,
+}
 
 impl MainView {
     pub(super) fn is_markdown(&self, key: &FileKey, cx: &App) -> bool {
@@ -20,35 +28,38 @@ impl MainView {
     }
 
     /// Beside the Changes panel, a file opens on its changes.
-    pub(super) fn opens_rendered(&self, key: &FileKey, cx: &App) -> bool {
-        self.rail.read(cx).panel() == Panel::Files && self.is_markdown(key, cx)
+    pub(super) fn opens_as(&self, key: &FileKey, cx: &App) -> View {
+        match self.rail.read(cx).panel() == Panel::Files && self.is_markdown(key, cx) {
+            true => View::Page,
+            false => View::Text,
+        }
     }
 
-    /// Shows the file as a page, or as text.
-    pub(super) fn show_rendered(&mut self, key: &FileKey, rendered: bool, cx: &mut Context<Self>) {
+    pub(super) fn show_as(&mut self, key: &FileKey, view: View, cx: &mut Context<Self>) {
         if let Some(tab) = self.halves.file_mut(key) {
-            tab.rendered = rendered;
+            tab.view = view;
             self.follow_rendered(key, cx);
             cx.notify();
         }
     }
 
-    /// Shows the selected tab's file as text, such as to put the caret in it.
+    /// Shows the text of the selected tab's file, such as to put the caret in it.
     pub(in crate::project) fn show_text(&mut self, cx: &mut Context<Self>) {
-        if let Some(key) = self.selected().cloned() {
-            self.show_rendered(&key, false, cx);
+        let tab = self.halves.used().tabs.selected_file();
+        if let Some(tab) = tab.filter(|tab| tab.view == View::Page) {
+            self.show_as(&tab.key.clone(), View::Text, cx);
         }
     }
 
-    pub(super) fn pick_rendered(
+    pub(super) fn pick_view(
         &mut self,
         key: &FileKey,
-        rendered: bool,
+        view: View,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.halves.use_half_with(&TabId::File(key.clone()));
-        self.show_rendered(key, rendered, cx);
+        self.show_as(key, view, cx);
         window.focus(&self.shown_focus(cx), cx);
     }
 
@@ -58,7 +69,11 @@ impl MainView {
         let Some(tab) = self.halves.file_mut(key) else {
             return;
         };
-        let document = tab.opened.document().filter(|_| tab.rendered).cloned();
+        let document = tab
+            .opened
+            .document()
+            .filter(|_| tab.view != View::Text)
+            .cloned();
         if document.is_some() && tab.page.is_some() {
             return;
         }
@@ -72,8 +87,9 @@ impl MainView {
                     path: path.clone(),
                 };
                 this.select(key.clone(), cx);
-                if this.is_markdown(&key, cx) {
-                    this.show_rendered(&key, true, cx);
+                let is_text = |tab: &mut FileTab| tab.view == View::Text;
+                if this.is_markdown(&key, cx) && this.halves.file_mut(&key).is_some_and(is_text) {
+                    this.show_as(&key, View::Page, cx);
                 }
             })
             .detach();

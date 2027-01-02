@@ -1,7 +1,7 @@
 //! Closing the tabs the user picked, and under Manual saving asking first what to do with the
 //! edits that aren't saved in their files: save them, or throw them away.
 
-use gpui::{AnyElement, App, Context, Entity, Window};
+use gpui::{AnyElement, App, Context, Entity, Focusable, Window};
 use model::{Document, Unpicked};
 
 use super::{
@@ -60,7 +60,10 @@ impl MainView {
     /// When what the half showed had the focus, what it shows next takes it.
     fn close_now(&mut self, tabs: &[TabId], window: &mut Window, cx: &mut Context<Self>) {
         let shown = self.shown_focus(cx);
-        let focused = shown != self.focus_handle && shown.contains_focused(window, cx);
+        let page = self.halves.used().tabs.selected_file();
+        let page = page.and_then(|tab| Some(tab.page.as_ref()?.focus_handle(cx)));
+        let focused = (page.into_iter().chain([shown]))
+            .any(|focus| focus != self.focus_handle && focus.contains_focused(window, cx));
         let closed = (self.halves.tabs())
             .filter(|tab| tabs.contains(&tab.id()))
             .filter_map(|tab| recent_view(tab, cx));

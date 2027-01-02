@@ -325,6 +325,41 @@ fn with_tabs_off_a_markdown_file_shows_as_it_was_left(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_markdown_file_left_side_by_side_shows_so_again_with_each_side_where_it_was(
+    cx: &mut TestAppContext,
+) {
+    for tabs in ["off", "preview"] {
+        let mut app = App::new(cx);
+        app.user_settings(&format!("editor.tabs = \"{tabs}\"\n"));
+        app.outside_tarkka(|git| {
+            let text = format!("![A ferry](ferry.png)\n\n{}", "Words\n\n".repeat(200));
+            let root = Path::new(TARKKA_ROOT);
+            git.write_file(root, Path::new("guide.md"), text.as_bytes())
+                .unwrap();
+        });
+        let mut window = app.open(TARKKA);
+        window.activate();
+        open(&mut window, "guide.md");
+        window.click("segment:Side by side");
+        window.pick_in_palette(":5");
+        window.scroll("markdown-page", 300.);
+        assert!(!window.shows("image"), "{tabs}");
+        open(&mut window, "row.rs");
+        assert!(!window.shows("markdown-page"), "{tabs}");
+
+        switch(&mut window, 1);
+        assert!(edits(&mut window, "guide.md"), "{tabs}");
+        assert!(window.shows("markdown-page"), "{tabs}");
+        assert!(!window.shows("image"), "{tabs}: the page is at its start");
+        assert!(window.focus_is_in(Area::Editor), "{tabs}");
+        window.type_text("left here");
+        switch(&mut window, 1);
+        let text = app.file(TARKKA_ROOT, "guide.md");
+        assert_eq!(text.lines().nth(4), Some("left hereWords"), "{tabs}");
+    }
+}
+
+#[gpui::test]
 fn tabs_open_again_from_last_time_are_listed(cx: &mut TestAppContext) {
     let (mut app, window) = three_files("per_file", cx);
     drop(window);

@@ -82,6 +82,9 @@ pub struct TabRow {
     /// The Markdown files that show as a page rather than as text.
     #[serde(default)]
     pub pages: Vec<usize>,
+    /// The ones whose text and page both show.
+    #[serde(default)]
+    pub side_by_side: Vec<usize>,
 }
 
 /// The right or bottom half of a split main view.

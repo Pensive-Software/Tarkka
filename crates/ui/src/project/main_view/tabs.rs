@@ -8,7 +8,7 @@ use gpui::{
 };
 use model::{FileKey, Load, Opened};
 
-use super::markdown_page::MarkdownPage;
+use super::{markdown_page::MarkdownPage, rendered::View};
 use crate::editor::Place;
 
 /// Something besides a file that a tab can hold, such as a terminal or the log viewer. Open one
@@ -104,9 +104,8 @@ pub(in crate::project) struct FileTab {
     pub place: Option<Box<Place>>,
     /// Whether the tab is from when the worktree last showed, so its file may be gone.
     pub reopened: bool,
-    /// Whether a Markdown file shows as a page rather than as text.
-    pub rendered: bool,
-    /// That page, once the file is open.
+    pub view: View,
+    /// The page of a Markdown file whose view has one, once the file is open.
     pub page: Option<Entity<MarkdownPage>>,
     /// What the page opens scrolled to, if not its start.
     pub page_top: Option<Box<ListOffset>>,
@@ -158,7 +157,7 @@ impl FileTab {
             preview,
             place: None,
             reopened: false,
-            rendered: false,
+            view: View::Text,
             page: None,
             page_top: None,
         }

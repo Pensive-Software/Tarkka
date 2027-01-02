@@ -4,17 +4,19 @@
 use std::{collections::HashMap, path::Path};
 
 use components::{
-    Breadcrumb, DiffStat, Icon, IconName, PanelMessage, SegmentedControl, TabBar, Tag,
+    Breadcrumb, DiffStat, Icon, IconName, PanelMessage, SegmentedControl, TabBar, Tag, draw_again,
 };
-use gpui::{AnyElement, App, Context, Div, SharedString, div, prelude::*};
+use gpui::{AnyElement, App, Context, Div, Entity, SharedString, canvas, div, prelude::*};
 use model::{FileChange, FileKey, Load, Opened, short_sha};
 use strum::VariantArray;
-use theme::{ActiveTheme, IconSize, Typeset, dp};
+use theme::{ActiveTheme, Dp, IconSize, Typeset, dp};
 
 use super::{
     MainView,
     half::Half,
     halves::Which,
+    markdown_page::MarkdownPage,
+    rendered::View,
     tabs::{FileTab, Tab, TabId},
 };
 use crate::project::tab_options::{PATH_ROW, SHIFT_CLOSES, TABS, TabsMode};
@@ -25,6 +27,8 @@ use crate::{
 
 /// Marks a file a language server supplies, such as a library's source.
 const NOT_IN_PROJECT: &str = "Not in the project";
+/// In a half narrower than this, blame and the modes make way for a Markdown file's switch.
+const TIGHT: Dp = dp(300.);
 
 impl MainView {
     pub(in crate::project) fn render_main_view(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -51,7 +55,7 @@ impl MainView {
         let content = match (half.tabs.selected(), &file) {
             (Some(Tab::Item(item)), _) => Some(item.view().into_any_element()),
             (Some(Tab::File(_)), Some((key, file))) => Some(
-                self.render_file(half, key, file, path_row, cx)
+                self.render_file(which, key, file, path_row, cx)
                     .into_any_element(),
             ),
             _ => None,
@@ -67,12 +71,24 @@ impl MainView {
                     row.trailing(div().flex().items_center().gap_2().children(controls))
                 })
         });
+        let tight = half.tight.clone();
+        let measure = canvas(
+            move |bounds, window, _| {
+                let is_tight = Dp::from_pixels(bounds.size.width, window.rem_size()) < TIGHT;
+                if tight.replace(is_tight) != is_tight {
+                    draw_again(window);
+                }
+            },
+            |_, (), _, _| {},
+        );
         div()
+            .relative()
             .flex()
             .flex_col()
             .flex_1()
             .min_w_0()
             .bg(cx.theme().colors.surface_app)
+            .child(measure.absolute().inset_0())
             .children(row)
             .children(self.tab_menu(cx).filter(|_| !quiet))
             .child(
@@ -200,22 +216,21 @@ impl MainView {
 
     fn render_file(
         &self,
-        half: &Half,
+        which: Which,
         key: &FileKey,
         file: &FileChange,
         path_row: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let half = &self.halves[which];
         let controls = path_row.then(|| self.file_controls(half, key, file, cx));
-        let colors = &cx.theme().colors;
-        let density = cx.density();
         let unsaved =
             (half.editor.read(cx).document()).is_some_and(|document| document.read(cx).is_dirty());
         let body = match half.tabs.selected_file().map(|tab| &tab.opened) {
             Some(Load::Ready(Opened::Binary)) => div()
                 .p_3()
-                .typeset(density.small)
-                .text_color(colors.text_faint)
+                .typeset(cx.density().small)
+                .text_color(cx.theme().colors.text_faint)
                 .child("Binary file")
                 .into_any_element(),
             Some(Load::Failed(why)) => {
@@ -226,11 +241,19 @@ impl MainView {
                 let problem = read_error::problem("file-problem", title, why, cx).on_retry(retry);
                 PanelMessage::problem("file-message", problem).into_any_element()
             }
-            _ => match half.tabs.selected_file().and_then(|tab| tab.page.clone()) {
-                Some(page) => page.into_any_element(),
-                None => half.editor.clone().into_any_element(),
-            },
+            _ => {
+                let tab = half.tabs.selected_file();
+                let page = tab.and_then(|tab| Some((tab.view, tab.page.clone()?)));
+                let editor = half.editor.clone();
+                match page {
+                    None => editor.into_any_element(),
+                    Some((View::Page, page)) => page.into_any_element(),
+                    Some((_, page)) => self.render_text_and_page(which, page, cx),
+                }
+            }
         };
+        let colors = &cx.theme().colors;
+        let density = cx.density();
         let path_row = controls.map(|controls| {
             div()
                 .flex()
@@ -261,6 +284,31 @@ impl MainView {
             .child(div().flex_1().min_h_0().child(body))
     }
 
+    fn render_text_and_page(
+        &self,
+        which: Which,
+        page: Entity<MarkdownPage>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let half = &self.halves[which];
+        let panes = [
+            half.editor.clone().into_any_element(),
+            page.into_any_element(),
+        ];
+        // Every edge hears of a drag, so each half's has a name of its own.
+        let names = match which {
+            Which::First => ["text-pane", "page-pane", "page-edge"],
+            Which::Second => ["text-pane", "page-pane", "second-page-edge"],
+        };
+        let panes = half.page_edge.render(
+            names,
+            panes,
+            move |this| Some(&mut this.halves[which].page_edge),
+            cx,
+        );
+        div().flex().size_full().child(panes).into_any_element()
+    }
+
     fn file_controls(
         &self,
         half: &Half,
@@ -276,9 +324,9 @@ impl MainView {
         let mut controls = Vec::new();
         controls.extend(self.render_conflicts(half, key, file, cx));
         let has_page = self.is_markdown(key, cx) && !file.is_conflicted();
-        let rendered = has_page && half.tabs.selected_file().is_some_and(|tab| tab.rendered);
+        let view = half.tabs.selected_file().map_or(View::Text, |tab| tab.view);
         // Blame and the modes only change the text.
-        if !rendered {
+        if !has_page || (view != View::Page && !half.tight.get()) {
             let failed = half.editor.read(cx).blame_failed(cx);
             controls.push(blame_button(self.worktree.scope(), failed, cx).into_any_element());
             controls.push(
@@ -299,29 +347,25 @@ impl MainView {
         }
         // After them, so it stays where it is as they come and go.
         if has_page {
-            controls.push(self.view_switch(key, rendered, cx).into_any_element());
+            controls.push(self.view_switch(key, view, cx).into_any_element());
         }
         controls.push(DiffStat::new(file.added, file.removed).into_any_element());
         controls
     }
 
-    fn view_switch(
-        &self,
-        key: &FileKey,
-        rendered: bool,
-        cx: &mut Context<Self>,
-    ) -> SegmentedControl {
+    fn view_switch(&self, key: &FileKey, view: View, cx: &mut Context<Self>) -> SegmentedControl {
         let key = key.clone();
+        let views = [View::Text, View::Both, View::Page];
         SegmentedControl::icons(
             "markdown-view",
-            [IconName::Pencil, IconName::BookOpen],
-            usize::from(rendered),
+            [IconName::Pencil, IconName::Columns2, IconName::BookOpen],
+            views.iter().position(|&each| each == view),
         )
-        .tooltips(["Text", "Page"])
+        .tooltips(["Text", "Side by side", "Page"])
         .on_select(view_callback_with(
             cx,
             move |this: &mut Self, index, window, cx| {
-                this.pick_rendered(&key, index == 1, window, cx)
+                this.pick_view(&key, views[index], window, cx)
             },
         ))
     }

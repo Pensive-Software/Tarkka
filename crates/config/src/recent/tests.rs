@@ -66,6 +66,7 @@ fn tabs_from_before_an_update_are_read() {
         selected: Some(1),
         preview: None,
         pages: vec![0],
+        side_by_side: Vec::new(),
     };
     let tabs = OpenTabs {
         first,

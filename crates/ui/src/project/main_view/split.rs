@@ -3,22 +3,16 @@
 
 use std::mem;
 
-use gpui::{AnyElement, Context, Pixels, Subscription, Window, canvas, div, prelude::*, relative};
+use gpui::{AnyElement, Context, Subscription, Window, div, prelude::*};
 use settings::Settings;
-use theme::{ActiveTheme, Dp, dp};
 
 use super::{
     MainView,
     half::Half,
     halves::{Split, Which},
+    panes::Edge,
 };
 use crate::project::tab_options::{TABS, TabsMode};
-use crate::{view_callback, view_callback_with};
-
-/// The narrowest a half drags to beside the other.
-const NARROWEST: Dp = dp(240.);
-/// The shortest a half drags to above or below the other.
-const SHORTEST: Dp = dp(160.);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::project) enum Side {
@@ -114,11 +108,13 @@ impl MainView {
 
     /// The half that wasn't used last is quiet, and any click in it uses it.
     pub(super) fn render_halves(&self, split: &Split, cx: &mut Context<Self>) -> AnyElement {
-        let (down, share, bounds) = (split.down, split.share, split.bounds.clone());
         let used = self.halves.which_used();
-        let fill = || div().flex().flex_1().min_w_0().min_h_0();
-        let [first, second] = [Which::First, Which::Second].map(|which| {
-            fill()
+        let halves = [Which::First, Which::Second].map(|which| {
+            div()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
                 .when(which != used, |half| {
                     half.capture_any_mouse_down(cx.listener(move |this, _, _, cx| {
                         this.halves.use_half(which);
@@ -126,65 +122,13 @@ impl MainView {
                     }))
                 })
                 .child(self.render_half(which, cx))
+                .into_any_element()
         });
-        let edge = components::ResizeHandle::new("split-edge")
-            .when(down, components::ResizeHandle::bottom)
-            .on_resize(view_callback_with(cx, |this: &mut Self, by, window, cx| {
-                this.drag_edge(by, window, cx)
-            }))
-            .on_reset(view_callback(cx, |this: &mut Self, _, cx| {
-                if let Some(split) = this.halves.split_mut() {
-                    split.share = 0.5;
-                    cx.notify();
-                }
-            }));
-        let first = div()
-            .id("first-half")
-            .debug_selector(|| "first-half".into())
-            .relative()
-            .flex()
-            .flex_none()
-            .min_w_0()
-            .min_h_0()
-            .border_color(cx.theme().colors.border_subtle)
-            .map(|first| match down {
-                true => first.w_full().h(relative(share)).border_b_1(),
-                false => first.h_full().w(relative(share)).border_r_1(),
-            })
-            .child(first)
-            .child(edge);
-        let second = fill()
-            .id("second-half")
-            .debug_selector(|| "second-half".into())
-            .child(second);
-        let measure = canvas(move |drawn, _, _| bounds.set(drawn), |_, (), _, _| {})
-            .absolute()
-            .inset_0();
-        let halves = fill()
-            .relative()
-            .when(down, |halves| halves.flex_col())
-            .child(measure)
-            .child(first)
-            .child(second);
-        halves.into_any_element()
+        let names = ["first-half", "second-half", "split-edge"];
+        split.edge.render(names, halves, Self::split_edge, cx)
     }
 
-    /// Measures from where the edge was drawn, and keeps each half from getting too small.
-    fn drag_edge(&mut self, by: Pixels, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(split) = self.halves.split_mut() else {
-            return;
-        };
-        let bounds = split.bounds.get();
-        let (size, least) = match split.down {
-            true => (bounds.size.height, SHORTEST),
-            false => (bounds.size.width, NARROWEST),
-        };
-        let least = least.to_pixels(window.rem_size());
-        if size <= least * 2. {
-            return;
-        }
-        let first = (size * split.share + by).max(least).min(size - least);
-        split.share = first / size;
-        cx.notify();
+    fn split_edge(&mut self) -> Option<&mut Edge> {
+        self.halves.split_mut().map(|split| &mut split.edge)
     }
 }
