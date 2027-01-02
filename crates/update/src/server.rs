@@ -15,7 +15,7 @@ use std::{
 
 use model::Release;
 use semver::Version;
-use ureq::{Agent, Body};
+use ureq::{Agent, Body, config::Config};
 use velopack::{Error, VelopackAsset, VelopackAssetFeed, bundle::Manifest, sources::UpdateSource};
 
 use crate::signed;
@@ -66,10 +66,9 @@ impl Server {
         }
     }
 
-    fn get(&self, file: &str, within: Duration) -> Result<Body, Error> {
-        let config = Agent::config_builder().timeout_global(Some(within));
+    fn get(&self, file: &str, config: Config) -> Result<Body, Error> {
         let url = format!("{}/{file}", self.url.trim_end_matches('/'));
-        match Agent::new_with_config(config.build()).get(url).call() {
+        match Agent::new_with_config(config).get(url).call() {
             Ok(answer) => Ok(answer.into_body()),
             // These quote the server, which could say anything.
             Err(ureq::Error::BadUri(_) | ureq::Error::Http(_) | ureq::Error::Protocol(_)) => Err(
@@ -84,11 +83,16 @@ impl UpdateSource for Server {
     fn get_release_feed(
         &self,
         channel: &str,
-        _: &Manifest,
+        running: &Manifest,
         _: &str,
     ) -> Result<VelopackAssetFeed, Error> {
+        let config = Agent::config_builder()
+            .timeout_global(Some(ANSWER))
+            .user_agent(format!("Tarkka/{}", running.version));
         // `ureq` stops at 10 MB.
-        let list = self.get("releases.json", ANSWER)?.read_to_string()?;
+        let list = self
+            .get("releases.json", config.build())?
+            .read_to_string()?;
         signed::releases(&list, channel, self.keys)
             .map_err(|error| Error::Other(format!("{error:#}")))
     }
@@ -99,7 +103,8 @@ impl UpdateSource for Server {
         local_file: &Path,
         progress: Option<mpsc::Sender<i16>>,
     ) -> Result<(), Error> {
-        let mut package = self.get(&asset.FileName, PACKAGE)?.into_reader();
+        let config = Agent::config_builder().timeout_global(Some(PACKAGE));
+        let mut package = self.get(&asset.FileName, config.build())?.into_reader();
         let mut file = File::create(local_file)?;
         let mut chunk = vec![0; 1 << 20];
         let mut saved = 0;
