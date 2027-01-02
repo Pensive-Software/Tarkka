@@ -46,7 +46,7 @@ impl ListedWorktree<'_> {
         let open = |new_window| {
             Action::Emit(PaletteEvent::Open {
                 project,
-                worktree: (!main).then(|| worktree.path.clone()),
+                worktree: Some(worktree.path.clone()),
                 new_window,
             })
         };

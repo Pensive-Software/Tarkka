@@ -1,17 +1,20 @@
 //! The tabs a worktree had when it last showed, open again once it's shown again.
 
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 
 use gpui::TestAppContext;
 use model::{
     GitBackend as _, Trust,
-    fixtures::{FailingRead, FakeGit, TARKKA, TARKKA_ROOT},
+    fixtures::{FailingRead, FakeForge, FakeGit, FakeRecent, TARKKA, TARKKA_ROOT},
 };
 
 use crate::driver::{App, Window};
 
 /// The tarkka sample's uncommitted files but the last, which no commit changed.
 const FILES: [&str; 4] = ["palette.rs", "row.rs", "scope.rs", "README.md"];
+/// One of the sample's commits, and a file it changes.
+const COMMIT: &str = "feat: add projects, worktrees and branches";
+const IN_COMMIT: &str = "projects.rs";
 const PALETTE: &str = "crates/components/src/palette.rs";
 
 /// The tarkka sample with the four files open, the last shown.
@@ -34,6 +37,27 @@ fn leave_and_return(window: &mut Window, meanwhile: impl FnOnce()) {
     meanwhile();
     window.pick_in_palette("project:tarkka");
     assert!(window.shows("project:tarkka"));
+}
+
+/// Has `check` look at tarkka after another project showed, and then after Tarkka started again.
+/// `leave` uses tarkka before each.
+fn after_returning_and_relaunching(
+    cx: &mut TestAppContext,
+    leave: impl Fn(&mut Window),
+    check: impl Fn(&mut Window),
+) {
+    let recent = Arc::new(FakeRecent::default());
+    let mut app = App::new(cx).remembering_in(&recent);
+    let mut window = app.open(TARKKA);
+    window.activate();
+    leave(&mut window);
+    leave_and_return(&mut window, || {});
+    check(&mut window);
+    window.close();
+
+    let mut window = App::new(cx).remembering_in(&recent).open(TARKKA);
+    window.activate();
+    check(&mut window);
 }
 
 /// Shows a linked worktree of tarkka and then its main one again, which keeps the panel.
@@ -180,4 +204,94 @@ fn a_tab_behind_another_still_asks_about_its_unsaved_edits(cx: &mut TestAppConte
     leave_and_return(&mut window, || {});
     window.middle_click("tab:palette.rs");
     assert!(window.shows("confirm-warning"));
+}
+
+#[gpui::test]
+fn a_file_opened_just_before_quitting_comes_back(cx: &mut TestAppContext) {
+    let recent = Arc::new(FakeRecent::default());
+    let mut app = App::new(cx).remembering_in(&recent);
+    let mut window = app.open_editor(TARKKA, "palette.rs");
+    window.click("rail:Files");
+    app.quit_right_after(|| window.click("row:README.md"));
+
+    let mut window = App::new(cx).remembering_in(&recent).open(TARKKA);
+    assert_eq!(rows(&mut window)[0], ["palette.rs", "README.md"]);
+}
+
+#[gpui::test]
+fn pages_come_back_in_their_places_beside_the_changes(cx: &mut TestAppContext) {
+    let commit = format!("commit:{COMMIT}");
+    after_returning_and_relaunching(
+        cx,
+        |window| {
+            window.click("rail:Changes");
+            window.open_in_editor("row.rs");
+            window.click(&commit);
+        },
+        |window| {
+            let tabs = ["row.rs", "Uncommitted", "Commit"];
+            assert_eq!(
+                window.tab_rows(&tabs)[0],
+                ["Uncommitted", "row.rs", "Commit"]
+            );
+            assert!(window.shows("rail-selected:Changes"));
+            assert!(window.shows("tab-shown:Commit"));
+            assert!(window.shows(&format!("reading-file:{IN_COMMIT}")));
+            window.click("tab:Uncommitted");
+            assert!(window.shows_page_at("palette.rs"));
+            window.click("tab:Commit");
+        },
+    );
+}
+
+#[gpui::test]
+fn changes_that_were_all_there_was_dont_give_way_to_the_readme(cx: &mut TestAppContext) {
+    after_returning_and_relaunching(
+        cx,
+        |window| window.click("rail:Changes"),
+        |window| {
+            assert!(window.shows_page_at("palette.rs"));
+            assert!(!window.shows("tab:README.md"));
+        },
+    );
+}
+
+#[gpui::test]
+fn the_changes_dont_come_back_once_there_are_none(cx: &mut TestAppContext) {
+    let recent = Arc::new(FakeRecent::default());
+    let mut window = App::new(cx).remembering_in(&recent).open_changes(TARKKA);
+    window.click(&format!("commit:{COMMIT}"));
+    window.click("tab:Uncommitted");
+
+    let mut app = App::new(cx).remembering_in(&recent);
+    app.outside_tarkka(|git| {
+        let root = Path::new(TARKKA_ROOT);
+        git.stash(root, Trust::Trusted, "Later").unwrap()
+    });
+    let mut window = app.open(TARKKA);
+    window.activate();
+    assert!(!window.shows("tab:Uncommitted"));
+    assert!(window.shows("tab-shown:Commit"));
+}
+
+#[gpui::test]
+fn pull_requests_come_back_when_they_showed(cx: &mut TestAppContext) {
+    let mut app = App::new(cx).with_forge(Arc::new(FakeForge::default()));
+    let mut window = app.open(TARKKA);
+    window.click("rail:Pull requests");
+    leave_and_return(&mut window, || {});
+    assert!(window.shows("rail-selected:Pull requests"));
+}
+
+#[gpui::test]
+fn a_project_comes_back_at_the_worktree_it_was_left_on(cx: &mut TestAppContext) {
+    let branch = "feat/palette-scopes";
+    let recent = Arc::new(FakeRecent::default());
+    let mut window = App::new(cx).remembering_in(&recent).open(TARKKA);
+    window.pick_in_palette(&format!("worktree:{branch}"));
+    leave_and_return(&mut window, || {});
+    assert!(window.shows(&format!("branch:{branch}")));
+
+    window.pick_in_palette("worktree:feat/command-palette");
+    assert!(window.shows("branch:feat/command-palette"));
 }

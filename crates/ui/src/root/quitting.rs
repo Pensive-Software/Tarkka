@@ -92,8 +92,9 @@ pub(super) fn may_close(window: &mut Window, cx: &mut App) -> bool {
     }
 }
 
-/// Saves what Auto saving hasn't yet when the app quits in a way that closes no window first, such
-/// as from the macOS Dock. It can't ask about the edits under Manual saving, so those are lost.
+/// Saves the open tabs as the app quits. Saves what Auto saving hasn't yet too, for a quit that closes
+/// no window first, such as from the macOS Dock. It can't ask about the edits under Manual saving, so
+/// those are lost.
 pub fn save_on_quit(projects: Entity<Projects>, cx: &mut App) {
     cx.on_app_quit(move |cx| {
         let unsaved = projects.read(cx).every_unsaved_file(cx).into_iter();
@@ -101,6 +102,7 @@ pub fn save_on_quit(projects: Entity<Projects>, cx: &mut App) {
         let saves = auto.flat_map(|it| it.files);
         let saves: Vec<_> = saves
             .map(|document| document.read(cx).save_at_quit(cx))
+            .chain([projects.read(cx).save_tabs_at_quit(cx)])
             .collect();
         async move {
             future::join_all(saves).await;

@@ -417,7 +417,7 @@ impl Tarkka {
 
     /// Shows `project`'s worktree at `worktree`, with a fresh view unless it's the one already
     /// shown. The fresh view keeps the shown view's panel width, and its panel too when it's
-    /// another worktree of the same project.
+    /// another worktree of the same project. Another project's shows the panel it had.
     fn show_worktree(
         &mut self,
         project: ProjectId,
@@ -450,8 +450,9 @@ impl Tarkka {
                 if let Some(width) = width {
                     view.set_panel_width(width, cx);
                 }
-                if let Some(panel) = panel {
-                    view.show_panel(panel, cx);
+                match panel {
+                    Some(panel) => view.show_panel(panel, cx),
+                    None => view.show_remembered_panel(cx),
                 }
                 view
             });
@@ -740,28 +741,25 @@ impl Tarkka {
             PaletteEvent::Open {
                 project,
                 ref worktree,
-                new_window: true,
+                new_window,
             } => {
-                let worktree = worktree.clone();
+                let last_shown = || self.projects.read(cx).last_shown(project);
+                let Some(worktree) = worktree.as_deref().or_else(last_shown) else {
+                    return;
+                };
+                let worktree = worktree.to_path_buf();
+                if !new_window {
+                    self.show_worktree(project, worktree, window, cx);
+                    return self.close_palette(window, cx);
+                }
                 open_beside(
                     window,
                     self.projects.clone(),
                     Some(project),
-                    worktree,
+                    Some(worktree),
                     false,
                     cx,
                 );
-                self.close_palette(window, cx);
-            }
-            PaletteEvent::Open {
-                project,
-                ref worktree,
-                ..
-            } => {
-                match worktree {
-                    Some(worktree) => self.show_worktree(project, worktree.clone(), window, cx),
-                    None => self.show_project(project, window, cx),
-                }
                 self.close_palette(window, cx);
             }
             PaletteEvent::OpenSettings { at } => match at {

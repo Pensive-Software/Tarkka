@@ -1,8 +1,8 @@
-//! Opens the files again that were open when the worktree last showed, and keeps Projects told of
+//! Opens the tabs again that were open when the worktree last showed, and keeps Projects told of
 //! those open now.
 
 use gpui::{App, Context, Window};
-use model::{FileKey, Load, OpenTabs, Source, TabRow, TabSplit, Unpicked};
+use model::{FileKey, Load, OpenTab, OpenTabs, PageOf, Source, TabRow, TabSplit};
 
 use super::{
     MainView,
@@ -11,20 +11,23 @@ use super::{
     split::Side,
     tabs::{FileTab, Tab, TabId, Tabs},
 };
-use crate::project::tab_options::{TABS, TabsMode};
+use crate::{
+    project::tab_options::{TABS, TabsMode},
+    reading::ReadingView,
+};
 
 impl MainView {
-    /// A file is read once its tab shows, so many tabs don't slow opening the worktree.
+    /// What a tab has is read once it shows, so many tabs don't slow opening the worktree.
     pub(super) fn reopen_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let projects = self.worktree.projects.read(cx);
         let Some(tabs) = projects.remembered_tabs(&self.worktree.path).cloned() else {
             return;
         };
         self.unpicked = tabs.unpicked;
-        self.halves[Which::First].tabs = reopened(&tabs.first);
+        self.halves[Which::First].tabs = self.reopened(&tabs.first, cx);
         if let Some(split) = &tabs.split {
             let mut second = Half::new(&self.worktree, window, cx);
-            second.tabs = reopened(&split.second);
+            second.tabs = self.reopened(&split.second, cx);
             let side = if split.down {
                 Side::Bottom
             } else {
@@ -70,6 +73,13 @@ impl MainView {
         {
             self.open(tab.key.clone(), cx);
         }
+        // Reading the changes reads the page of uncommitted ones.
+        let page = (self.halves[which].tabs.selected()).and_then(Tab::item_view::<ReadingView>);
+        if let Some(page) = page.filter(|page| page.read(cx).is_untold())
+            && let Some(source @ Source::Commit(_)) = page.read(cx).source()
+        {
+            self.read_page(&source, &page, cx);
+        }
     }
 
     fn lists_read(&self, cx: &App) -> bool {
@@ -108,7 +118,7 @@ impl MainView {
 
     /// Another window can show the same worktree, so this only says what changed in this one.
     pub(super) fn remember_tabs(&mut self, cx: &mut Context<Self>) {
-        let tabs = self.open_tabs();
+        let tabs = self.open_tabs(cx);
         if tabs == self.remembered {
             return;
         }
@@ -117,69 +127,95 @@ impl MainView {
         (self.worktree.projects).update(cx, |it, cx| it.remember_tabs(worktree, tabs, cx));
     }
 
-    fn open_tabs(&self) -> OpenTabs {
-        let first = row(&self.halves[Which::First].tabs);
+    fn open_tabs(&self, cx: &App) -> OpenTabs {
+        let first = row(&self.halves[Which::First].tabs, cx);
         let split = self.halves.split().map(|split| TabSplit {
             down: split.down,
             used: self.halves.which_used() == Which::Second,
             first_percent: (split.share * 100.).round() as u8,
-            second: row(&self.halves[Which::Second].tabs),
+            second: row(&self.halves[Which::Second].tabs, cx),
         });
         let (first, split) = match split {
-            Some(split) if first.files.is_empty() => (split.second, None),
-            split => (first, split.filter(|split| !split.second.files.is_empty())),
+            Some(split) if first.tabs.is_empty() => (split.second, None),
+            split => (first, split.filter(|split| !split.second.tabs.is_empty())),
         };
         OpenTabs {
-            unpicked: match self.shown_page() {
-                Some(_) => Unpicked::LeftOnPage,
-                None => self.unpicked,
-            },
+            unpicked: self.unpicked,
+            panel: self.rail.read(cx).panel().into(),
             first,
             split,
         }
     }
+
+    fn reopened(&self, row: &TabRow, cx: &mut Context<Self>) -> Tabs {
+        let mut tabs = Tabs::default();
+        for (index, tab) in row.tabs.iter().enumerate() {
+            let path = match tab {
+                OpenTab::File(path) => path.clone(),
+                OpenTab::Page { page } => {
+                    let source = match page {
+                        PageOf::Uncommitted => Source::Uncommitted,
+                        PageOf::Commit(sha) => Source::Commit(sha.clone()),
+                    };
+                    if let Some(page) = self.unread_page(&source, cx) {
+                        let observed = cx.observe(&page, |_, _, cx| cx.notify());
+                        tabs.push(Tab::item(page, observed));
+                    }
+                    continue;
+                }
+            };
+            let key = FileKey {
+                source: Source::Uncommitted,
+                path,
+            };
+            let preview = row.preview == Some(index);
+            tabs.push(Tab::File(FileTab {
+                reopened: true,
+                rendered: row.pages.contains(&index),
+                ..FileTab::new(key, false, preview)
+            }));
+        }
+        if let Some(selected) = row.selected.filter(|&index| index < tabs.len()) {
+            tabs.select(selected);
+        }
+        tabs
+    }
 }
 
-fn reopened(row: &TabRow) -> Tabs {
-    let mut tabs = Tabs::default();
-    for (index, path) in row.files.iter().enumerate() {
-        let key = FileKey {
-            source: Source::Uncommitted,
-            path: path.clone(),
-        };
-        let preview = row.preview == Some(index);
-        tabs.push(Tab::File(FileTab {
-            reopened: true,
-            rendered: row.pages.contains(&index),
-            ..FileTab::new(key, false, preview)
-        }));
-    }
-    if let Some(selected) = row.selected.filter(|&index| index < tabs.len()) {
-        tabs.select(selected);
-    }
-    tabs
-}
-
-/// Leaves out a path that isn't Unicode, which can't be written down.
-fn row(tabs: &Tabs) -> TabRow {
-    let open: Vec<&FileTab> = (tabs.iter())
-        .filter_map(|tab| match tab {
-            Tab::File(file) => Some(file),
+fn row(tabs: &Tabs, cx: &App) -> TabRow {
+    let (open, remembered): (Vec<&Tab>, Vec<OpenTab>) = (tabs.iter())
+        .filter_map(|tab| Some((tab, remembered(tab, cx)?)))
+        .unzip();
+    let files = || {
+        (open.iter().enumerate()).filter_map(|(index, tab)| match tab {
+            Tab::File(file) => Some((index, file)),
             Tab::Item(_) => None,
         })
-        .filter(|file| file.key.source == Source::Uncommitted && file.key.path.to_str().is_some())
-        .collect();
-    let position = |id: &TabId| {
-        open.iter()
-            .position(|file| matches!(id, TabId::File(key) if *key == file.key))
     };
     TabRow {
-        files: open.iter().map(|file| file.key.path.clone()).collect(),
-        selected: tabs.recent().find_map(position),
-        preview: open.iter().position(|file| file.preview),
-        pages: (open.iter().enumerate())
-            .filter(|(_, file)| file.rendered)
+        tabs: remembered,
+        selected: (tabs.recent()).find_map(|id| open.iter().position(|tab| tab.id() == *id)),
+        preview: files().find_map(|(index, file)| file.preview.then_some(index)),
+        pages: (files().filter(|(_, file)| file.rendered))
             .map(|(index, _)| index)
             .collect(),
     }
+}
+
+/// `None` for a terminal or a log, and for a path that isn't Unicode, which can't be written down.
+fn remembered(tab: &Tab, cx: &App) -> Option<OpenTab> {
+    let source = match tab {
+        Tab::File(file) => {
+            let is_written =
+                file.key.source == Source::Uncommitted && file.key.path.to_str().is_some();
+            return is_written.then(|| OpenTab::File(file.key.path.clone()));
+        }
+        Tab::Item(_) => tab.item_view::<ReadingView>()?.read(cx).source()?,
+    };
+    let page = match source {
+        Source::Uncommitted => PageOf::Uncommitted,
+        Source::Commit(sha) => PageOf::Commit(sha),
+        Source::Between { .. } | Source::Supplied { .. } => return None,
+    };
+    Some(OpenTab::Page { page })
 }

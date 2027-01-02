@@ -47,7 +47,7 @@ impl Deletion {
                 let repository = &projects.project(*project)?.repository;
                 let mut worktrees = repository.worktrees.iter();
                 let worktree = worktrees.find(|it| &it.path == folder)?;
-                if shown? == (*project, folder.as_path()) {
+                if *folder == repository.root || shown? == (*project, folder.as_path()) {
                     return None;
                 }
                 let name = worktree.head.name();

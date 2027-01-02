@@ -39,6 +39,11 @@ impl ReadingView {
         view
     }
 
+    /// Whether it's yet to be told what to read.
+    pub fn is_untold(&self) -> bool {
+        matches!(self.loading, Loading::Waiting | Loading::Slow) && self.incoming.is_none()
+    }
+
     /// Shows a spinner once it's been blank for a while.
     fn wait(&mut self, cx: &mut Context<Self>) {
         self.loading = Loading::Waiting;

@@ -5,7 +5,7 @@ use gpui::{AppContext as _, Entity, TestAppContext};
 
 use super::*;
 use crate::{
-    Loss, ProjectId, RecentProject, TabRow,
+    Loss, OpenTab, ProjectId, RecentProject, TabRow,
     fixtures::{FakeGit, FakeRecent},
 };
 
@@ -16,7 +16,7 @@ const LINKED: &str = "~/code/harbor-wt/tooltip-clip";
 fn open(file: &str) -> OpenTabs {
     OpenTabs {
         first: TabRow {
-            files: vec![file.into()],
+            tabs: vec![OpenTab::File(file.into())],
             selected: Some(0),
             ..TabRow::default()
         },
@@ -74,7 +74,7 @@ fn a_worktree_opens_afresh_until_files_are_left_open_or_all_closed(cx: &mut Test
         let root = Path::new(ROOT);
         assert!(projects.opens_afresh(root));
         for (tabs, afresh) in [
-            (left(Unpicked::LeftOnPage), true),
+            (left(Unpicked::Nothing), true),
             (left(Unpicked::ClosedAll), false),
             (open("a.rs"), false),
         ] {

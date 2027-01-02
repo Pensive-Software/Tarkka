@@ -5,7 +5,10 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use crate::{OpenTabs, RecentBackend, RecentProject, TabRow, TabSplit, Unpicked, WorktreeTabs};
+use crate::{
+    OpenPanel, OpenTab, OpenTabs, PageOf, RecentBackend, RecentProject, TabRow, TabSplit, Unpicked,
+    WorktreeTabs,
+};
 
 /// A check of the recent contract, run on a backend with nothing written to it yet, remembering
 /// projects at two roots. The roots must exist, since a project whose root is gone reads as
@@ -56,9 +59,16 @@ fn each_write_replaces_the_tabs(backend: &dyn RecentBackend, roots: [&Path; 2]) 
     let split = WorktreeTabs {
         worktree: roots[0].into(),
         tabs: OpenTabs {
-            unpicked: Unpicked::LeftOnPage,
+            unpicked: Unpicked::OnReadme,
+            panel: OpenPanel::Changes,
             first: TabRow {
-                files: vec!["src/main.rs".into(), "README.md".into()],
+                tabs: vec![
+                    OpenTab::File("src/main.rs".into()),
+                    OpenTab::File("README.md".into()),
+                    OpenTab::Page {
+                        page: PageOf::Uncommitted,
+                    },
+                ],
                 selected: Some(1),
                 preview: Some(0),
                 pages: vec![1],
@@ -68,7 +78,9 @@ fn each_write_replaces_the_tabs(backend: &dyn RecentBackend, roots: [&Path; 2]) 
                 used: true,
                 first_percent: 30,
                 second: TabRow {
-                    files: vec!["Cargo.toml".into()],
+                    tabs: vec![OpenTab::Page {
+                        page: PageOf::Commit("6284693".into()),
+                    }],
                     selected: Some(0),
                     preview: None,
                     pages: Vec::new(),

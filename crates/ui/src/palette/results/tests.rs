@@ -476,7 +476,7 @@ fn the_worktree_list_starts_with_the_one_shown_then_the_newest_change(cx: &mut g
         [
             linked("retry-backoff"),
             // The main worktree, changed 26 minutes ago.
-            None,
+            Some("~/code/harbor".into()),
             linked("settings-search"),
             linked("tooltip-clip"),
             linked("keymap-export"),
