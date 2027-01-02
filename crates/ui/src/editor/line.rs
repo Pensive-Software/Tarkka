@@ -109,7 +109,16 @@ impl PaintedLines {
             cursor: None,
             autoscroll: None,
             layouts: self.0.clone(),
+            selected_rows: Rc::default(),
         }
+    }
+
+    /// What the line in `row` was painted as, with its hints.
+    #[cfg(test)]
+    pub fn text_of(&self, row: usize) -> Option<String> {
+        let layouts = self.0.borrow();
+        let layout = layouts.iter().find(|layout| layout.line == row)?;
+        Some(layout.text().to_owned())
     }
 
     /// Where the byte `offset` of the line in `row` was painted.
@@ -166,6 +175,9 @@ pub(super) fn wrapped_line(
 
 pub(super) struct LineElement {
     pub display: Rc<DisplayLine>,
+    /// The same line without its hints, which it's as tall as, and is drawn as when the hints would
+    /// take it onto another row.
+    pub as_tall_as: Option<Rc<DisplayLine>>,
     /// Document bytes filled behind the text and the selection, each in its color.
     pub fills: Vec<(Range<usize>, Hsla)>,
     pub scroll_x: Pixels,
@@ -198,9 +210,32 @@ pub(super) struct LineInteraction {
 
 /// A line shaped on one unbroken row, before it's broken into rows to fit its bounds.
 pub(super) struct Shaped {
+    line: Unbroken,
+    /// Of [`LineElement::as_tall_as`].
+    as_tall_as: Option<Unbroken>,
+    space: Pixels,
+}
+
+#[derive(Clone)]
+struct Unbroken {
+    display: Rc<DisplayLine>,
     shaped: ShapedLine,
     stops: Rc<[(usize, Pixels)]>,
-    space: Pixels,
+}
+
+impl Unbroken {
+    fn new(display: &Rc<DisplayLine>, style: &TextStyle, window: &Window) -> Self {
+        let shaped = shape(display, style, window);
+        Self {
+            display: display.clone(),
+            stops: stops(&shaped).into(),
+            shaped,
+        }
+    }
+
+    fn rows(&self, indent: WrapIndent, width: Pixels, space: Pixels) -> usize {
+        row_count(&self.display.text, &self.stops, indent, width, space)
+    }
 }
 
 /// A line broken into rows, and which of the editor's selected rows are its own.
@@ -229,16 +264,17 @@ impl Element for LineElement {
         _cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
         let style = window.text_style();
-        let shaped = shape(&self.display, &style, window);
-        let stops: Rc<[_]> = stops(&shaped).into();
+        let line = Unbroken::new(&self.display, &style, window);
+        let as_tall_as = (self.as_tall_as.as_ref())
+            .filter(|_| self.wrap.is_some())
+            .map(|display| Unbroken::new(display, &style, window));
         let space = space_width(&style, window);
         let line_height = window.line_height();
         let mut style = Style::default();
         style.size.width = relative(1.).into();
         let layout = {
-            let text = self.display.text.clone();
-            let stops = stops.clone();
-            let unbroken = shaped.width;
+            let unbroken = line.shaped.width;
+            let line = as_tall_as.as_ref().unwrap_or(&line).clone();
             let wrap = self.wrap;
             // As tall as the rows it breaks into at the width it gets, and as wide as its text
             // where any width will do.
@@ -248,7 +284,7 @@ impl Element for LineElement {
                     _ => None,
                 });
                 let rows = match wrap.zip(width) {
-                    Some((indent, width)) => row_count(&text, &stops, indent, width, space),
+                    Some((indent, width)) => line.rows(indent, width, space),
                     None => 1,
                 };
                 size(width.unwrap_or(unbroken), line_height * rows as f32)
@@ -257,8 +293,8 @@ impl Element for LineElement {
         (
             layout,
             Shaped {
-                shaped,
-                stops,
+                line,
+                as_tall_as,
                 space,
             },
         )
@@ -273,12 +309,19 @@ impl Element for LineElement {
         window: &mut Window,
         _cx: &mut App,
     ) -> Self::PrepaintState {
+        let (width, space) = (bounds.size.width, shaped.space);
+        if let Some((without, indent)) = shaped.as_tall_as.take().zip(self.wrap)
+            && shaped.line.rows(indent, width, space) > without.rows(indent, width, space)
+        {
+            self.display = without.display.clone();
+            shaped.line = without;
+        }
         let wrapped = WrappedLine::new(
             self.display.clone(),
-            shaped.shaped.clone(),
-            shaped.stops.clone(),
-            self.wrap.map(|indent| (indent, bounds.size.width)),
-            shaped.space,
+            shaped.line.shaped.clone(),
+            shaped.line.stops.clone(),
+            self.wrap.map(|indent| (indent, width)),
+            space,
         );
         let selected = self.place_selection(&wrapped, bounds, window);
         Some(Placed { wrapped, selected })

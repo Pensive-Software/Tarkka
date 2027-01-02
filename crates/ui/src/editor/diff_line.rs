@@ -11,7 +11,7 @@ use theme::ActiveTheme;
 use super::{
     display_line::{DisplayLine, Underlines, local_range, runs},
     line::{LineElement, PaintedLines, wrapped_line},
-    render::problems,
+    render::{hints, problems},
     rows::Row,
     syntax::{foregrounds, source_ranges, text_covering},
     wrap::Wrap,
@@ -112,13 +112,14 @@ impl LineStyle<'_> {
         let colored = foregrounds(spans, start, &text, &colors.syntax);
         let base = self.text.to_run(text.len());
         // The server reads the new text, not what it replaced.
-        let (problems, notes, link) = match side {
+        let (problems, hints, notes, link) = match side {
             DocumentSide::New => (
                 problems(document.diagnostics(), start, &text, colors, window),
+                hints(document, self.viewport, start, &text, &base, colors),
                 self.notes,
                 (self.link).and_then(|link| local_range(&text, start, link)),
             ),
-            DocumentSide::Base => (Vec::new(), None, None),
+            DocumentSide::Base => (Vec::new(), Vec::new(), None, None),
         };
         let underlines = Underlines {
             problems: &problems,
@@ -126,8 +127,12 @@ impl LineStyle<'_> {
             ..Underlines::default()
         };
         let styles = runs(&text, base, &colored, &words, underlines);
+        // The page is laid out by its text alone, before it has the hints.
+        let without_hints = (!hints.is_empty())
+            .then(|| DisplayLine::compose(start, text.clone(), styles.clone(), &[]).into());
         let element = LineElement {
-            display: DisplayLine::compose(start, text, styles, &[]).into(),
+            display: DisplayLine::compose(start, text, styles, &hints).into(),
+            as_tall_as: without_hints,
             fills: Vec::new(),
             scroll_x: Pixels::ZERO,
             wrap: self.wrap.map(|wrap| wrap.indent),

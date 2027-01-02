@@ -191,6 +191,7 @@ impl Editor {
                 .and_then(|range| local_range(&text, start, range));
             let cursor = (focused && (start..=end).contains(&cursor)).then_some(cursor);
             let element = LineElement {
+                as_tall_as: None,
                 display: display_line(DocumentSide::New, start, text, &style, marked.as_ref()),
                 fills: self.find_fills(DocumentSide::New, &(start..end), colors),
                 interaction: Some(LineInteraction {
@@ -300,6 +301,7 @@ impl Editor {
                     .map(|(pair, fill)| removed_words(document, line, pair, fill))
                     .unwrap_or_default();
                 let element = LineElement {
+                    as_tall_as: None,
                     display: display_line(
                         DocumentSide::Base,
                         bytes.start,

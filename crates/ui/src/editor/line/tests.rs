@@ -81,6 +81,7 @@ fn a_selected_line_break_shows_past_a_hint_at_the_lines_end(cx: &mut TestAppCont
         let selected_rows = Rc::<RefCell<SelectedRows>>::default();
         let element = LineElement {
             display,
+            as_tall_as: None,
             fills: Vec::new(),
             scroll_x: Pixels::ZERO,
             wrap: None,

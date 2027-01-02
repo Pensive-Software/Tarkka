@@ -85,6 +85,33 @@ fn a_pull_requests_code_has_its_servers_colors(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_hint_shows_in_a_line_unless_it_would_take_another_row(cx: &mut TestAppContext) {
+    let (view, document, cx) = page(cx);
+    let line = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, cx| {
+            let text = document.read(cx).text();
+            let offset = text.to_string().find("let said").unwrap();
+            let line = model::DiffLine::New(text.byte_to_line(offset));
+            let row = view.lines.row_of(view.unfinished().unwrap(), line).unwrap();
+            (
+                view.painted.text_of(row).unwrap(),
+                view.geometry.top(row + 1) - view.geometry.top(row),
+            )
+        })
+    };
+    let (shown, height) = line(cx);
+    assert!(shown.contains("waiting(boat: &hold"), "{shown}");
+    // The line fits at some width its hint doesn't.
+    let hidden = (200..1200).rev().step_by(4).find(|width| {
+        cx.simulate_resize(gpui::size(px(*width as f32), px(900.)));
+        settle(cx);
+        let (shown, now) = line(cx);
+        now == height && !shown.contains("boat: &")
+    });
+    assert!(hidden.is_some(), "it took another row");
+}
+
+#[gpui::test]
 fn resting_on_code_shows_what_its_server_says(cx: &mut TestAppContext) {
     let (view, document, cx) = page(cx);
     let shows = |cx: &mut VisualTestContext| cx.debug_bounds("hover-card").is_some();
