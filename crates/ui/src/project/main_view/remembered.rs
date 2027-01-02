@@ -170,9 +170,12 @@ impl MainView {
                 path,
             };
             let preview = row.preview == Some(index);
-            let view = match row.pages.contains(&index) {
-                true => View::Page,
-                false => View::Text,
+            let view = if row.side_by_side.contains(&index) {
+                View::Both
+            } else if row.pages.contains(&index) {
+                View::Page
+            } else {
+                View::Text
             };
             tabs.push(Tab::File(FileTab {
                 reopened: true,
@@ -197,13 +200,16 @@ fn row(tabs: &Tabs, cx: &App) -> TabRow {
             Tab::Item(_) => None,
         })
     };
+    let showing = |view| {
+        let files = files().filter(|(_, file)| file.view == view);
+        files.map(|(index, _)| index).collect()
+    };
     TabRow {
         tabs: remembered,
         selected: (tabs.recent()).find_map(|id| open.iter().position(|tab| tab.id() == *id)),
         preview: files().find_map(|(index, file)| file.preview.then_some(index)),
-        pages: (files().filter(|(_, file)| file.view != View::Text))
-            .map(|(index, _)| index)
-            .collect(),
+        pages: showing(View::Page),
+        side_by_side: showing(View::Both),
     }
 }
 

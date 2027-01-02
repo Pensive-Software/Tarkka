@@ -171,6 +171,18 @@ fn the_changes_come_back_over_the_files_when_they_showed(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn a_markdown_file_left_side_by_side_comes_back_so(cx: &mut TestAppContext) {
+    after_returning_and_relaunching(
+        cx,
+        |window| {
+            window.click("row:README.md");
+            window.click("segment:Side by side");
+        },
+        |window| assert!(window.shows_file("README.md") && window.shows("markdown-page")),
+    );
+}
+
+#[gpui::test]
 fn a_preview_tab_is_still_taken_by_the_next_file(cx: &mut TestAppContext) {
     let mut app = App::new(cx);
     let mut window = app.open_editor(TARKKA, "palette.rs");

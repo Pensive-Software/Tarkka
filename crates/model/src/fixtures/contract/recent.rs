@@ -63,7 +63,7 @@ fn each_write_replaces_the_tabs(backend: &dyn RecentBackend, roots: [&Path; 2]) 
             panel: OpenPanel::Changes,
             first: TabRow {
                 tabs: vec![
-                    OpenTab::File("src/main.rs".into()),
+                    OpenTab::File("docs/design.md".into()),
                     OpenTab::File("README.md".into()),
                     OpenTab::Page {
                         page: PageOf::Uncommitted,
@@ -72,6 +72,7 @@ fn each_write_replaces_the_tabs(backend: &dyn RecentBackend, roots: [&Path; 2]) 
                 selected: Some(1),
                 preview: Some(0),
                 pages: vec![1],
+                side_by_side: vec![0],
             },
             split: Some(TabSplit {
                 down: true,
@@ -84,6 +85,7 @@ fn each_write_replaces_the_tabs(backend: &dyn RecentBackend, roots: [&Path; 2]) 
                     selected: Some(0),
                     preview: None,
                     pages: Vec::new(),
+                    side_by_side: Vec::new(),
                 },
             }),
         },

@@ -79,9 +79,12 @@ pub struct TabRow {
     pub selected: Option<usize>,
     /// The one the next file opened takes the place of.
     pub preview: Option<usize>,
-    /// The Markdown files that show as a page, alone or beside their text.
+    /// The Markdown files that show as a page rather than as text.
     #[serde(default)]
     pub pages: Vec<usize>,
+    /// The ones whose text and page both show.
+    #[serde(default)]
+    pub side_by_side: Vec<usize>,
 }
 
 /// The right or bottom half of a split main view.
