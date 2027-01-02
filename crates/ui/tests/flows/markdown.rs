@@ -314,3 +314,15 @@ fn closing_a_tab_whose_page_has_the_keyboard_gives_it_to_the_next(cx: &mut TestA
     assert!(window.shows_file("AGENTS.md"));
     assert!(window.focus_is_in(Area::Editor));
 }
+
+#[gpui::test]
+fn in_a_narrow_window_blame_and_the_modes_make_way_for_the_switch(cx: &mut TestAppContext) {
+    let (_, mut window) = guide("Words\n", cx);
+    window.click("segment:Side by side");
+    assert!(window.shows("icon-button:Blame") && window.shows("segment:Changes"));
+    window.resize(580., 800.);
+    assert!(!window.shows("icon-button:Blame") && !window.shows("segment:Changes"));
+    assert!(window.bounds("segment:Page").right() <= px(580.));
+    window.resize(1200., 800.);
+    assert!(window.shows("icon-button:Blame") && window.shows("segment:Changes"));
+}

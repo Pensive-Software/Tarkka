@@ -4,12 +4,12 @@
 use std::{collections::HashMap, path::Path};
 
 use components::{
-    Breadcrumb, DiffStat, Icon, IconName, PanelMessage, SegmentedControl, TabBar, Tag,
+    Breadcrumb, DiffStat, Icon, IconName, PanelMessage, SegmentedControl, TabBar, Tag, draw_again,
 };
-use gpui::{AnyElement, App, Context, Div, Entity, SharedString, div, prelude::*};
+use gpui::{AnyElement, App, Context, Div, Entity, SharedString, canvas, div, prelude::*};
 use model::{FileChange, FileKey, Load, Opened, short_sha};
 use strum::VariantArray;
-use theme::{ActiveTheme, IconSize, Typeset, dp};
+use theme::{ActiveTheme, Dp, IconSize, Typeset, dp};
 
 use super::{
     MainView,
@@ -27,6 +27,8 @@ use crate::{
 
 /// Marks a file a language server supplies, such as a library's source.
 const NOT_IN_PROJECT: &str = "Not in the project";
+/// In a half narrower than this, blame and the modes make way for a Markdown file's switch.
+const TIGHT: Dp = dp(300.);
 
 impl MainView {
     pub(in crate::project) fn render_main_view(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -69,12 +71,24 @@ impl MainView {
                     row.trailing(div().flex().items_center().gap_2().children(controls))
                 })
         });
+        let tight = half.tight.clone();
+        let measure = canvas(
+            move |bounds, window, _| {
+                let is_tight = Dp::from_pixels(bounds.size.width, window.rem_size()) < TIGHT;
+                if tight.replace(is_tight) != is_tight {
+                    draw_again(window);
+                }
+            },
+            |_, (), _, _| {},
+        );
         div()
+            .relative()
             .flex()
             .flex_col()
             .flex_1()
             .min_w_0()
             .bg(cx.theme().colors.surface_app)
+            .child(measure.absolute().inset_0())
             .children(row)
             .children(self.tab_menu(cx).filter(|_| !quiet))
             .child(
@@ -312,7 +326,7 @@ impl MainView {
         let has_page = self.is_markdown(key, cx) && !file.is_conflicted();
         let view = half.tabs.selected_file().map_or(View::Text, |tab| tab.view);
         // Blame and the modes only change the text.
-        if !has_page || view != View::Page {
+        if !has_page || (view != View::Page && !half.tight.get()) {
             let failed = half.editor.read(cx).blame_failed(cx);
             controls.push(blame_button(self.worktree.scope(), failed, cx).into_any_element());
             controls.push(
