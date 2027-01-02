@@ -176,6 +176,9 @@ pub enum Source {
     Supplied {
         server: SharedString,
         file: Arc<SuppliedFile>,
+        /// What the file it was found from is in: a pull request, whose own server has it, or else
+        /// the worktree.
+        used_in: Arc<Source>,
     },
 }
 
@@ -186,6 +189,15 @@ impl Source {
         match self {
             Source::Uncommitted | Source::Supplied { .. } => None,
             Source::Commit(sha) | Source::Between { to: sha, .. } => Some(sha),
+        }
+    }
+
+    /// What a language server analyzes one of its files in: its pull request, or else the worktree.
+    pub(crate) fn analyzed_in(&self) -> &Source {
+        match self {
+            Source::Between { .. } => self,
+            Source::Supplied { used_in, .. } => used_in,
+            Source::Uncommitted | Source::Commit(_) => &Source::Uncommitted,
         }
     }
 }
@@ -199,13 +211,14 @@ pub struct FileKey {
 }
 
 impl FileKey {
-    /// The file `file` that the language server `server` supplies.
-    pub fn supplied(server: SharedString, file: SuppliedFile) -> Self {
+    /// The file `file` that the language server `server` supplies, found from one in `used_in`.
+    pub fn supplied(server: SharedString, file: SuppliedFile, used_in: Source) -> Self {
         Self {
             path: PathBuf::from(file.name.as_ref()),
             source: Source::Supplied {
                 server,
                 file: Arc::new(file),
+                used_in: Arc::new(used_in),
             },
         }
     }

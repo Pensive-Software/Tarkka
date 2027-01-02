@@ -264,6 +264,13 @@ impl Projects {
             DocumentEvent::Changed(_) | DocumentEvent::ReadAgain => {}
         })
         .detach();
+        if let Some(commit) = document.read(cx).pull_request_commit().cloned() {
+            let worktree = worktree.to_path_buf();
+            cx.observe_release(&document, move |this, _, cx| {
+                this.stop_unused_pull_request_servers(&worktree, &commit, cx)
+            })
+            .detach();
+        }
         self.update_worktree(worktree, cx, |state, cx| state.keep(key, &document, cx));
         Load::Ready(Opened::Document(document))
     }
@@ -301,8 +308,9 @@ impl Projects {
         paths: Vec<PathBuf>,
         cx: &mut Context<Self>,
     ) -> Task<Vec<Result<FileVersions>>> {
-        if let Source::Supplied { server, file } = source {
-            let text = self.supplied_text(worktree, server, file);
+        if let Source::Supplied { server, file, .. } = source {
+            let commit = source.analyzed_in().commit();
+            let text = self.supplied_text(worktree, commit, server, file);
             let (title, name) = (couldnt_open(&paths), paths[0].clone());
             return cx.spawn(async move |_, cx| {
                 let text = text.await;

@@ -80,6 +80,37 @@ pub fn everyday(cx: &mut App) -> Vec<ChangedFile> {
         .collect()
 }
 
+/// A file, and its text, that [`FakeLanguageServers`](super::FakeLanguageServers) finds an error
+/// and a warning in, with a function that it says something about.
+pub const UNFINISHED: (&str, &str) = (
+    "crates/ferry/src/holds/announce.rs",
+    r#"use crate::{holds::Hold, screens::Platform};
+
+/// What the screens say while a boat waits for a late train.
+fn waiting(boat: &str) -> String {
+    format!("The {boat} is waiting for your train")
+}
+
+/// Tells everyone on the platform that their boat waits.
+pub fn tell_platform(hold: &Hold, platform: &mut Platform) {
+    let said = waiting(&hold.boat);
+    platform.show(&said);
+    log::info!("told platform {}", platform.nme);
+}
+
+/// The harbor office has no screen yet.
+pub fn tell_office(hold: &Hold) {
+    todo!("call them about {}", hold.boat)
+}
+"#,
+);
+
+/// A file, and its text, that the pull request with [`UNFINISHED`] in it uses and doesn't change.
+pub const UNCHANGED: (&str, &str) = (
+    "crates/ferry/src/screens.rs",
+    "/// The screen on a platform.\npub struct Platform {\n    pub name: String,\n}\n",
+);
+
 /// A pull request that changes what [`everyday`] does, with its threads, and the repository it's
 /// open in, whose remote in `git` has it.
 pub fn everyday_pull_request(git: &FakeGit, cx: &mut App) -> (PullRequest, ForgeRepository) {
@@ -126,6 +157,35 @@ pub fn everyday_on_forge(
 ) -> (PullRequestSummary, Arc<FakeForge>, Entity<LivePullRequest>) {
     let (mut full, repository) = everyday_pull_request(git, cx);
     with(&mut full);
+    serve(full, repository, cx)
+}
+
+/// The same pull request with [`UNFINISHED`] in it too.
+pub fn unfinished_on_forge(
+    git: &FakeGit,
+    cx: &mut App,
+) -> (PullRequestSummary, Arc<FakeForge>, Entity<LivePullRequest>) {
+    let (mut full, repository) = everyday_pull_request(git, cx);
+    let (mut base, mut head) = everyday_trees();
+    let (unchanged, text) = UNCHANGED;
+    for tree in [&mut base, &mut head] {
+        tree.insert(unchanged.into(), Version::Text(text.into()));
+    }
+    let (path, text) = UNFINISHED;
+    head.insert(path.into(), Version::Text(text.into()));
+    full.pull.head_commit = "d".repeat(40);
+    full.pull.files += 1;
+    let paths = everyday_edits().into_iter().map(|(path, _)| path);
+    full.pull.paths = paths.chain([path]).map(PathBuf::from).collect();
+    git.offer(PullRequestCommits::new(&repository, &full.pull), base, head);
+    serve(full, repository, cx)
+}
+
+fn serve(
+    full: PullRequest,
+    repository: ForgeRepository,
+    cx: &mut App,
+) -> (PullRequestSummary, Arc<FakeForge>, Entity<LivePullRequest>) {
     let pull = full.pull.clone();
     let forge = Arc::new(FakeForge::of(full));
     let lists = cx.new(|_| PullRequestLists::new(Some(forge.clone())));

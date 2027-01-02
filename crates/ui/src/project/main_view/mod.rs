@@ -65,6 +65,8 @@ pub(crate) enum MainViewEvent {
     ToggleStaged(PathBuf),
     /// Goes to the conflict screen, at the file.
     ResolvePicked(PathBuf),
+    /// Opens a file a page doesn't have, at a byte of its text where something is defined.
+    OpenDefinition(FileKey, usize),
     /// Goes to a pull request, which the list may not have.
     OpenPullRequest(Box<PullRequestSummary>),
     /// The user closed their tabs, rather than something else taking their place.
@@ -353,6 +355,21 @@ impl MainView {
         }
         // Closing the others may have joined the halves.
         self.show_picked(self.halves.which_used(), cx);
+    }
+
+    /// Shows the file with the cursor at `offset`, once it's read.
+    pub(super) fn show_definition(
+        &mut self,
+        key: FileKey,
+        offset: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.select(key.clone(), cx);
+        self.editor().clone().update(cx, |editor, cx| {
+            editor.show_definition(key, offset, window, cx)
+        });
+        window.focus(&self.shown_focus(cx), cx);
     }
 
     /// Shows the file whose tab was just selected, opening one that isn't yet or that failed.

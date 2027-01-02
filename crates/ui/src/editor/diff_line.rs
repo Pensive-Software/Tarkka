@@ -9,10 +9,11 @@ use model::{Document, DocumentSide, SyntaxViewport, changed_words};
 use theme::ActiveTheme;
 
 use super::{
-    display_line::{DisplayLine, Underlines, runs},
-    line::{LineElement, wrapped_line},
+    display_line::{DisplayLine, Underlines, local_range, runs},
+    line::{LineElement, PaintedLines, wrapped_line},
+    render::{hints, problems},
     rows::Row,
-    syntax::{foregrounds, source_ranges},
+    syntax::{foregrounds, source_ranges, text_covering},
     wrap::Wrap,
 };
 use crate::text_editing::movement;
@@ -63,11 +64,22 @@ pub(crate) struct LineStyle<'a> {
     /// From `code_style`.
     pub text: &'a TextStyle,
     pub wrap: Option<Wrap>,
+    /// The row it draws in a page, and what notes where the document's text is painted there, for
+    /// the page to find what's under the pointer.
+    pub notes: Option<(usize, &'a PaintedLines)>,
+    /// What's underlined in the document's text, as a click goes to its definition.
+    pub link: Option<&'a Range<usize>>,
 }
 
 impl LineStyle<'_> {
     /// `None` when `row` isn't a line.
-    pub fn draw(&self, document: &Document, row: &Row, cx: &App) -> Option<DiffRow> {
+    pub fn draw(
+        &self,
+        document: &Document,
+        row: &Row,
+        window: &Window,
+        cx: &App,
+    ) -> Option<DiffRow> {
         let colors = &cx.theme().colors;
         let (side, start, text) = text_of(document, row)?;
         let (kind, number) = match row {
@@ -99,13 +111,32 @@ impl LineStyle<'_> {
         let spans = document.syntax_spans(self.viewport, side);
         let colored = foregrounds(spans, start, &text, &colors.syntax);
         let base = self.text.to_run(text.len());
-        let styles = runs(&text, base, &colored, &words, Underlines::default());
+        // The server reads the new text, not what it replaced.
+        let (problems, hints, notes, link) = match side {
+            DocumentSide::New => (
+                problems(document.diagnostics(), start, &text, colors, window),
+                hints(document, self.viewport, start, &text, &base, colors),
+                self.notes,
+                (self.link).and_then(|link| local_range(&text, start, link)),
+            ),
+            DocumentSide::Base => (Vec::new(), Vec::new(), None, None),
+        };
+        let underlines = Underlines {
+            problems: &problems,
+            link: link.as_ref(),
+            ..Underlines::default()
+        };
+        let styles = runs(&text, base, &colored, &words, underlines);
+        // The page is laid out by its text alone, before it has the hints.
+        let without_hints = (!hints.is_empty())
+            .then(|| DisplayLine::compose(start, text.clone(), styles.clone(), &[]).into());
         let element = LineElement {
-            display: DisplayLine::compose(start, text, styles, &[]).into(),
+            display: DisplayLine::compose(start, text, styles, &hints).into(),
+            as_tall_as: without_hints,
             fills: Vec::new(),
             scroll_x: Pixels::ZERO,
             wrap: self.wrap.map(|wrap| wrap.indent),
-            interaction: None,
+            interaction: notes.map(|(row, painted)| painted.note(row)),
         };
         let marks = self.wrap.is_some_and(|wrap| wrap.marks);
         Some(DiffRow::new(kind, number, element).marks(marks))
@@ -128,7 +159,8 @@ pub(crate) fn line_rows(
     wrapped.rows.count()
 }
 
-/// Asks for the rows `around` too when any of those are missing.
+/// Asks for the syntax and the language server's colors of the rows `shown`, and for the rows
+/// `around` too when any of those are missing.
 pub(crate) fn request_colors(
     document: &Entity<Document>,
     viewport: &SyntaxViewport,
@@ -151,18 +183,28 @@ pub(crate) fn request_colors(
             })
         })
         .collect();
-    if wanted.is_empty() {
+    let analysis = text_covering(read, shown)
+        .filter(|shown| read.language_server_needed(viewport, shown))
+        .and_then(|_| text_covering(read, around));
+    if wanted.is_empty() && analysis.is_none() {
         return;
     }
+    let stamp = read.lines_stamp();
     let viewport = viewport.clone();
     let document = document.clone();
     cx.defer(move |cx| {
         document.update(cx, |document, cx| {
+            // The next frame asks again.
+            if document.lines_stamp() != stamp {
+                return;
+            }
             for (side, ranges) in wanted {
-                // The text may have changed since, and the next frame asks again.
                 document
                     .request_viewport_syntax(&viewport, side, ranges, cx)
                     .ok();
+            }
+            if let Some(range) = analysis {
+                document.request_viewport_analysis(&viewport, range, cx);
             }
         });
     });

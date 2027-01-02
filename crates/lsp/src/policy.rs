@@ -1,24 +1,31 @@
-//! What each server may reach in its sandbox.
+//! How each server runs, and what it may reach when that's in a sandbox.
 //!
-//! A server starts only in a trusted repository, but a pull request under review can change its
-//! build scripts, proc macros, `rust-toolchain.toml` or `.cargo/config.toml`, and rust-analyzer
-//! runs those. So every server can read only the worktree and its own install, can change only
-//! folders of its own, and reaches no network.
+//! A server starts only in a trusted repository. In one of its worktrees it runs as it would from
+//! the user's editor, with their environment, Cargo home and target folder. Its Cargo is only told
+//! to show its progress, as [`crate::cargo_progress`] says.
+//!
+//! A pull request can change the repository's build scripts, proc macros, `rust-toolchain.toml` or
+//! `.cargo/config.toml`, and rust-analyzer runs those. So unless the user trusts everyone who can
+//! open one, a server that analyzes a checkout of one can read only that and its own install, can
+//! change only folders of its own, and reaches no network.
 //!
 //! rust-analyzer can also read the Rust toolchains, but not change them. Its Cargo home is a
-//! folder of its own for each repository, with a registry of its own, so it reads none of the
-//! user's credentials, and of the user's Cargo settings only those above the worktree with no
-//! secret in them, which Cargo reads wherever its home is, and a pull request can't plant code in a crate the user's
-//! own builds compile, or another repository's do. It builds into a target folder of its own for
-//! each worktree, for the same reason, and its lockfile is a copy there too.
+//! folder of its own for each checkout, with a registry of its own, so it reads none of the
+//! user's credentials, and of the user's Cargo settings only those above the checkout with no
+//! secret in them, which Cargo reads wherever its home is, and a pull request can't plant code in a
+//! crate the user's own builds compile, or another repository's do. It builds into a target folder
+//! of its own for each checkout, for the same reason, and its lockfile is a copy there too.
 //!
 //! Tarkka itself writes in folders a sandbox may change only by moving a file it made elsewhere
 //! into place, and reads from them nothing it would follow a link in, so a link a sandbox plants
 //! can't lead Tarkka to a file of the user's.
 //!
-//! It may reach the internet, to download the crates a workspace needs, as it does again when a
-//! pull request adds one. So a pull request's code could send what's in the worktree somewhere,
-//! files Git ignores included, but nothing else of the user's.
+//! tsgo can also read the packages installed in the user's worktree, when they're those the pull
+//! request needs, as [`crate::packages`] says.
+//!
+//! rust-analyzer may reach the internet, to download the crates a workspace needs, as it does again
+//! when a pull request adds one. So a pull request's code could send what's in the checkout
+//! somewhere, but nothing else of the user's.
 
 use std::{
     env,
@@ -30,62 +37,105 @@ use std::{
 };
 
 use anyhow::{Context as _, Result};
+use model::Workspace;
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher as _};
 use sandbox::{
     Command, Policy,
-    folders::{prune, read_file_itself, record, repository},
+    folders::{forget, prune, read_file_itself, record, repository},
     link_folder, own_folder, path_key, place_file,
 };
 
 use crate::{
     cargo_config,
+    cargo_progress::{self, CargoProgress},
     servers::{ServerCommand, ServerKind},
 };
+
+/// Holds a folder for each repository, and for each checkout of a pull request, which has no Git
+/// folder to share one by, in the folder of a server's sandboxes.
+const REPOSITORIES: &str = "repositories";
+/// Holds a target folder for each checkout there.
+const TARGETS: &str = "targets";
+const LOCKFILE: &str = "Cargo.lock";
 
 /// Changes to a sandboxed program's environment: a value to set, or `None` to remove.
 type Env = Vec<(String, Option<OsString>)>;
 
-/// A server's sandboxed command, and the copy of the worktree's lockfile it reads, if it has one.
-pub(crate) struct Sandboxed {
+/// A server's command, and what Tarkka keeps for it while it runs.
+pub(crate) struct Launch {
     pub(crate) command: Command,
+    /// The copy of the worktree's lockfile it reads, if it has one.
     pub(crate) lockfile: Option<Lockfile>,
+    /// Tells how far along the Cargo it runs is, for rust-analyzer.
+    pub(crate) cargo: Option<CargoProgress>,
 }
 
-/// The sandboxed command that starts `kind` for `worktree`, from `command`. `folder` is where
-/// servers are installed, which holds the folders each sandbox has of its own.
-pub(crate) fn command(
+/// How to start `kind` for `workspace` from `command`. `folder` is where servers are installed,
+/// which holds the folders each sandbox has of its own, and `packages` the folders of packages it
+/// may read too.
+pub(crate) fn launch(
     kind: ServerKind,
-    worktree: &Path,
+    workspace: Workspace<'_>,
     command: &ServerCommand,
     folder: &Path,
-) -> Result<Sandboxed> {
+    packages: Vec<PathBuf>,
+) -> Result<Launch> {
+    let worktree = workspace.folder;
     let state = plugin::cache::sandbox(folder);
     let own = state.join(kind.program());
-    let repositories = own.join("repositories");
     let repository = repository(worktree);
-    let shared = record(&repositories, &repository)?;
-    let cleaned = own.clone();
     // A large folder takes a while to remove, which the server needn't wait for.
-    thread::Builder::new()
-        .name(format!("{} sandbox cleanup", kind.program()))
-        .spawn(move || clean(&cleaned))
-        .ok();
+    let clean_later = |unused: Option<[PathBuf; 2]>| {
+        let own = own.clone();
+        thread::Builder::new()
+            .name(format!("{} sandbox cleanup", kind.program()))
+            .spawn(move || clean(&own, unused))
+            .ok();
+    };
+    if !workspace.sandboxed {
+        clean_later(Some([repository, worktree.to_path_buf()]));
+        let mut unconfined = Command::unconfined(&command.program);
+        unconfined.args(&command.args).current_dir(worktree);
+        let mut cargo = None;
+        if kind == ServerKind::RustAnalyzer {
+            for (key, value) in cargo_progress::ENV {
+                unconfined.env(key, value);
+            }
+            cargo = user_folder("CARGO_HOME", ".cargo")
+                .map(|home| CargoProgress::new(worktree.join(LOCKFILE), home));
+        }
+        return Ok(Launch {
+            command: unconfined,
+            lockfile: None,
+            cargo,
+        });
+    }
+    let shared = record(&own.join(REPOSITORIES), &repository)?;
+    clean_later(None);
     let mut policy = Policy {
         name: sandbox_name(kind, &repository),
-        read: vec![worktree.to_path_buf(), command.folder.clone()],
+        read: [
+            vec![worktree.to_path_buf(), command.folder.clone()],
+            packages,
+        ]
+        .concat(),
         write: Vec::new(),
         state: Some(state),
         network: false,
         listen: false,
     };
     let mut env = Env::new();
-    let mut lockfile = None;
+    let (mut lockfile, mut cargo) = (None, None);
     let mut hidden = Vec::new();
     if kind == ServerKind::RustAnalyzer {
-        lockfile = Some(rust(worktree, &own, &shared, &mut policy, &mut env)?);
+        let (copy, progress) = rust(worktree, &own, &shared, &mut policy, &mut env)?;
+        (lockfile, cargo) = (Some(copy), Some(progress));
         hidden = cargo_settings(worktree, &mut policy)?;
         #[cfg(windows)]
-        msvc(&mut policy, &mut env);
+        {
+            crate::cargo_members::name_each(worktree)?;
+            msvc(&mut policy, &mut env);
+        }
     }
     let mut sandboxed = Command::new(&command.program, policy);
     for path in hidden {
@@ -101,58 +151,51 @@ pub(crate) fn command(
             None => sandboxed.env_remove(key),
         };
     }
-    Ok(Sandboxed {
+    Ok(Launch {
         command: sandboxed,
         lockfile,
+        cargo,
     })
 }
 
 /// What the sandbox of `kind` is called for `repository`. On Windows, programs in sandboxes of one
 /// name can take each other over, so another repository's build scripts, which could then read
-/// this one's worktree, are in one of another name. Worktrees of one repository share theirs, as
-/// they do its Cargo home.
+/// this one's files, are in one of another name.
 pub(crate) fn sandbox_name(kind: ServerKind, repository: &Path) -> String {
     format!("{}.{}", kind.program(), path_key(repository))
 }
 
 /// Lets rust-analyzer, with its folders in `own`, and those for the repository in `shared`, run
 /// Cargo for `worktree`: rustup's toolchains, and a Cargo home, target folder and lockfile of its
-/// own. Gives the copy of the lockfile.
+/// own. Gives the copy of the lockfile, and what tells how far along Cargo is.
 fn rust(
     worktree: &Path,
     own: &Path,
     shared: &Path,
     policy: &mut Policy,
     env: &mut Env,
-) -> Result<Lockfile> {
-    let user_home = env::home_dir();
-    let from_env = |key: &str, default: &str| {
-        env::var_os(key)
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-            .or_else(|| user_home.as_ref().map(|home| home.join(default)))
-    };
+) -> Result<(Lockfile, CargoProgress)> {
     // Not every repository's, so what one pull request's build script plants there, such as a
     // `rustc-wrapper` in its `config.toml`, can't reach another repository.
     let home = shared.join("cargo-home");
     own_folder(&home)?;
     // rustup's proxies, so `cargo` and `rustc` follow the worktree's `rust-toolchain.toml`.
-    if let Some(bin) = from_env("CARGO_HOME", ".cargo")
+    if let Some(bin) = user_folder("CARGO_HOME", ".cargo")
         .map(|cargo| cargo.join("bin"))
         .filter(|bin| bin.is_dir())
     {
         link_folder(&home.join("bin"), &bin)?;
         policy.read.push(bin);
     }
-    if let Some(rustup) = from_env("RUSTUP_HOME", ".rustup") {
+    if let Some(rustup) = user_folder("RUSTUP_HOME", ".rustup") {
         policy.read.push(rustup.clone());
         env.push(("RUSTUP_HOME".into(), Some(rustup.into())));
     }
-    let targets = own.join("targets");
+    let targets = own.join(TARGETS);
     let target = record(&targets, worktree)?;
     let lockfile = Lockfile::new(
         worktree,
-        target.join("Cargo.lock"),
+        target.join(LOCKFILE),
         targets.join(format!("{}.lock", path_key(worktree))),
     )?;
     env.push(("CARGO_HOME".into(), Some(home.clone().into())));
@@ -173,9 +216,21 @@ fn rust(
     ] {
         env.push((wrapper.into(), None));
     }
+    for (key, value) in cargo_progress::ENV {
+        env.push((key.into(), Some(value.into())));
+    }
+    let progress = CargoProgress::new(lockfile.copy.clone(), home.clone());
     policy.write.extend([home, target]);
     policy.network = true;
-    Ok(lockfile)
+    Ok((lockfile, progress))
+}
+
+/// The user's folder that the variable `key` names, or else the one called `default` in their home.
+fn user_folder(key: &str, default: &str) -> Option<PathBuf> {
+    env::var_os(key)
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or_else(|| Some(env::home_dir()?.join(default)))
 }
 
 /// Lets rust-analyzer read the Cargo settings above `worktree`, such as the user's own
@@ -206,13 +261,18 @@ fn cargo_settings(worktree: &Path, policy: &mut Policy) -> Result<Vec<PathBuf>> 
 }
 
 /// Removes what's left in `own`, a server's folders, of repositories and worktrees that are
-/// gone, as a pull request's worktree is once it's reviewed, and of earlier versions' folders.
-fn clean(own: &Path) {
+/// gone, and of earlier versions' folders. So are those of `unused`, a repository and its worktree
+/// whose server needs no sandbox, as each had when every server was in one.
+fn clean(own: &Path, unused: Option<[PathBuf; 2]>) {
+    if let Some([repository, worktree]) = unused {
+        forget(&own.join(REPOSITORIES), &repository);
+        forget(&own.join(TARGETS), &worktree);
+    }
     // Every repository shared these before they had their own.
     for old in ["cargo-home", "temp"] {
         fs::remove_dir_all(own.join(old)).ok();
     }
-    for folders in ["repositories", "targets"] {
+    for folders in [REPOSITORIES, TARGETS] {
         prune(&own.join(folders));
     }
 }
@@ -243,7 +303,7 @@ impl Lockfile {
                 .with_context(|| format!("Couldn't make {}", folder.display()))?;
         }
         let lockfile = Self {
-            source: worktree.join("Cargo.lock"),
+            source: worktree.join(LOCKFILE),
             copy,
             staging,
             copied: Mutex::new(None),

@@ -5,7 +5,10 @@ use gpui::{
 };
 use theme::WindowTheme;
 
-use super::{Editor, hover::HOVER_DELAY};
+use super::{
+    Editor,
+    hover::{HOVER_DELAY, HoverHost},
+};
 use crate::{
     popover::PopoverHost as _,
     text_editing::{TextEditing, movement},
@@ -88,11 +91,18 @@ impl Editor {
             self.leave_text(cx);
             return;
         };
-        if self.keep_hover(offset) {
+        let document = self.document.clone();
+        if document.is_some_and(|document| self.keep_hover(&document, offset)) {
             return;
         }
         self.clear_hover(cx);
-        let x = event.position.x - self.list.viewport_bounds().left();
+        let view = self.list.viewport_bounds();
+        // In the three panes, the result's lines start a pane in.
+        let left = match self.shows_panes() {
+            true => view.left() + view.size.width / 3.,
+            false => view.left(),
+        };
+        let x = event.position.x - left;
         let row = self
             .layouts
             .borrow()

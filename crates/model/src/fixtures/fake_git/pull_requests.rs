@@ -1,7 +1,11 @@
 //! The pull requests a sample's remote has, whose commits [`FakeGit`] keeps once they're
 //! downloaded.
 
-use std::path::Path;
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+};
 
 use anyhow::{Context as _, Result, bail};
 
@@ -10,7 +14,7 @@ use super::{
     worktree::{Recorded, Tree, line_counts, old_path, read, tree_changes},
 };
 use crate::{
-    ChangedFile, Commit, Comparison, FileChange, FileOrigin, FileSource, FileVersions,
+    ChangedFile, CheckedOut, Commit, Comparison, FileChange, FileOrigin, FileSource, FileVersions,
     PullRequestCommits, Source, Trust,
     fixtures::{changes::AUTHOR, pull_requests::is_listed, reading},
 };
@@ -23,7 +27,58 @@ pub(super) struct Offered {
     downloaded: bool,
 }
 
+/// The folders held for a commit's files.
+pub(super) type Apart = Arc<Mutex<HashSet<PathBuf>>>;
+
+/// Lets go of a folder when it's dropped.
+#[derive(Debug)]
+struct Held {
+    folder: PathBuf,
+    apart: Apart,
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let mut apart = self.apart.lock().expect("not poisoned");
+        apart.remove(&self.folder);
+    }
+}
+
 impl FakeGit {
+    /// Whether anything holds a folder [`check_out_apart`](crate::GitBackend::check_out_apart) gave
+    /// out.
+    pub fn holds_files_apart(&self) -> bool {
+        !self.apart.lock().expect("not poisoned").is_empty()
+    }
+
+    /// Writes no files, as nothing that uses a fake reads them.
+    pub(super) fn hold_apart(
+        &self,
+        worktree: &Path,
+        trust: Trust,
+        sha: &str,
+        folder: &Path,
+    ) -> Result<CheckedOut> {
+        trust.allow_write()?;
+        self.in_worktree(worktree, |state| {
+            let known = state.known_commit(sha).map(|_| ());
+            known.with_context(|| format!("bad object {sha}"))
+        })?;
+        let mut held = self.apart.lock().expect("not poisoned");
+        let folder = (0..)
+            .map(|number: usize| folder.join(number.to_string()))
+            .find(|folder| !held.contains(folder))
+            .expect("there's always another number");
+        held.insert(folder.clone());
+        Ok(CheckedOut {
+            folder: folder.clone(),
+            held: Box::new(Held {
+                folder,
+                apart: self.apart.clone(),
+            }),
+        })
+    }
+
     /// Has every sample's remote give out `commits`, with the files each of them has. The pull
     /// request's branch starts at its base.
     pub fn offer(&self, commits: PullRequestCommits, base: Tree, head: Tree) {

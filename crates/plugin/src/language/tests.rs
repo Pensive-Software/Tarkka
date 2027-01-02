@@ -10,6 +10,8 @@ use model::OptionValue;
 struct Fixture {
     servers: PluginServers,
     worktree: tempfile::TempDir,
+    /// Whether the worktree is a pull request's files rather than the user's own.
+    is_pull_request: bool,
     cache: tempfile::TempDir,
     _plugins: tempfile::TempDir,
 }
@@ -36,6 +38,7 @@ impl Fixture {
         Self {
             servers,
             worktree: tempfile::tempdir().unwrap(),
+            is_pull_request: false,
             cache: tempfile::tempdir().unwrap(),
             _plugins: plugins,
         }
@@ -46,6 +49,11 @@ impl Fixture {
         let path = self.worktree.path().join(path);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();
+    }
+
+    /// Where servers in a sandbox, or those in none, keep what they keep.
+    fn kept(&self, sandboxed: bool) -> PathBuf {
+        cache::plugins(self.cache.path(), sandboxed)
     }
 
     fn start(&self) -> Started {
@@ -65,13 +73,16 @@ impl Fixture {
     fn start_choosing(&self, options: &ServerOptions) -> (Result<Started>, Updates) {
         let folder = Some(self.cache.path().to_path_buf());
         let (progress, updates) = mpsc::unbounded();
-        let started = block_on(self.servers.start(
-            self.worktree.path(),
-            "test-server",
-            options,
-            folder,
-            progress,
-        ));
+        let workspace = Workspace {
+            folder: self.worktree.path(),
+            opened_from: None,
+            sandboxed: self.is_pull_request,
+        };
+        let started =
+            block_on(
+                self.servers
+                    .start(workspace, "test-server", options, folder, progress),
+            );
         (started, updates)
     }
 }
@@ -166,13 +177,17 @@ fn a_server_that_never_finishes_starting_stops_once_nothing_waits_for_it() {
     let fixture = Fixture::new();
     let options = choices(&[("depth", "hang")]);
     let starting = fixture.servers.start(
-        fixture.worktree.path(),
+        Workspace {
+            folder: fixture.worktree.path(),
+            opened_from: None,
+            sandboxed: false,
+        },
         "test-server",
         &options,
         Some(fixture.cache.path().to_path_buf()),
         mpsc::unbounded().0,
     );
-    let counted = cache::data(fixture.cache.path(), "test-plugin").join("starting");
+    let counted = cache::data(&fixture.kept(true), "test-plugin").join("starting");
     let count = || fs::read_to_string(&counted).ok();
     let deadline = Instant::now() + Duration::from_secs(60);
     while count().is_none() {
@@ -593,7 +608,7 @@ fn diagnostics_from_background_work_are_stamped_with_their_revision() {
     let found = wait_for(&mut events, diagnostics);
     assert_eq!(found.stamp, *second.stamp());
     assert_eq!(found.value[0].message, "revision 1 has 3 bytes");
-    assert!(cache::data(fixture.cache.path(), "test-plugin").is_dir());
+    assert!(cache::data(&fixture.kept(true), "test-plugin").is_dir());
 }
 
 #[test]
@@ -660,7 +675,7 @@ fn a_server_reaches_only_what_it_was_lent() {
 #[test]
 fn each_worktree_has_data_of_its_own_until_it_is_gone() {
     let mut fixture = Fixture::new();
-    let data = cache::worktree_data(fixture.cache.path(), "test-plugin");
+    let data = cache::worktree_data(&fixture.kept(true), "test-plugin");
     let of = |fixture: &Fixture| data.join(sandbox::path_key(fixture.worktree.path()));
     fixture.hover("probe");
     let first = of(&fixture);
@@ -847,7 +862,7 @@ fn a_thread_that_traps_stops_the_server_and_says_why() {
 fn a_compiled_module_is_kept_for_the_next_run() {
     let fixture = Fixture::new();
     drop(fixture.start());
-    let compiled = cache::modules(fixture.cache.path(), "test-plugin");
+    let compiled = cache::modules(&fixture.kept(true), "test-plugin");
     let kept: Vec<_> = fs::read_dir(&compiled).unwrap().flatten().collect();
     assert_eq!(kept.len(), 1, "{kept:?}");
     assert!(kept[0].path().extension().is_some_and(|ext| ext == "cwasm"));
@@ -1057,8 +1072,7 @@ fn only_a_trusted_plugin_runs_a_build_and_sees_what_it_made() {
         "Err(NotAllowed), sees [false, false, false]"
     );
     fixture.trust();
-    // WASI can't tell whether a folder is there as administrator, as `sandbox::elevated` says.
-    let sees = format!("sees {:?}", [!sandbox::elevated(); 3]);
+    let sees = "sees [true, true, true]";
     // It's asked, though the worktree has none.
     assert_eq!(
         fixture.hover("gradle help"),
@@ -1071,6 +1085,27 @@ fn only_a_trusted_plugin_runs_a_build_and_sees_what_it_made() {
              Maven was found on this machine.\")), {sees}"
         )
     );
+}
+
+#[test]
+fn only_a_trusted_plugin_in_the_users_own_worktree_has_no_sandbox() {
+    let mut fixture = Fixture::new();
+    let started = |fixture: &mut Fixture| {
+        fixture.cache = tempfile::tempdir().unwrap();
+        drop(fixture.start());
+        // Each keeps its compiled module apart, as one in no sandbox runs what's in it.
+        [true, false]
+            .map(|sandboxed| cache::modules(&fixture.kept(sandboxed), "test-plugin").exists())
+    };
+    let (in_sandbox, in_none) = ([true, false], [false, true]);
+    // Before Settings says which are trusted, and then when this one isn't.
+    assert_eq!(started(&mut fixture), in_sandbox);
+    fixture.servers.set_trusted(Trusted::new());
+    assert_eq!(started(&mut fixture), in_sandbox);
+    fixture.trust();
+    assert_eq!(started(&mut fixture), in_none);
+    fixture.is_pull_request = true;
+    assert_eq!(started(&mut fixture), in_sandbox);
 }
 
 #[test]

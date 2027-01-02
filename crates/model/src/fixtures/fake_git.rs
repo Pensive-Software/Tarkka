@@ -26,12 +26,12 @@ use gpui::SharedString;
 use super::states::State;
 use super::{BranchCommit, ProjectWorktree, changes};
 use crate::{
-    Base, Blame, Blamed, Branch, ChangedFile, Changes, Checkout, Commit, CommitChanges, Comparison,
-    ConflictSide, ConflictSides, Earlier, FileSource, FileVersions, FixtureGap, FolderContents,
-    GitBackend, GitProblem, Head, InProgress, LeftBy, Loss, Merged, Popped, Prompts,
-    PullRequestCommits, Rebasing, Reconcile, RemoteBranch, Repository, Restore, Restored, Reverted,
-    Source, Stash, TomlFile, Tracking, Trust, Unmerged, Upstream, Version, Worktree, WorktreeFiles,
-    clock, git_order,
+    Base, Blame, Blamed, Branch, ChangedFile, Changes, CheckedOut, Checkout, Commit, CommitChanges,
+    Comparison, ConflictSide, ConflictSides, Earlier, FileSource, FileVersions, FixtureGap,
+    FolderContents, GitBackend, GitProblem, Head, InProgress, LeftBy, Loss, Merged, Popped,
+    Prompts, PullRequestCommits, Rebasing, Reconcile, RemoteBranch, Repository, Restore, Restored,
+    Reverted, Source, Stash, TomlFile, Tracking, Trust, Unmerged, Upstream, Version, Worktree,
+    WorktreeFiles, clock, git_order,
 };
 pub(super) use rebase::BeforeRebase;
 pub(super) use worktree::{ConflictStages, Described, FakeWorktree, Recorded, SetAside, set};
@@ -95,6 +95,8 @@ pub struct FakeGit {
     /// What each branch's base lacks of it, apart from its worktree's commits.
     lacked: Mutex<removal::Lacked>,
     offered: Mutex<Vec<pull_requests::Offered>>,
+    /// The folders [`GitBackend::check_out_apart`] gave out that are still held.
+    apart: pull_requests::Apart,
 }
 
 /// A call to [`FakeGit`] that talks to a remote.
@@ -300,6 +302,7 @@ impl FakeGit {
             links: Mutex::default(),
             lacked: Mutex::new(removal::sample_lacked()),
             offered: Mutex::default(),
+            apart: pull_requests::Apart::default(),
         }
     }
 
@@ -886,6 +889,17 @@ impl GitBackend for FakeGit {
             let blame = state.blame(file, sample.as_ref());
             blame.with_context(|| format!("no such path '{path}' in {}", file.commit))
         })
+    }
+
+    fn check_out_apart(
+        &self,
+        worktree: &Path,
+        trust: Trust,
+        sha: &str,
+        folder: &Path,
+    ) -> Result<CheckedOut> {
+        self.note_trust("check_out_apart", worktree, trust)?;
+        self.hold_apart(worktree, trust, sha, folder)
     }
 
     fn pull_request_changes(

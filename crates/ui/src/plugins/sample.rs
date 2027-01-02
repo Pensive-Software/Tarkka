@@ -1,14 +1,11 @@
 //! A backend with sample plugins, for the Plugins page's tests and mocks.
 
-use std::{
-    path::{Path, PathBuf},
-    sync::Mutex,
-};
+use std::{path::PathBuf, sync::Mutex};
 
 use model::{
     FoldersOff, FoundFolder, LanguageGroup, LanguageServerBackend, Notice, OptionKind, Origin,
     PluginChoices, PluginFolder, PluginPermission, PluginSource, PluginSummary, ProgressSender,
-    ServerOption, ServerOptions, ServerProvider, Starting, Trusted,
+    ServerOption, ServerOptions, ServerProvider, Starting, Trusted, Workspace,
 };
 
 /// Lists the sample plugins, starts nothing, and remembers what it's told.
@@ -107,7 +104,13 @@ impl LanguageServerBackend for SamplePlugins {
             .collect()
     }
 
-    fn start(&self, _: &Path, provider: &str, _: &ServerOptions, _: ProgressSender) -> Starting {
+    fn start(
+        &self,
+        _: Workspace<'_>,
+        provider: &str,
+        _: &ServerOptions,
+        _: ProgressSender,
+    ) -> Starting {
         let error = anyhow::anyhow!("There's no server called {provider}");
         Box::pin(std::future::ready(Err(error)))
     }

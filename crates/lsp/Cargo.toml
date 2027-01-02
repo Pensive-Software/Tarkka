@@ -11,6 +11,7 @@ workspace = true
 
 [dependencies]
 anyhow.workspace = true
+disk.workspace = true
 flate2 = "1"
 futures.workspace = true
 model.workspace = true
@@ -30,8 +31,12 @@ libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 find-msvc-tools = "0.1"
+glob.workspace = true
+toml_edit.workspace = true
 
 [dev-dependencies]
+glob.workspace = true
 model = { workspace = true, features = ["fixtures"] }
 plugin = { workspace = true, features = ["fixtures"] }
 tempfile.workspace = true
+toml_edit.workspace = true

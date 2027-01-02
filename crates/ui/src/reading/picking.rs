@@ -228,13 +228,16 @@ impl ReadingView {
         &mut self,
         row: usize,
         event: &MouseDownEvent,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(bounds) = self.bounds.get() else {
             return;
         };
-        self.close_blame_card(cx);
+        self.close_cards(cx);
+        if event.modifiers.secondary(cx) && self.link.as_ref().is_some_and(|link| link.row == row) {
+            return self.follow_link(window, cx);
+        }
         let file = self.lines.rows[row].file;
         if event.modifiers.shift {
             let more = match &self.writing {

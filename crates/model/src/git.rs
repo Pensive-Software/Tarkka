@@ -100,6 +100,23 @@ pub trait GitBackend: Send + Sync + Debug {
         commits: &PullRequestCommits,
     ) -> Result<Comparison>;
 
+    /// Puts the files of the commit `sha` in a folder of their own in `folder`, for a program that
+    /// needs them on disk, such as a language server. Nothing else holds the one it picks, and it
+    /// writes only the files that differ from those the last commit left there, so what a program
+    /// built from the rest stays good. Only a trusted repository allows it, which must have the
+    /// commit.
+    ///
+    /// It's no worktree of the repository, which lists none for it, and has no `.git`. No hook or
+    /// filter the config names runs, so a file kept in Git LFS is its pointer, and submodules are
+    /// left empty.
+    fn check_out_apart(
+        &self,
+        worktree: &Path,
+        trust: Trust,
+        sha: &str,
+        folder: &Path,
+    ) -> Result<CheckedOut>;
+
     /// Reads the two sides of the file at `path` as Git's index holds them, whether its conflict
     /// is left or settled. Fails when it had none.
     fn conflict_sides(&self, worktree: &Path, trust: Trust, path: &Path) -> Result<ConflictSides>;
@@ -391,6 +408,15 @@ impl PullRequestCommits {
             head_ref: pull.head_ref.clone(),
         }
     }
+}
+
+/// A commit's files in a folder apart from every worktree, which nothing else changes until this
+/// is dropped.
+#[derive(Debug)]
+pub struct CheckedOut {
+    pub folder: PathBuf,
+    /// What keeps the folder from being used for another commit.
+    pub held: Box<dyn Debug + Send + Sync>,
 }
 
 /// The files that differ between two commits.

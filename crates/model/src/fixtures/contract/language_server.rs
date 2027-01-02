@@ -8,7 +8,7 @@ use text::{Rope, SourceId, SourceStamp, TextSnapshot};
 
 use crate::{
     DefinedIn, FileEvent, LanguageServerBackend, ProgressSender, ServerOptions, SessionFile,
-    Started, SuppliedFile, TokenRole,
+    Started, SuppliedFile, TokenRole, Workspace,
 };
 
 /// What the language server checks run on: the server `provider`, started on the worktree at
@@ -48,6 +48,14 @@ macro_rules! language_server_contract {
     };
 }
 
+fn in_sandbox(folder: &Path) -> Workspace<'_> {
+    Workspace {
+        folder,
+        opened_from: None,
+        sandboxed: true,
+    }
+}
+
 /// Where a server's work goes, when no check looks at it.
 fn progress() -> ProgressSender {
     futures::channel::mpsc::unbounded().0
@@ -59,7 +67,13 @@ pub const CHECKS: &[(&str, Check)] = crate::language_server_contract!(@checks co
 fn an_unknown_server_never_starts(backend: &dyn LanguageServerBackend, sample: &Sample) {
     let options = ServerOptions::new();
     assert!(
-        block_on(backend.start(sample.worktree, "no-such-server", &options, progress())).is_err(),
+        block_on(backend.start(
+            in_sandbox(sample.worktree),
+            "no-such-server",
+            &options,
+            progress()
+        ))
+        .is_err(),
         "an unknown server starts"
     );
 }
@@ -74,7 +88,7 @@ fn start(backend: &dyn LanguageServerBackend, worktree: &Path, provider: &str) -
         .flat_map(|known| known.options)
         .map(|option| (option.key.clone(), option.default_value()))
         .collect();
-    block_on(backend.start(worktree, provider, &options, progress())).unwrap()
+    block_on(backend.start(in_sandbox(worktree), provider, &options, progress())).unwrap()
 }
 
 fn snapshot(source: &SourceId, revision: usize, text: &str) -> TextSnapshot {

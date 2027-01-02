@@ -549,6 +549,7 @@ fn builds(worktree: &Path, cache: &Path, places: Places, files: ListFiles) -> Wo
         plugin: "test".into(),
         host: crate::fixtures::host_command("fixtures::plugin_host"),
         places,
+        sandboxed: true,
         sandbox_state: cache.join("sandbox"),
         files,
         reads_repository: true,
@@ -801,8 +802,8 @@ fn a_jvm_does_what_gradle_needs_in_the_sandbox() {
     }
 }
 
-/// Runs a stand-in for Maven, on the first JDK on this machine a sandbox can read, so on a machine
-/// without one it checks nothing.
+/// Runs a stand-in for Maven, as for a pull request and as in a worktree of the user's, on the
+/// first JDK on this machine a sandbox can read, so on a machine without one it checks nothing.
 #[test]
 fn maven_is_started_as_its_own_script_would() {
     let folder = tempfile::tempdir().unwrap();
@@ -814,7 +815,7 @@ fn maven_is_started_as_its_own_script_would() {
         ..Places::from_env()
     };
     let jdks = places.find(FolderKind::Jdks);
-    let builds = builds(&worktree, folder.path(), places, Arc::new(every_file));
+    let mut builds = builds(&worktree, folder.path(), places, Arc::new(every_file));
     builds.copy(Vec::new(), Vec::new(), &|| false).unwrap();
     let compiler = |jdk: &Path| {
         let name = if cfg!(windows) { "javac.exe" } else { "javac" };
@@ -842,39 +843,52 @@ fn maven_is_started_as_its_own_script_would() {
     let jar = home.join("boot/plexus-classworlds-2.8.0.jar");
     fs::write(jar, zip(&classes)).unwrap();
 
-    let run = |last: &str| {
-        let call = host::RunMaven {
-            files: Vec::new(),
-            args: ["-q", last].map(Into::into).into(),
-            jdk: jdk.name.clone(),
+    let outside = folder.path().join("outside.txt");
+    fs::write(&outside, "the user's own").unwrap();
+    for sandboxed in [true, false] {
+        builds.sandboxed = sandboxed;
+        let run = |last: &str| {
+            let call = host::RunMaven {
+                files: Vec::new(),
+                args: vec![
+                    "-q".into(),
+                    format!("-Doutside={}", outside.display()),
+                    last.into(),
+                ],
+                jdk: jdk.name.clone(),
+            };
+            builds.run(BuildCall::Maven(call), &|| false)
         };
-        builds.run(BuildCall::Maven(call), &|| false)
-    };
-    run("{build}/out/told.txt").unwrap();
-    let build = &builds.folders.build;
-    let told = fs::read_to_string(build.join("out/told.txt")).unwrap();
-    let told: Vec<_> = told.lines().collect();
-    let copy = builds.find_maven(&|| false).unwrap().unwrap();
-    let repository = builds.folders.maven.join("repository");
-    for expected in [
-        "--batch-mode".to_owned(),
-        format!("-Dmaven.repo.local={}", repository.display()),
-        "-q".into(),
-        format!("maven.home={}", copy.display()),
-        format!(
-            "classworlds.conf={}",
-            copy.join("bin").join("m2.conf").display()
-        ),
-        "from.jvm.config=yes".into(),
-        "in project".into(),
-        maven::settings(builds.user_repository().as_deref()),
-    ] {
-        assert!(told.contains(&expected.as_str()), "{expected}: {told:#?}");
+        run("{build}/out/told.txt").unwrap();
+        let build = &builds.folders.build;
+        let told = fs::read_to_string(build.join("out/told.txt")).unwrap();
+        let told: Vec<_> = told.lines().collect();
+        let copy = builds.find_maven(&|| false).unwrap().unwrap();
+        let shared = &builds.folders.maven;
+        for expected in [
+            "--batch-mode".to_owned(),
+            format!("-Dmaven.repo.local={}", shared.join("repository").display()),
+            "-q".into(),
+            format!("maven.home={}", copy.display()),
+            format!(
+                "classworlds.conf={}",
+                copy.join("bin").join("m2.conf").display()
+            ),
+            "from.jvm.config=yes".into(),
+            "in project".into(),
+            maven::settings(builds.user_repository().as_deref()),
+            format!("reads outside: {}", !sandboxed),
+        ] {
+            assert!(told.contains(&expected.as_str()), "{expected}: {told:#?}");
+        }
+        // A home of its own in the sandbox, and the user's, with their settings, out of it.
+        let own_home = format!("user.home={}", shared.join("user").display());
+        assert_eq!(told.contains(&own_home.as_str()), sandboxed, "{told:#?}");
+        assert_eq!(
+            run("fail"),
+            Err(BuildError::Failed("It failed as it was told to".into()))
+        );
     }
-    assert_eq!(
-        run("fail"),
-        Err(BuildError::Failed("It failed as it was told to".into()))
-    );
 }
 
 /// Runs the Gradle project the variable `TARKKA_GRADLE_PROJECT` names, which downloads Gradle and

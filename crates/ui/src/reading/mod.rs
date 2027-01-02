@@ -9,6 +9,7 @@ mod checks;
 mod comments;
 mod comments_list;
 mod conversation;
+mod defining;
 mod dismissing;
 mod dropped;
 mod facts;
@@ -18,6 +19,7 @@ mod files_list;
 mod folded_list;
 mod follow;
 mod geometry;
+mod hovering;
 mod image_gallery;
 mod images;
 mod line_menu;
@@ -70,7 +72,8 @@ use gpui::{
     SharedString, Subscription, Task, WeakEntity, Window, actions, canvas, div, prelude::*,
 };
 use model::{
-    Document, Projects, PullRequestSummary, ReviewThread, Source, SyntaxViewport, list_order,
+    Document, FileKey, Projects, PullRequestSummary, ReviewThread, Source, SyntaxViewport,
+    list_order,
 };
 use theme::ActiveTheme;
 
@@ -84,6 +87,7 @@ use self::{
     blame::PageBlame,
     comments::Comments,
     comments_list::CommentsList,
+    defining::Link,
     dropped::Dropped,
     files_list::FilesList,
     geometry::Geometry,
@@ -102,6 +106,7 @@ use self::{
 };
 use crate::{
     blame::OpenBlamed,
+    editor::{HoverState, PaintedLines},
     key_binding,
     popover::Popover,
     text_editing::Copy,
@@ -215,6 +220,8 @@ pub(crate) enum ReadingEvent {
     OpenBlamed(OpenBlamed),
     /// Goes to another pull request in the stack.
     OpenStacked(Box<PullRequestSummary>),
+    /// Opens a file the page doesn't have, at a byte of its text where something is defined.
+    OpenDefinition(FileKey, usize),
 }
 
 pub(crate) struct ReadingView {
@@ -269,6 +276,14 @@ pub(crate) struct ReadingView {
     pressed_outside: bool,
     /// `None` for a page that never says who last changed its lines.
     blame: Option<PageBlame>,
+    /// The symbol the pointer rests on.
+    hover: Option<HoverState>,
+    /// Where it finds that.
+    painted: PaintedLines,
+    /// The word a Ctrl click goes to the definition of.
+    link: Option<Link>,
+    /// Finds the one that was clicked last.
+    defining: Option<Task<()>>,
     comments: Comments,
     comment_list: CommentsList,
     /// A comment would go on these lines.
@@ -344,6 +359,10 @@ impl ReadingView {
             keys_open: false,
             pressed_outside: false,
             blame: None,
+            hover: None,
+            painted: PaintedLines::default(),
+            link: None,
+            defining: None,
             comments: Comments::default(),
             comment_list: CommentsList::default(),
             pick: None,
@@ -421,6 +440,8 @@ impl ReadingView {
         let under = self.comments.rows().chain(self.writing_row());
         self.lines = Lines::new(self.files.iter().map(|file| &file.body), under);
         self.layout += 1;
+        self.hover = None;
+        self.link = None;
         self.comments.put_in_order(&self.lines);
         self.current = (self.current).min(self.lines.changes.len().saturating_sub(1));
         self.measured = None;
@@ -534,6 +555,7 @@ impl Render for ReadingView {
             .on_action(cx.listener(Self::submit))
             .on_action(cx.listener(Self::previous_image))
             .on_action(cx.listener(Self::next_image))
+            .on_modifiers_changed(cx.listener(Self::on_modifiers_changed))
             .flex()
             .flex_col()
             .size_full()

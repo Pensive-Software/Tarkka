@@ -13,9 +13,9 @@ use futures::{
     executor::block_on,
 };
 use model::{
-    Definition, FileEvent, LanguageGroup, LanguageServerBackend, LanguageSession, ProgressSender,
-    ProgressUpdate, ServerOptions, ServerProgress, ServerProvider, SessionFile, Started, TokenRole,
-    fixtures::contract,
+    DefinedIn, Definition, FileEvent, ItemTone, LanguageGroup, LanguageServerBackend,
+    LanguageSession, ProgressSender, ProgressUpdate, ServerOptions, ServerProgress, ServerProvider,
+    SessionFile, Started, TokenRole, fixtures::contract,
 };
 use serde_json::{Value, json};
 use text::{Rope, SourceId, SourceStamp, TextSnapshot};
@@ -83,8 +83,7 @@ fn connect_reporting(root: &str) -> (Started, Peer, mpsc::UnboundedReceiver<Prog
         root.into(),
         BufReader::new(client_reader),
         client_writer,
-        None,
-        None,
+        Server::default(),
         progress,
     )
     .unwrap();
@@ -93,6 +92,14 @@ fn connect_reporting(root: &str) -> (Started, Peer, mpsc::UnboundedReceiver<Prog
         writer: server_writer,
     };
     (started, peer, updates)
+}
+
+fn sandboxed(folder: &Path) -> Workspace<'_> {
+    Workspace {
+        folder,
+        opened_from: None,
+        sandboxed: true,
+    }
 }
 
 /// Where a server's work goes, when the test doesn't look at it.
@@ -234,6 +241,107 @@ fn a_folder_is_kept_while_the_drive_it_is_for_is_not_there() {
     assert!(targets.join("away").exists());
 }
 
+/// Each worktree had a target folder of its own when every server was sandboxed, which can hold
+/// gigabytes.
+#[test]
+fn a_server_for_a_worktree_has_no_sandbox_and_removes_the_folders_it_had_for_one() {
+    use sandbox::folders::record;
+
+    let folder = tempfile::tempdir().unwrap();
+    let (worktree, other) = (folder.path().join("worktree"), folder.path().join("other"));
+    for made in [&worktree, &other] {
+        std::fs::create_dir_all(made.join(".git")).unwrap();
+    }
+    let kind = servers::ServerKind::RustAnalyzer;
+    let own = cache::sandbox(folder.path()).join(kind.program());
+    let of = |worktree: &Path| {
+        [
+            record(&own.join("targets"), worktree).unwrap(),
+            record(&own.join("repositories"), &repository(worktree)).unwrap(),
+        ]
+    };
+    let (unused, kept) = (of(&worktree), of(&other));
+    let command = kind.command(folder.path().join("installed"), "rust-analyzer");
+    let workspace = Workspace {
+        folder: &worktree,
+        opened_from: None,
+        sandboxed: false,
+    };
+    let launch = policy::launch(kind, workspace, &command, folder.path(), Vec::new()).unwrap();
+    assert!(launch.lockfile.is_none());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while unused.iter().any(|folder| folder.exists()) {
+        assert!(std::time::Instant::now() < deadline, "they're still there");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(kept.iter().all(|folder| folder.exists()));
+}
+
+#[test]
+fn a_repositorys_checkouts_are_kept_until_it_is_gone() {
+    let folder = tempfile::tempdir().unwrap();
+    let backend = LanguageServers::new(Some(folder.path().join("cache")));
+    let repository = |name: &str| {
+        let worktree = folder.path().join(name);
+        std::fs::create_dir_all(worktree.join(".git")).unwrap();
+        worktree
+    };
+    let (first, second) = (repository("first"), repository("second"));
+    let of_first = backend.checkouts(&first).unwrap();
+    assert_eq!(backend.checkouts(&first).unwrap(), of_first);
+    let of_second = backend.checkouts(&second).unwrap();
+    assert_ne!(of_first, of_second);
+    std::fs::remove_dir_all(&first).unwrap();
+    backend.checkouts(&second).unwrap();
+    assert!(!of_first.exists() && of_second.exists());
+}
+
+#[test]
+fn a_server_whose_problems_are_not_worth_showing_is_asked_for_none() {
+    let (client_reader, server_writer) = std::io::pipe().unwrap();
+    let (server_reader, client_writer) = std::io::pipe().unwrap();
+    let Started { session, .. } = Session::start(
+        "test",
+        ROOT.into(),
+        BufReader::new(client_reader),
+        client_writer,
+        Server {
+            hides_problems: true,
+            ..Server::default()
+        },
+        progress(),
+    )
+    .unwrap();
+    let mut peer = Peer {
+        reader: BufReader::new(server_reader),
+        writer: server_writer,
+    };
+    let (file, mut events) = open(
+        session.as_ref(),
+        &snapshot(&SourceId::default(), 0, "fn main() {}"),
+    );
+    peer.initialize(json!({"diagnosticProvider": {}, "hoverProvider": true}));
+    let uri = peer.expect("textDocument/didOpen")["params"]["textDocument"]["uri"].clone();
+    peer.send(
+        json!({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {
+            "uri": uri,
+            "diagnostics": [{
+                "range": {
+                    "start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 2}
+                },
+                "message": "wrong"
+            }]
+        }}),
+    );
+    let hover = file.hover(3);
+    // The next thing it's asked.
+    let asked = peer.receive();
+    assert_eq!(asked["method"], "textDocument/hover");
+    peer.send(json!({"jsonrpc": "2.0", "id": asked["id"], "result": null}));
+    block_on(hover).unwrap();
+    assert!(matches!(events.try_recv(), Err(TryRecvError::Empty)));
+}
+
 #[test]
 fn a_changed_lockfile_is_copied_and_its_workspace_loaded_again() {
     let folder = tempfile::tempdir().unwrap();
@@ -251,8 +359,10 @@ fn a_changed_lockfile_is_copied_and_its_workspace_loaded_again() {
         ROOT.into(),
         BufReader::new(client_reader),
         client_writer,
-        None,
-        Some(lockfile),
+        Server {
+            lockfile: Some(lockfile),
+            ..Server::default()
+        },
         progress(),
     )
     .unwrap();
@@ -486,6 +596,38 @@ fn diagnostics_wait_until_rust_analyzers_server_status_is_quiescent() {
 }
 
 #[test]
+fn a_workspace_rust_analyzer_cant_load_shows_in_the_title_bar_until_it_does() {
+    let (
+        Started {
+            session, mut items, ..
+        },
+        mut peer,
+    ) = connect();
+    peer.initialize(json!({}));
+    let mut status = |health: &str, quiescent: bool, peer: &mut Peer| {
+        peer.send(
+            json!({"jsonrpc": "2.0", "method": "experimental/serverStatus", "params": {
+                "health": health,
+                "quiescent": quiescent,
+                "message": "Failed to load workspaces.\n\nno matching package",
+            }}),
+        );
+        let shown = block_on(items.next()).unwrap();
+        (shown.into_iter())
+            .map(|item| (item.label, item.tone))
+            .collect::<Vec<_>>()
+    };
+    let failed = ("Failed to load workspaces".to_owned(), ItemTone::Error);
+    assert_eq!(status("error", true, &mut peer), [failed]);
+
+    session.act_on_item("status", "reload");
+    peer.expect("rust-analyzer/reloadWorkspace");
+    // What it says while it loads again is from before.
+    assert_eq!(status("error", false, &mut peer), []);
+    assert_eq!(status("ok", true, &mut peer), []);
+}
+
+#[test]
 fn server_requests_are_answered_and_refreshes_reach_each_file() {
     let (Started { session, .. }, mut peer) = connect();
     peer.initialize(json!({}));
@@ -556,7 +698,7 @@ fn dropping_a_reply_cancels_its_request_and_a_pull_is_asked_after_each_edit() {
 }
 
 #[test]
-fn a_definition_is_in_the_open_copy_or_on_disk_and_only_in_the_worktree() {
+fn a_definition_is_in_the_open_copy_or_on_disk_and_can_be_outside_the_worktree() {
     let worktree = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(worktree.path().join("src")).unwrap();
     std::fs::write(
@@ -566,7 +708,7 @@ fn a_definition_is_in_the_open_copy_or_on_disk_and_only_in_the_worktree() {
     .unwrap();
     let root = uri::folder_uri(worktree.path()).unwrap();
     let (Started { session, .. }, mut peer) = connect_at(&root);
-    peer.initialize(json!({"definitionProvider": true}));
+    peer.initialize(json!({"definitionProvider": true, "hoverProvider": true}));
     let main = "use crate::answer;\nfn main() { answer() }\n";
     let (file, _events) = open(session.as_ref(), &snapshot(&SourceId::default(), 0, main));
     let mut ask = |result: Value| {
@@ -584,11 +726,33 @@ fn a_definition_is_in_the_open_copy_or_on_disk_and_only_in_the_worktree() {
     // Only Tarkka's copy of the open file exists.
     let open = json!({"uri": format!("{root}/src/main.rs"), "range": at(1, 3)});
     assert_eq!(ask(open), found("src/main.rs", main.find("main").unwrap()));
-    assert_eq!(
-        ask(json!({"uri": "file:///elsewhere/lib.rs", "range": at(0, 0)})),
-        None
-    );
+    // One outside the worktree is supplied, unless it can't be read.
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(
+        outside.path().join("lib.rs"),
+        "// 🦀\npub fn library() {}\n",
+    )
+    .unwrap();
+    let uri = format!("{}/lib.rs", uri::folder_uri(outside.path()).unwrap());
+    let definition = ask(json!({"uri": uri, "range": at(1, 7)})).unwrap();
+    assert_eq!(definition.offset, "// 🦀\npub fn ".len());
+    let DefinedIn::Supplied(library) = definition.file else {
+        panic!("it's in the worktree");
+    };
+    assert_eq!((&*library.id, &*library.name), (&*uri, "lib.rs"));
+    let missing = format!("{uri}.missing");
+    assert_eq!(ask(json!({"uri": missing, "range": at(0, 0)})), None);
     assert_eq!(ask(Value::Null), None);
+
+    // What's in one is only shown, and never goes to the server, which can be in a sandbox.
+    let text = block_on(session.supplied_text(&library)).unwrap();
+    let opened = snapshot(&SourceId::default(), 0, &text);
+    let (library, _events) = session.open_supplied(&library, "rust", opened).unwrap();
+    let hover = library.hover(0);
+    let asked = peer.receive();
+    assert_eq!(asked["method"], "textDocument/hover");
+    assert_eq!(asked["params"]["textDocument"]["uri"], uri);
+    drop(hover);
 }
 
 #[test]
@@ -745,12 +909,12 @@ impl LanguageServerBackend for PipedServers {
 
     fn start(
         &self,
-        worktree: &Path,
+        workspace: Workspace<'_>,
         provider: &str,
         _options: &ServerOptions,
         _progress: ProgressSender,
     ) -> Starting {
-        futures::future::ready(self.start_now(worktree, provider)).boxed()
+        futures::future::ready(self.start_now(workspace.folder, provider)).boxed()
     }
 }
 
@@ -771,8 +935,7 @@ impl PipedServers {
             uri::folder_uri(worktree)?,
             BufReader::new(client_reader),
             client_writer,
-            None,
-            None,
+            Server::default(),
             progress(),
         )
     }
@@ -795,11 +958,10 @@ model::language_server_contract!(a_session_keeps_the_contract, |check| {
 fn starting_an_unknown_server_or_one_with_no_install_folder_fails() {
     let backend = LanguageServers::new(None);
     let worktree = tempfile::tempdir().unwrap();
+    let workspace = sandboxed(worktree.path());
     let options = ServerOptions::new();
-    assert!(
-        block_on(backend.start(worktree.path(), "no-such-server", &options, progress())).is_err()
-    );
-    let error = block_on(backend.start(worktree.path(), "rust-analyzer", &options, progress()))
+    assert!(block_on(backend.start(workspace, "no-such-server", &options, progress())).is_err());
+    let error = block_on(backend.start(workspace, "rust-analyzer", &options, progress()))
         .err()
         .unwrap();
     assert!(
@@ -851,8 +1013,15 @@ fn real_servers_report_problems_hints_hovers_and_definitions() {
             "answer();",
         ),
     ];
-    for (provider, language, path, source, call) in cases {
-        let root = folder.path().join(provider);
+    // Both as in a worktree of the user's and as for a pull request.
+    let each = (cases.iter()).flat_map(|&case| [(case, false), (case, true)]);
+    for ((provider, language, path, source, call), is_sandboxed) in each {
+        let root = folder.path().join(format!("{provider}-{is_sandboxed}"));
+        let workspace = Workspace {
+            folder: &root,
+            opened_from: None,
+            sandboxed: is_sandboxed,
+        };
         std::fs::create_dir_all(root.join("src")).unwrap();
         if provider == "rust-analyzer" {
             std::fs::write(
@@ -869,7 +1038,8 @@ fn real_servers_report_problems_hints_hovers_and_definitions() {
         }
         std::fs::write(root.join(path), source).unwrap();
         let Started { session, .. } =
-            block_on(backend.start(&root, provider, &ServerOptions::new(), progress())).unwrap();
+            block_on(backend.start(workspace, provider, &ServerOptions::new(), progress()))
+                .unwrap();
         let text = snapshot(&SourceId::default(), 0, source);
         let (file, mut events) = session.open(Path::new(path), language, text).unwrap();
         let wrong = source.find("wrong").unwrap();
@@ -898,7 +1068,7 @@ fn real_servers_report_problems_hints_hovers_and_definitions() {
                 .ok()
                 .and_then(|definition| definition.value)
         });
-        assert_eq!(definition.file, model::DefinedIn::Worktree(path.into()));
+        assert_eq!(definition.file, DefinedIn::Worktree(path.into()));
         assert!(source[definition.offset..].starts_with("answer"));
         let hints = wait_for(60, "inlay hints", &mut events, |_| {
             let hints = block_on(file.inlay_hints(0..source.len())).ok()?.value;
@@ -970,17 +1140,23 @@ pub fn probe(_: TokenStream) -> TokenStream {{
 "#
         ),
     );
-    // A crate from crates.io too, which rust-analyzer downloads, or it would load the workspace
+    // Crates from crates.io too, which rust-analyzer downloads, or it would load the workspace
     // without its dependencies, and so without the proc macro.
     write(
         "app/Cargo.toml",
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nprobe = { path = \"../probe\" }\nitoa = \"1\"\n",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nprobe = { path = \"../probe\" }\nserde = { version = \"1\", features = [\"derive\"] }\n",
     );
     let source = "probe::probe!();\n";
     write("app/src/lib.rs", source);
 
-    let Started { session, .. } =
-        block_on(backend.start(&root, "rust-analyzer", &ServerOptions::new(), progress())).unwrap();
+    let (reports, mut reported) = mpsc::unbounded();
+    let Started { session, .. } = block_on(backend.start(
+        sandboxed(&root),
+        "rust-analyzer",
+        &ServerOptions::new(),
+        reports,
+    ))
+    .unwrap();
     let text = snapshot(&SourceId::default(), 0, source);
     let (_file, mut events) = session
         .open(Path::new("app/src/lib.rs"), "rust", text)
@@ -1001,6 +1177,149 @@ pub fn probe(_: TokenStream) -> TokenStream {{
         "{message}"
     );
     assert!(!planted.exists());
+
+    let mut told: HashMap<String, Vec<f32>> = HashMap::new();
+    while let Ok(update) = reported.try_recv() {
+        if let Some(ServerProgress {
+            title, fraction, ..
+        }) = update.progress
+        {
+            told.entry(title).or_default().extend(fraction);
+        }
+    }
+    eprintln!("{told:?}");
+    for wait in ["Fetching", "Building compile-time-deps"] {
+        assert!(told[wait].iter().any(|told| *told > 0.5), "{wait}");
+    }
+}
+
+#[test]
+#[ignore = "runs the real rust-analyzer; set TARKKA_LSP_SMOKE_CACHE to a cache folder, which may download it"]
+fn rust_analyzer_finds_definitions_in_other_crates_and_the_standard_library() {
+    let cache = std::env::var_os("TARKKA_LSP_SMOKE_CACHE").expect("a cache folder");
+    let backend = LanguageServers::new(Some(cache.into()));
+    let folder = tempfile::tempdir().unwrap();
+    for is_sandboxed in [false, true] {
+        let root = folder.path().join(format!("sandboxed-{is_sandboxed}"));
+        let write = |path: &str, text: &str| {
+            let path = root.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write(
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"crates/*\"]\nresolver = \"3\"\n",
+        );
+        let package = "version = \"0.1.0\"\nedition = \"2024\"\n";
+        write(
+            "crates/harbor/Cargo.toml",
+            &format!("[package]\nname = \"harbor\"\n{package}"),
+        );
+        write("crates/harbor/src/lib.rs", "pub mod pier;\n");
+        write("crates/harbor/src/pier.rs", "pub fn moor() -> u32 { 1 }\n");
+        write(
+            "crates/app/Cargo.toml",
+            &format!(
+                "[package]\nname = \"app\"\n{package}\n[dependencies]\nharbor = {{ path = \"../harbor\" }}\nitoa = \"1\"\n"
+            ),
+        );
+        let source = "pub fn run() -> Option<u32> {\n    itoa::Buffer::new();\n    Some(harbor::pier::moor()).filter(|it| *it > 0)\n}\n";
+        write("crates/app/src/lib.rs", source);
+        let workspace = Workspace {
+            folder: &root,
+            opened_from: None,
+            sandboxed: is_sandboxed,
+        };
+        let Started { session, .. } = block_on(backend.start(
+            workspace,
+            "rust-analyzer",
+            &ServerOptions::new(),
+            progress(),
+        ))
+        .unwrap();
+        let text = snapshot(&SourceId::default(), 0, source);
+        let (file, _events) = session
+            .open(Path::new("crates/app/src/lib.rs"), "rust", text)
+            .unwrap();
+        let defined = |file: &dyn SessionFile, at, name: &str| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(180);
+            loop {
+                if let Ok(Some(found)) = block_on(file.definition(at)).map(|it| it.value) {
+                    return found;
+                }
+                assert!(std::time::Instant::now() < deadline, "{name} isn't defined");
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+        };
+        let found = |name| defined(file.as_ref(), source.find(name).unwrap() + 1, name);
+        let moor = found("moor");
+        assert_eq!(
+            moor.file,
+            DefinedIn::Worktree("crates/harbor/src/pier.rs".into())
+        );
+        for (name, its_file, from, used, used_from) in [
+            (
+                "filter",
+                "option.rs",
+                "core, Rust's standard library",
+                "Ordering::Equal",
+                "core, Rust's standard library",
+            ),
+            ("Buffer", "lib.rs", "itoa 1.", "MaybeUninit<u8>", "core, "),
+        ] {
+            let definition = found(name);
+            let DefinedIn::Supplied(supplied) = definition.file else {
+                panic!("{name} is in {:?}", definition.file);
+            };
+            assert_eq!(&*supplied.name, its_file);
+            assert!(supplied.from.starts_with(from), "{}", supplied.from);
+            let text = block_on(session.supplied_text(&supplied)).unwrap();
+            assert!(text[definition.offset..].starts_with(name));
+            // It says as much there, though it's not told the file is open.
+            let opened = snapshot(&SourceId::default(), 0, &text);
+            let (library, _) = session.open_supplied(&supplied, "rust", opened).unwrap();
+            let hover = block_on(library.hover(definition.offset + 1)).unwrap();
+            assert!(hover.value.unwrap().markdown.contains(name));
+            let used = text.find(used).unwrap() + 1;
+            let DefinedIn::Supplied(further) = defined(library.as_ref(), used, name).file else {
+                panic!("it's in the worktree");
+            };
+            assert!(further.from.starts_with(used_from), "{}", further.from);
+        }
+    }
+}
+
+#[test]
+#[ignore = "runs the real tsgo; set TARKKA_LSP_SMOKE_CACHE to a cache folder, which may download it"]
+fn tsgo_finds_definitions_in_the_language_s_own_library() {
+    let cache = std::env::var_os("TARKKA_LSP_SMOKE_CACHE").expect("a cache folder");
+    let backend = LanguageServers::new(Some(cache.into()));
+    let folder = tempfile::tempdir().unwrap();
+    let source = "export const some = [1].filter((it) => it > 0);\n";
+    std::fs::write(folder.path().join("main.ts"), source).unwrap();
+    std::fs::write(folder.path().join("tsconfig.json"), "{}").unwrap();
+    let options = ServerOptions::new();
+    let starting = backend.start(sandboxed(folder.path()), "tsgo", &options, progress());
+    let Started { session, .. } = block_on(starting).unwrap();
+    let text = snapshot(&SourceId::default(), 0, source);
+    let (file, mut events) = session
+        .open(Path::new("main.ts"), "typescript", text)
+        .unwrap();
+    let definition = wait_for(60, "definition", &mut events, |_| {
+        let at = source.find("filter").unwrap() + 1;
+        block_on(file.definition(at)).ok()?.value
+    });
+    let DefinedIn::Supplied(library) = definition.file else {
+        panic!("it's in the worktree");
+    };
+    assert!(library.name.ends_with(".d.ts"), "{library:?}");
+    let text = block_on(session.supplied_text(&library)).unwrap();
+    assert!(text[definition.offset..].starts_with("filter"));
+    let opened = snapshot(&SourceId::default(), 0, &text);
+    let (opened, _) = session
+        .open_supplied(&library, "typescript", opened)
+        .unwrap();
+    eprintln!("{:?}", block_on(opened.hover(definition.offset + 1)));
 }
 
 /// Runs this test executable as the plugin host the tests below start.
@@ -1155,4 +1474,87 @@ fn each_repositorys_servers_have_a_sandbox_of_their_own() {
     };
     assert_eq!(name("/work/first"), name("/work/first"));
     assert_ne!(name("/work/first"), name("/work/second"));
+}
+
+#[test]
+#[ignore = "runs the real tsgo; set TARKKA_LSP_SMOKE_CACHE to a cache folder, which may download it"]
+fn tsgo_finds_the_worktrees_packages_for_a_pull_request_from_its_sandbox() {
+    let cache = std::env::var_os("TARKKA_LSP_SMOKE_CACHE").expect("a cache folder");
+    let backend = LanguageServers::new(Some(cache.into()));
+    let folder = tempfile::tempdir().unwrap();
+    let [worktree, files] = ["worktree", "files"].map(|name| folder.path().join(name));
+    let write = |root: &Path, path: &str, text: &str| {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    let main = "import { flat } from 'flat';\nimport { inner } from 'deep';\n\
+                import { own } from '@repo/own';\n\
+                export const right: [number, boolean, string] = [flat, inner, own];\n\
+                export const wrong: null = own;\n";
+    for (root, own) in [(&worktree, "1"), (&files, "'changed'")] {
+        let dependencies = r#"{"dependencies": {"flat": "1", "deep": "1", "@repo/own": "*"}}"#;
+        write(root, "package.json", dependencies);
+        let config = r#"{"compilerOptions": {"strict": true, "module": "esnext", "moduleResolution": "bundler"}}"#;
+        write(root, "tsconfig.json", config);
+        write(root, "main.ts", main);
+        write(
+            root,
+            "packages/own/package.json",
+            r#"{"types": "index.ts"}"#,
+        );
+        let own = format!(
+            "export const own: {} = {own};\n",
+            if own == "1" { "number" } else { "string" }
+        );
+        write(root, "packages/own/index.ts", &own);
+    }
+    // One as npm installs it, and one as pnpm does, which needs another.
+    let install = |path: &str, types: &str| {
+        write(
+            &worktree,
+            &format!("{path}/package.json"),
+            r#"{"types": "index.d.ts"}"#,
+        );
+        write(&worktree, &format!("{path}/index.d.ts"), types);
+    };
+    let (deep, inner) = (
+        "node_modules/.pnpm/deep@1/node_modules",
+        "node_modules/.pnpm/inner@1/node_modules/inner",
+    );
+    install("node_modules/flat", "export const flat: number;");
+    install(&format!("{deep}/deep"), "export { inner } from 'inner';");
+    install(inner, "export const inner: boolean;");
+    std::fs::create_dir_all(worktree.join("node_modules/@repo")).unwrap();
+    for (link, to) in [
+        (format!("{deep}/inner"), inner.to_owned()),
+        ("node_modules/deep".to_owned(), format!("{deep}/deep")),
+        (
+            "node_modules/@repo/own".to_owned(),
+            "packages/own".to_owned(),
+        ),
+    ] {
+        sandbox::link_folder(&worktree.join(link), &worktree.join(to)).unwrap();
+    }
+
+    let workspace = Workspace {
+        folder: &files,
+        opened_from: Some(&worktree),
+        sandboxed: true,
+    };
+    let (progress, _updates) = mpsc::unbounded();
+    let starting = backend.start(workspace, "tsgo", &ServerOptions::new(), progress);
+    let Started { session, .. } = block_on(starting).unwrap();
+    let text = snapshot(&SourceId::default(), 0, main);
+    let (_file, mut events) = (session.open(Path::new("main.ts"), "typescript", text)).unwrap();
+    let found = loop {
+        match block_on(events.next()).expect("it's still running") {
+            FileEvent::Diagnostics(found) => break found.value,
+            FileEvent::Stopped(reason) => panic!("{reason}"),
+            _ => {}
+        }
+    };
+    // Only the mistake, which names the type the pull request changed.
+    let said: Vec<_> = found.iter().map(|it| it.message.as_str()).collect();
+    assert_eq!(said, ["Type 'string' is not assignable to type 'null'."]);
 }

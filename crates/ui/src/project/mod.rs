@@ -568,6 +568,12 @@ impl ProjectView {
             MainViewEvent::ResolvePicked(path) => {
                 self.resolve_conflicts(Some(path.clone()), window, cx)
             }
+            MainViewEvent::OpenDefinition(key, offset) => {
+                let (key, offset) = (key.clone(), *offset);
+                (self.main_view).update(cx, |main_view, cx| {
+                    main_view.show_definition(key, offset, window, cx)
+                });
+            }
             MainViewEvent::OpenPullRequest(pull) => {
                 self.go_to_pull_request((**pull).clone(), window, cx)
             }

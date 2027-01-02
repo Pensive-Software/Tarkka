@@ -6,10 +6,10 @@
 //! times slower. A plugin that crashes its host, or runs out of memory, takes only that process
 //! with it.
 //!
-//! The host runs in a sandbox of its own, which can read only the plugin's module and the folders
-//! it mounts, change only its writable mounts and its compiled modules, and reach no network.
-//! Wasmtime keeps the plugin to its mounts, and the sandbox keeps the host to them too, should a
-//! plugin ever get out of Wasmtime.
+//! Wasmtime keeps the plugin to its mounts. The host of a plugin the user hasn't trusted, and any
+//! that reads a pull request, also runs in a sandbox of its own, should a plugin ever get out of
+//! Wasmtime, or what it reads get it out. That can read only the plugin's module and the folders it
+//! mounts, change only its writable mounts and its compiled modules, and reach no network.
 //!
 //! The host is Tarkka's own executable, started with [`HOST_FLAG`]. It writes [`MAGIC`] first,
 //! then each side writes frames: a header, encoded with postcard, and the bytes it carries,
@@ -305,6 +305,8 @@ pub(crate) struct Start<'a> {
     pub name: &'a str,
     pub module: &'a Path,
     pub sandbox: Sandbox,
+    /// Whether the host runs in a sandbox of its own, beside Wasmtime's.
+    pub sandboxed: bool,
     /// Where compiled modules are kept between runs, if anywhere.
     pub compiled: Option<PathBuf>,
     /// Where Tarkka keeps what it set up for sandboxes, if anywhere.
@@ -436,15 +438,22 @@ pub(crate) struct Stop {
     process: Arc<Process>,
 }
 
-/// Starts a host for a plugin, as `start` says, and starts the plugin in it.
-pub(crate) fn start(mut start: Start<'_>) -> Result<Started> {
-    let mut command = sandbox::Command::new(&start.host.program, policy(&start));
-    command
-        .args(&start.host.args)
-        .stderr(sandbox::Stderr::Inherit);
-    for (key, value) in &start.host.env {
+/// Runs `host`, in a sandbox if there's a `policy` for one.
+fn command(host: &HostCommand, policy: Option<Policy>) -> sandbox::Command {
+    let mut command = match policy {
+        Some(policy) => sandbox::Command::new(&host.program, policy),
+        None => sandbox::Command::unconfined(&host.program),
+    };
+    command.args(&host.args).stderr(sandbox::Stderr::Inherit);
+    for (key, value) in &host.env {
         command.env(key, value);
     }
+    command
+}
+
+/// Starts a host for a plugin, as `start` says, and starts the plugin in it.
+pub(crate) fn start(mut start: Start<'_>) -> Result<Started> {
+    let command = command(start.host, start.sandboxed.then(|| policy(&start)));
     let setup = start.language.as_ref().map(|language| language.setup());
     let report = |fraction| {
         if let Some(setup) = &setup {
@@ -546,7 +555,7 @@ pub(crate) fn start(mut start: Start<'_>) -> Result<Started> {
     })
 }
 
-/// What a plugin's host may reach: its module, its mounts, and its compiled modules.
+/// What a sandboxed host may reach: its module, its mounts, and its compiled modules.
 fn policy(start: &Start<'_>) -> Policy {
     let mut policy = Policy {
         name: format!("plugin.{}", start.id),
@@ -591,20 +600,15 @@ pub(crate) fn wait_for<T>(receiver: &mpsc::Receiver<T>, cancelled: &dyn Fn() -> 
     }
 }
 
-/// Has a host, in the sandbox `policy` describes, copy a worktree as `mirror` says, or stops it
-/// once `cancelled` says to.
+/// Has a host, in a sandbox if there's a `policy` for one, copy a worktree as `mirror` says, or
+/// stops it once `cancelled` says to.
 pub(crate) fn mirror(
     host: &HostCommand,
-    policy: Policy,
+    policy: Option<Policy>,
     mirror: Mirror,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<()> {
-    let mut command = sandbox::Command::new(&host.program, policy);
-    command.args(&host.args).stderr(sandbox::Stderr::Inherit);
-    for (key, value) in &host.env {
-        command.env(key, value);
-    }
-    let mut child = command.spawn()?;
+    let mut child = command(host, policy).spawn()?;
     let (Some(mut input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
         bail!("the process has no input or output");
     };

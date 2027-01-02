@@ -3,7 +3,7 @@
 use components::{IconName, MenuAction};
 use gpui::{AnyElement, App, Context, MouseDownEvent, Pixels, Point, Window};
 
-use super::Editor;
+use super::{Editor, HoverHost as _};
 use crate::{
     blame::{blame_action, toggle_blame},
     popover::{self, Popover, PopoverHost},

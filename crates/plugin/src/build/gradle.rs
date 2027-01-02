@@ -46,7 +46,10 @@ impl WorktreeBuilds {
         let shared = &self.folders.gradle;
         let maven = self.user_repository();
         let mut options = String::new();
-        if let Some(maven) = &maven {
+        // What `mavenLocal()` means. Without a sandbox, a build would otherwise find the user's in
+        // their home folder, even when they turned it off.
+        let none = (!self.sandboxed).then(|| shared.join("no-repository"));
+        if let Some(maven) = maven.as_ref().or(none.as_ref()) {
             options += &format!(" -Dmaven.repo.local={}", quoted(maven));
         }
         if cfg!(unix) {

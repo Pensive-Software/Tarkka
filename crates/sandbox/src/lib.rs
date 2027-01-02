@@ -1,10 +1,10 @@
 //! Runs a program that can read only the files and folders it's given, change only the folders
 //! it's given, and reach no network unless it's let.
 //!
-//! Tarkka runs each language server and plugin host in one. A server like rust-analyzer runs the
-//! repository's build scripts and proc macros, and a pull request under review can change those,
-//! so opening one mustn't let its code read the user's keys or tokens, change their other files,
-//! or send anything anywhere.
+//! Tarkka runs each language server that analyzes a pull request in one, and the host and builds of
+//! each plugin the user hasn't trusted. A server like rust-analyzer runs the repository's build
+//! scripts and proc macros, and a pull request can change those, so opening one mustn't let its
+//! code read the user's keys or tokens, change their other files, or send anything anywhere.
 //!
 //! - **Windows:** an AppContainer. Each folder it may use gets a capability, named from its path,
 //!   that its permissions grant. Granting one writes the permission onto every file under it, once.
@@ -16,6 +16,9 @@
 //!
 //! Anywhere else, or where the system can't sandbox, [`Command::spawn`] fails rather than run the
 //! program as it is.
+//!
+//! [`Command::unconfined`] does run one as it is, for a server or a trusted plugin that
+//! analyzes the user's own worktree, and only makes sure that what it starts ends with it.
 
 use std::{
     ffi::{OsStr, OsString},
@@ -83,10 +86,12 @@ pub enum Stderr {
     Output,
 }
 
-/// A program to run in a sandbox, with its standard input and output piped to Tarkka.
+/// A program to run, in a sandbox unless it's [`unconfined`](Self::unconfined), with its standard
+/// input and output piped to Tarkka.
 #[derive(Clone, Debug)]
 pub struct Command {
     program: PathBuf,
+    confined: bool,
     args: Vec<OsString>,
     /// Changes to Tarkka's environment: a value to set, or `None` to remove.
     env: Vec<(OsString, Option<OsString>)>,
@@ -107,6 +112,7 @@ impl Command {
     pub fn new(program: impl Into<PathBuf>, policy: Policy) -> Self {
         Self {
             program: program.into(),
+            confined: true,
             args: Vec::new(),
             env: Vec::new(),
             current_dir: None,
@@ -115,6 +121,16 @@ impl Command {
             hidden: Vec::new(),
             network_settings: true,
             stays_in_group: false,
+        }
+    }
+
+    /// Runs `program` with no sandbox and all of Tarkka's environment, as the user would. Only for
+    /// what they'd run themselves, as in a repository they trust. What it starts still ends with
+    /// it.
+    pub fn unconfined(program: impl Into<PathBuf>) -> Self {
+        Self {
+            confined: false,
+            ..Self::new(program, Policy::default())
         }
     }
 
@@ -189,7 +205,8 @@ impl Command {
         self
     }
 
-    /// Starts it. Fails, rather than run it outside a sandbox, when the system can't sandbox it.
+    /// Starts it. Fails when the system can't sandbox it, rather than run it outside a sandbox that
+    /// it's meant to have.
     pub fn spawn(&self) -> Result<Child> {
         self.spawn_reporting(&|_| {})
     }
@@ -198,6 +215,10 @@ impl Command {
     /// which on Windows can take minutes the first time it's given a large folder: `None` until
     /// it knows, then the fraction done. It isn't told anything when there's nothing to set up.
     pub fn spawn_reporting(&self, report: Report<'_>) -> Result<Child> {
+        if !self.confined {
+            return imp::spawn_unconfined(self)
+                .with_context(|| format!("Couldn't start {}", self.program.display()));
+        }
         let mut policy = self.policy.clone();
         // The certificates the variables it keeps say to trust, wherever they are.
         if policy.network {
@@ -229,8 +250,8 @@ impl Command {
         }
     }
 
-    /// What the program's environment is: what it keeps of Tarkka's, as [`KEPT`] says, with
-    /// this command's changes, sorted by name.
+    /// What the program's environment is: what it keeps of Tarkka's, as [`KEPT`] says, or all of it
+    /// without a sandbox, with this command's changes, sorted by name.
     fn environment(&self) -> Vec<(OsString, OsString)> {
         self.environment_from(std::env::vars_os())
     }
@@ -242,7 +263,7 @@ impl Command {
     ) -> Vec<(OsString, OsString)> {
         let online = self.policy.network && self.network_settings;
         let mut env: Vec<(OsString, OsString)> = (inherited.into_iter())
-            .filter(|(key, _)| kept(key, online))
+            .filter(|(key, _)| !self.confined || kept(key, online))
             .collect();
         for (key, value) in &self.env {
             env.retain(|(existing, _)| !same_key(existing, key));
@@ -362,7 +383,7 @@ fn same_key(a: &OsStr, b: &OsStr) -> bool {
     }
 }
 
-/// A sandboxed program that's running.
+/// A program that's running.
 pub struct Child {
     pub stdin: Option<PipeWriter>,
     pub stdout: Option<PipeReader>,

@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     path::PathBuf,
     process::Command,
     sync::Arc,
@@ -1752,7 +1753,174 @@ fn with_pull_request() -> (Repo, PullRequestCommits) {
 #[test]
 fn keeps_the_contract_for_a_pull_request() {
     let (repo, commits) = with_pull_request();
-    contract::a_pull_request_is_downloaded_and_read(&GitCli::from_env(), &repo.path(), &commits);
+    contract::a_pull_request_is_downloaded_and_read(
+        &GitCli::from_env(),
+        &repo.path(),
+        &commits,
+        &repo.dir.path().join("apart"),
+    );
+}
+
+/// The files in `folder` and the folders in it, by their paths from it.
+fn files_in(folder: &Path) -> BTreeMap<String, String> {
+    let mut found = BTreeMap::new();
+    for entry in fs::read_dir(folder).unwrap() {
+        let entry = entry.unwrap();
+        let name = entry.file_name().into_string().unwrap();
+        if entry.file_type().unwrap().is_dir() {
+            let inside = files_in(&entry.path()).into_iter();
+            found.extend(inside.map(|(path, text)| (format!("{name}/{path}"), text)));
+        } else {
+            found.insert(name, fs::read_to_string(entry.path()).unwrap());
+        }
+    }
+    found
+}
+
+fn files<const N: usize>(files: [(&str, &str); N]) -> BTreeMap<String, String> {
+    BTreeMap::from(files.map(|(path, text)| (path.to_owned(), text.to_owned())))
+}
+
+#[test]
+fn a_commit_checked_out_apart_replaces_the_last_ones_files() {
+    let repo = Repo::new();
+    repo.write("same", "same\n");
+    repo.write("src/edited", "a\n");
+    repo.write("gone/with/it", "gone\n");
+    repo.commit_all("first");
+    let first = repo.rev_parse("HEAD");
+    repo.write("src/edited", "b\n");
+    repo.write("added", "new\n");
+    repo.run(&["rm", "-q", "gone/with/it"]);
+    repo.commit_all("second");
+    let second = repo.rev_parse("HEAD");
+    let apart = repo.dir.path().join("apart");
+    let git = GitCli::from_env();
+    let check_out = |sha: &str| {
+        git.check_out_apart(&repo.path(), Trust::Trusted, sha, &apart)
+            .unwrap()
+    };
+    let of_first = files([
+        ("same", "same\n"),
+        ("src/edited", "a\n"),
+        ("gone/with/it", "gone\n"),
+    ]);
+    let of_second = files([
+        ("same", "same\n"),
+        ("src/edited", "b\n"),
+        ("added", "new\n"),
+    ]);
+
+    let checked_out = check_out(&first);
+    let folder = checked_out.folder.clone();
+    assert_eq!(files_in(&folder), of_first);
+    let written = || {
+        fs::metadata(folder.join("same"))
+            .unwrap()
+            .modified()
+            .unwrap()
+    };
+    let before = written();
+    drop(checked_out);
+    let checked_out = check_out(&second);
+    assert_eq!(checked_out.folder, folder);
+    assert_eq!(files_in(&folder), of_second);
+    // What was built from it is still good.
+    assert_eq!(written(), before);
+    drop(checked_out);
+
+    // Git was killed as it wrote, which leaves files its index doesn't list.
+    fs::write(folder.with_extension("unfinished"), "").unwrap();
+    fs::write(folder.with_extension("index.lock"), "").unwrap();
+    fs::write(folder.join("half"), "ha").unwrap();
+    drop(check_out(&first));
+    assert_eq!(files_in(&folder), of_first);
+}
+
+/// A filter could run a program, or ask a server the pull request names for the file.
+/// Writing a file through one would change the user's own.
+#[test]
+fn checking_a_commit_out_apart_first_removes_the_links_put_there() {
+    let repo = Repo::new();
+    repo.write("file", "first\n");
+    repo.commit_all("first");
+    let first = repo.rev_parse("HEAD");
+    repo.write("node_modules/one/index.js", "the pull request's\n");
+    repo.run(&["add", "--force", "node_modules"]);
+    repo.commit_all("second");
+    let second = repo.rev_parse("HEAD");
+    let installed = repo.dir.path().join("installed");
+    fs::create_dir_all(installed.join("one")).unwrap();
+    fs::write(installed.join("one/index.js"), "the user's\n").unwrap();
+    let apart = repo.dir.path().join("apart");
+    let git = GitCli::from_env();
+    let check_out = |sha: &str| {
+        git.check_out_apart(&repo.path(), Trust::Trusted, sha, &apart)
+            .unwrap()
+    };
+    // Whether Git writes only what differs, or starts over as the last one was cut short.
+    for is_cut_short in [false, true] {
+        let checked_out = check_out(&first);
+        let modules = checked_out.folder.join("node_modules");
+        let links = ["node_modules", "node_modules/one"].map(Into::into);
+        disk::list_links(&checked_out.folder, &links).unwrap();
+        fs::create_dir(&modules).unwrap();
+        link(&installed.join("one"), &modules.join("one"));
+        assert!(modules.join("one/index.js").is_file());
+        if is_cut_short {
+            fs::write(checked_out.folder.with_extension("unfinished"), "").unwrap();
+        }
+        drop(checked_out);
+
+        let checked_out = check_out(&second);
+        assert_eq!(
+            files_in(&checked_out.folder)["node_modules/one/index.js"],
+            "the pull request's\n"
+        );
+        let users = fs::read_to_string(installed.join("one/index.js")).unwrap();
+        assert_eq!(users, "the user's\n");
+    }
+}
+
+/// Makes `link` a folder that leads to `target`.
+fn link(target: &Path, link: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+    #[cfg(windows)]
+    {
+        let made = (Command::new("cmd").args(["/c", "mklink", "/J"]))
+            .args([link, target])
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+    }
+}
+
+#[test]
+fn checking_a_commit_out_apart_runs_no_hook_or_filter() {
+    let repo = Repo::new();
+    repo.write(".gitattributes", "* filter=shout\n");
+    repo.write("file", "quiet\n");
+    repo.commit_all("first");
+    repo.run(&["config", "filter.shout.smudge", "tr a-z A-Z"]);
+    repo.run(&["config", "filter.shout.required", "true"]);
+    let hook = "#!/bin/sh\ntouch \"$(dirname \"$0\")/ran\"\n";
+    let hooks = repo.path().join(".git/hooks");
+    fs::create_dir_all(&hooks).unwrap();
+    let path = hooks.join("post-index-change");
+    fs::write(&path, hook).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let head = repo.rev_parse("HEAD");
+    let apart = repo.dir.path().join("apart");
+    let checked_out = GitCli::from_env()
+        .check_out_apart(&repo.path(), Trust::Trusted, &head, &apart)
+        .unwrap();
+    assert_eq!(files_in(&checked_out.folder)["file"], "quiet\n");
+    assert!(!hooks.join("ran").exists(), "a hook ran");
 }
 
 /// `git pull` reads `FETCH_HEAD` after its fetch, so a download at that moment can't replace it.

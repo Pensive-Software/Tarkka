@@ -57,6 +57,11 @@ pub fn startup() -> Startup {
                     files: Arc::new({
                         let git = git.clone();
                         move |worktree| {
+                            // A pull request's files have no Git folder, and Git would look for one
+                            // further up. None of them is ignored.
+                            if !worktree.join(".git").exists() {
+                                return files_below(worktree);
+                            }
                             project_files(worktree, |folder| {
                                 Ok(
                                     model::GitBackend::files(&*git, folder, model::Trust::Trusted)?
@@ -105,6 +110,24 @@ fn project_files(
                 folders.push(file);
             } else {
                 files.push(file);
+            }
+        }
+    }
+    Ok(files)
+}
+
+/// Every file below `folder`, with a link as one rather than what it leads to.
+#[cfg(not(feature = "demo"))]
+fn files_below(folder: &Path) -> anyhow::Result<Vec<PathBuf>> {
+    let mut files = Vec::new();
+    let mut folders = vec![PathBuf::new()];
+    while let Some(at) = folders.pop() {
+        for entry in std::fs::read_dir(folder.join(&at))? {
+            let entry = entry?;
+            let path = at.join(entry.file_name());
+            match entry.file_type()?.is_dir() {
+                true => folders.push(path),
+                false => files.push(path),
             }
         }
     }

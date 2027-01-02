@@ -73,9 +73,9 @@ pub use forge::{
 };
 pub(crate) use generation::Ticket;
 pub use git::{
-    ChangedFile, Checkout, CommitChanges, Comparison, ConflictSides, Earlier, GitBackend, Identity,
-    Merged, Popped, Prompts, PullRequestCommits, Reconcile, Repository, Restore, Restored,
-    Reverted, remote_key,
+    ChangedFile, CheckedOut, Checkout, CommitChanges, Comparison, ConflictSides, Earlier,
+    GitBackend, Identity, Merged, Popped, Prompts, PullRequestCommits, Reconcile, Repository,
+    Restore, Restored, Reverted, remote_key,
 };
 pub use git_problem::{GitProblem, GitVersion, Platform};
 pub use history::History;
@@ -86,7 +86,7 @@ pub use language_server::{
     LanguageGroup, LanguageServerBackend, LanguageSession, OptionKind, OptionValue, PluginChoices,
     PluginFolder, PluginPermission, PluginSource, PluginSummary, ProgressSender, ProgressUpdate,
     Reply, ServerItem, ServerOption, ServerOptions, ServerProgress, ServerProvider, SessionFile,
-    SetupProgress, Stamped, Started, Starting, SuppliedFile, Trusted, items_channel,
+    SetupProgress, Stamped, Started, Starting, SuppliedFile, Trusted, Workspace, items_channel,
 };
 pub use live_pull_request::{
     Asked, Changing, DraftReply, DraftReview, EarlierTextArrived, KnownPullRequest,

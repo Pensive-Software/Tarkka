@@ -83,7 +83,12 @@ fn keeps_the_contract_for_a_pull_request() {
     let tree = |files: [(&str, &str); 3]| files.map(|(path, it)| (path.into(), text(it))).into();
     let git = FakeGit::default();
     git.offer(commits.clone(), tree(base), tree(head));
-    contract::git::a_pull_request_is_downloaded_and_read(&git, Path::new(TARKKA_ROOT), &commits);
+    contract::git::a_pull_request_is_downloaded_and_read(
+        &git,
+        Path::new(TARKKA_ROOT),
+        &commits,
+        Path::new("/apart"),
+    );
 }
 
 #[test]

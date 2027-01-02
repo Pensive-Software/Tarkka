@@ -55,9 +55,9 @@ impl Tarkka {
                         cx: &mut Context<Self>| {
             let server = &shown[clicked.group];
             let item = &server.items[clicked.item];
-            let (provider, action) = (&server.provider, &item.actions[clicked.action].id);
+            let action = &item.actions[clicked.action].id;
             let projects = this.projects.read(cx);
-            projects.act_on_language_server_item(&worktree, provider, &item.id, action);
+            projects.act_on_language_server_item(&worktree, server, &item.id, action);
         };
         let items = items
             .opened(opened)

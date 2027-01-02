@@ -125,6 +125,13 @@ impl ProjectView {
                     main_view.open_page(&Source::Commit(sha.clone()), cx)
                 });
             }
+            ReadingEvent::OpenDefinition(key, offset) => {
+                this.show_panel(Panel::Changes, cx);
+                let (key, offset) = (key.clone(), *offset);
+                (this.main_view).update(cx, |main_view, cx| {
+                    main_view.show_definition(key, offset, window, cx)
+                });
+            }
             ReadingEvent::OpenStacked(pull) => this.open_pull_request((**pull).clone(), window, cx),
             _ => {}
         });

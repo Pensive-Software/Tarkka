@@ -18,16 +18,23 @@ use std::{
 };
 
 use anyhow::{Result, anyhow, bail};
-use futures::channel::{mpsc, oneshot};
+use futures::{
+    FutureExt as _,
+    channel::{mpsc, oneshot},
+    future::{self, BoxFuture},
+};
 use model::{
-    Definition, Diagnostic, FileEvent, Hover, InlayHint, LanguageSession, ProgressSender,
-    ProgressUpdate, Reply, ServerProgress, SessionFile, Stamped, Started, TokenSpan,
+    DefinedIn, Definition, Diagnostic, FileEvent, Hover, InlayHint, ItemsSender, LanguageSession,
+    ProgressSender, ProgressUpdate, Reply, ServerProgress, SessionFile, Stamped, Started,
+    SuppliedFile, TokenSpan,
 };
 use sandbox::Child;
 use serde_json::{Value, json};
 use text::{Rope, TextSnapshot};
 
-use crate::{policy::Lockfile, protocol, uri, wire};
+use crate::{
+    cargo_progress::CargoProgress, outside, policy::Lockfile, protocol, status, uri, wire,
+};
 
 /// Versions of each file kept for diagnostics that arrive for one before the latest.
 const VERSIONS_KEPT: usize = 8;
@@ -54,12 +61,27 @@ pub(crate) struct Session {
     _watching: Option<notify::RecommendedWatcher>,
 }
 
+/// What a session needs to know of its server.
+#[derive(Default)]
+pub(crate) struct Server {
+    /// Killed when the session is dropped.
+    pub(crate) process: Option<Child>,
+    /// The copy of the worktree's lockfile it reads, kept up with the worktree's.
+    pub(crate) lockfile: Option<Lockfile>,
+    /// Tells how far along its Cargo is, when it runs one.
+    pub(crate) cargo: Option<CargoProgress>,
+    /// Whether no file gets its diagnostics, as they'd be wrong.
+    pub(crate) hides_problems: bool,
+}
+
 struct Inner {
     root_uri: String,
     state: Mutex<State>,
     /// To the writer thread.
     writer: std_mpsc::Sender<Value>,
     running: AtomicBool,
+    /// As [`Server::hides_problems`] says.
+    hides_problems: bool,
     /// To the session's progress.
     progress: ProgressSender,
 }
@@ -79,10 +101,17 @@ struct State {
     /// The title of each piece of work the server said it began, by its token, as only its
     /// beginning has one.
     work_titles: HashMap<String, String>,
+    /// As [`Server::cargo`] says.
+    cargo: Option<CargoProgress>,
+    /// To the title bar.
+    items: ItemsSender,
 }
 
 struct OpenFile {
     uri: String,
+    /// Outside the worktree, so the server isn't told it's open, as [`outside`] says, and goes by
+    /// the file on disk.
+    outside: bool,
     version: i32,
     /// The latest versions and their text, newest last.
     versions: VecDeque<(i32, TextSnapshot)>,
@@ -110,20 +139,25 @@ enum Request {
 
 impl Session {
     /// Starts a session with the server that reads what's written to `writer` and answers on
-    /// `reader`, analyzing the folder at `root_uri`. `process` is killed when it's dropped.
-    /// `lockfile` is the copy of the worktree's lockfile it reads, kept up with the worktree's,
-    /// and `progress` hears about the work the server says it's doing.
+    /// `reader`, analyzing the folder at `root_uri`. `progress` hears about the work the server
+    /// says it's doing.
     pub(crate) fn start(
         label: &str,
         root_uri: String,
         reader: impl BufRead + Send + 'static,
         mut writer: impl Write + Send + 'static,
-        process: Option<Child>,
-        lockfile: Option<Lockfile>,
+        server: Server,
         progress: ProgressSender,
     ) -> Result<Started> {
+        let Server {
+            process,
+            lockfile,
+            cargo,
+            hides_problems,
+        } = server;
         let (to_writer, outgoing) = std_mpsc::channel::<Value>();
         let (stopped, stopped_receiver) = oneshot::channel();
+        let (items, shown_items) = model::items_channel();
         let name = root_uri
             .trim_end_matches('/')
             .rsplit('/')
@@ -142,9 +176,12 @@ impl Session {
                 requests: HashMap::new(),
                 stopped: Some(stopped),
                 work_titles: HashMap::new(),
+                cargo,
+                items,
             }),
             writer: to_writer,
             running: AtomicBool::new(true),
+            hides_problems,
             progress,
         });
         inner
@@ -238,9 +275,7 @@ impl Session {
                 _watching: watching,
             }),
             stopped: stopped_receiver,
-            // rust-analyzer says how it's doing in `experimental/serverStatus`, which Tarkka doesn't
-            // show yet.
-            items: model::items_channel().1,
+            items: shown_items,
         })
     }
 }
@@ -272,12 +307,10 @@ impl LanguageSession for Session {
             bail!("the server stopped");
         }
         let uri = uri::file_uri(&self.inner.root_uri, path)?;
-        let key = uri::key(&uri);
         let mut state = self.inner.state();
-        if state.files.contains_key(&key) {
+        if state.files.contains_key(&uri::key(&uri)) {
             bail!("{} is already open", path.display());
         }
-        let (events, receiver) = mpsc::unbounded();
         let language = protocol::language_id(language, &uri);
         self.inner.send(
             &mut state,
@@ -288,23 +321,40 @@ impl LanguageSession for Session {
                 }}),
             ),
         );
-        state.files.insert(
-            key.clone(),
-            OpenFile {
-                uri,
-                version: 0,
-                versions: VecDeque::from([(0, text)]),
-                events,
-                pull: None,
-                held: None,
-            },
-        );
-        self.inner.pull_diagnostics(&mut state, &key);
-        let file = File {
-            inner: self.inner.clone(),
-            key,
-        };
+        let (file, receiver) = self.hold(&mut state, uri, text, false);
+        self.inner.pull_diagnostics(&mut state, &file.key);
         Ok((Box::new(file), receiver))
+    }
+
+    /// The server isn't told, and answers about one it has read itself.
+    fn open_supplied(
+        &self,
+        file: &SuppliedFile,
+        _language: &str,
+        text: TextSnapshot,
+    ) -> Result<(Box<dyn SessionFile>, mpsc::UnboundedReceiver<FileEvent>)> {
+        if !self.is_running() {
+            bail!("the server stopped");
+        }
+        outside::file(&file.id)?;
+        let mut state = self.inner.state();
+        if state.files.contains_key(&uri::key(&file.id)) {
+            bail!("{} is already open", file.name);
+        }
+        let (file, receiver) = self.hold(&mut state, file.id.to_string(), text, true);
+        Ok((Box::new(file), receiver))
+    }
+
+    fn supplied_text(&self, file: &SuppliedFile) -> BoxFuture<'static, Result<String>> {
+        let id = file.id.clone();
+        let (read, text) = oneshot::channel();
+        let reading = thread::Builder::new()
+            .name("file outside the worktree".into())
+            .spawn(move || read.send(outside::file(&id).map(|(_, text)| text)).ok());
+        match reading {
+            Ok(_) => async move { text.await? }.boxed(),
+            Err(error) => future::ready(Err(error.into())).boxed(),
+        }
     }
 
     fn is_running(&self) -> bool {
@@ -321,6 +371,37 @@ impl LanguageSession for Session {
         if paths.is_none_or(|paths| paths.iter().any(|path| path == Path::new("Cargo.lock"))) {
             lockfile.send(()).ok();
         }
+    }
+
+    /// Only [`status::item`] makes one, to try again.
+    fn act_on_item(&self, _item: &str, _action: &str) {
+        self.inner.reload_workspace();
+    }
+}
+
+impl Session {
+    /// Keeps the file at `uri` open here until what this gives is dropped.
+    fn hold(
+        &self,
+        state: &mut State,
+        uri: String,
+        text: TextSnapshot,
+        outside: bool,
+    ) -> (File, mpsc::UnboundedReceiver<FileEvent>) {
+        let (events, receiver) = mpsc::unbounded();
+        let key = uri::key(&uri);
+        let open = OpenFile {
+            uri,
+            outside,
+            version: 0,
+            versions: VecDeque::from([(0, text)]),
+            events,
+            pull: None,
+            held: None,
+        };
+        state.files.insert(key.clone(), open);
+        let inner = self.inner.clone();
+        (File { inner, key }, receiver)
     }
 }
 
@@ -369,6 +450,9 @@ impl SessionFile for File {
         let Some(file) = state.files.get_mut(&self.key) else {
             bail!("the server stopped");
         };
+        if file.outside {
+            bail!("a file outside the worktree never changes");
+        }
         file.version = file
             .version
             .checked_add(1)
@@ -485,6 +569,9 @@ impl Drop for File {
         let Some(file) = state.files.remove(&self.key) else {
             return;
         };
+        if file.outside {
+            return;
+        }
         if let Some(pull) = file.pull {
             self.inner.cancel(&mut state, pull);
         }
@@ -551,10 +638,11 @@ impl Inner {
 
     /// Asks again for the diagnostics of the file at `key`, when the server is one that's asked.
     fn pull_diagnostics(&self, state: &mut State, key: &str) {
-        if state.ready && !state.capabilities["diagnosticProvider"].is_object() {
+        let asked = !state.ready || state.capabilities["diagnosticProvider"].is_object();
+        if !asked || self.hides_problems {
             return;
         }
-        let Some(file) = state.files.get(key) else {
+        let Some(file) = state.files.get(key).filter(|file| !file.outside) else {
             return;
         };
         let (uri, text, previous) = (file.uri.clone(), file.latest().clone(), file.pull);
@@ -633,7 +721,7 @@ impl Inner {
 
     fn notified(&self, state: &mut State, method: &str, params: &Value) {
         match method {
-            "textDocument/publishDiagnostics" => {
+            "textDocument/publishDiagnostics" if !self.hides_problems => {
                 let Some(uri) = params["uri"].as_str() else {
                     return;
                 };
@@ -661,6 +749,9 @@ impl Inner {
                 let Some(quiescent) = params["quiescent"].as_bool() else {
                     return;
                 };
+                // What it said before no longer holds while it loads again.
+                let item = quiescent.then(|| status::item(params)).flatten();
+                state.items.send(item.into_iter().collect());
                 let was_loading = std::mem::replace(&mut state.loading, !quiescent);
                 if was_loading && quiescent {
                     for file in state.files.values_mut() {
@@ -690,6 +781,9 @@ impl Inner {
             Some("begin") => {
                 let title = value["title"].as_str().unwrap_or_default().to_owned();
                 state.work_titles.insert(id.clone(), title.clone());
+                if let Some(cargo) = &mut state.cargo {
+                    cargo.began(&title);
+                }
                 title
             }
             Some("report") => match state.work_titles.get(&id) {
@@ -706,13 +800,16 @@ impl Inner {
             }
             _ => return,
         };
+        let message = value["message"].as_str();
+        // Out of 100.
+        let said = value["percentage"]
+            .as_f64()
+            .map(|percentage| (percentage / 100.).clamp(0., 1.) as f32);
+        let fraction = said.or_else(|| state.cargo.as_mut()?.reported(&title, message?));
         let progress = ServerProgress {
             title,
-            message: value["message"].as_str().map(str::to_owned),
-            // Out of 100.
-            fraction: value["percentage"]
-                .as_f64()
-                .map(|percentage| (percentage / 100.).clamp(0., 1.) as f32),
+            message: message.map(str::to_owned),
+            fraction,
         };
         self.progress
             .unbounded_send(ProgressUpdate {
@@ -777,12 +874,18 @@ impl Inner {
         }
     }
 
-    /// Where `result` says the symbol is defined, when that's in the worktree. Its offset is in
-    /// the text the server has for that file: Tarkka's copy when it's open there, or the file on
-    /// disk.
+    /// Where `result` says the symbol is defined, in the worktree or [outside it](outside). Its
+    /// offset is in the text the server has for that file: Tarkka's copy when it's open there, or
+    /// the file on disk.
     fn definition(&self, state: &State, result: &Value) -> Option<Definition> {
         let (target, position) = protocol::definition(result)?;
-        let path = uri::relative(&self.root_uri, target)?;
+        let Some(path) = uri::relative(&self.root_uri, target) else {
+            let (file, text) = outside::file(target).ok()?;
+            return Some(Definition {
+                file: DefinedIn::Supplied(file),
+                offset: protocol::offset(&Rope::from_str(&text), position)?,
+            });
+        };
         let rope = match state.files.get(&uri::key(target)) {
             Some(open) => open.latest().rope().clone(),
             None => Rope::from_str(&std::fs::read_to_string(uri::path(target)?).ok()?),

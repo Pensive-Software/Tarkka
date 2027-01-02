@@ -1,6 +1,7 @@
 //! What a language server reports about a document's new side: its diagnostics, the inlay hints
-//! and colors each editor shows, hovers and definitions. Only an uncommitted file that's on disk
-//! is analyzed, since the server reads the worktree, and a file the server supplied itself.
+//! and colors each editor shows, hovers and definitions. Three kinds of file are analyzed: an
+//! uncommitted one that's on disk, in the worktree the server reads, one of a pull request, in a
+//! checkout of its newest commit, and one the server supplied itself.
 //!
 //! Results follow edits made while they were on their way, and diagnostics, hints and colors
 //! already shown follow typing, so nothing jumps or blinks while the server catches up.
@@ -212,19 +213,25 @@ impl Document {
             return None;
         }
         match &self.key.source {
-            Source::Uncommitted => {}
+            Source::Uncommitted | Source::Between { .. } => {}
             // Only the server that supplied it knows it, while its project still chooses it.
             Source::Supplied { server, .. } => {
                 let mut chosen = self.semantic.chosen.values().flatten();
                 return chosen.find(|chosen| *chosen == server.as_ref()).cloned();
             }
-            Source::Commit(_) | Source::Between { .. } => return None,
+            Source::Commit(_) => return None,
         }
         let selection = self.source_snapshot(DocumentSide::New).language;
         match self.semantic.chosen.get(selection.language.as_str()) {
             Some(chosen) => chosen.clone(),
             None => selection.semantic,
         }
+    }
+
+    /// The newest commit of the pull request it's a file of, or was found from, whose files its
+    /// server analyzes in place of the worktree's.
+    pub(crate) fn pull_request_commit(&self) -> Option<&SharedString> {
+        self.key.source.analyzed_in().commit()
     }
 
     /// Follows its project's choice of server for each language, by canonical language ID,
@@ -392,7 +399,7 @@ impl Document {
     }
 
     /// The file the symbol at `offset` is defined in and the byte its name starts at there, when
-    /// that's in the worktree or a file the server supplies.
+    /// that's in the worktree, the same pull request or a file the server supplies.
     pub fn definition(
         &self,
         offset: usize,
@@ -402,11 +409,12 @@ impl Document {
             return Task::ready(None);
         };
         let server = SharedString::from(server.to_owned());
+        let asked = self.key.source.clone();
         let answer = self.ask(|file| file.definition(offset), cx);
         cx.spawn(async move |_, _| {
             let definition = answer.await?;
             let offset = definition.offset;
-            Some((definition.key(server), offset))
+            Some((definition.key(server, &asked), offset))
         })
     }
 

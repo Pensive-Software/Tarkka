@@ -8,7 +8,7 @@ use std::{ffi::OsString, fmt::Write as _, os::unix::fs::PermissionsExt as _, pat
 
 use anyhow::{Result, bail};
 
-pub(crate) use crate::unix::Child;
+pub(crate) use crate::unix::{Child, spawn_unconfined};
 use crate::{Command, Policy, Report, unix};
 
 const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
