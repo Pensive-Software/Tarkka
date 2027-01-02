@@ -1,30 +1,26 @@
 # Tarkka
 
-A code editor and Git client for people who spend their day reading code. Written in Rust with [GPUI](https://www.gpui.rs).
+A code editor and Git client for people who spend their day reading code.
 
-Tarkka is in early development, and there's nothing to download yet.
+### [Try it in your browser](https://pensivesoftware.net/tarkka) · [Download](https://pensivesoftware.net/tarkka/downloads)
+
+Tarkka is written in Rust with [GPUI](https://www.gpui.rs), which runs on the web too. So the demo is the real app on a sample project, with nothing to install.
+
+[![A pull request in Tarkka: its description, reviews, checks and merge button, with the diff right below](assets/readme/pull-request.png)](https://pensivesoftware.net/tarkka)
+
+| Start with what needs you | Merge a whole stack |
+|---|---|
+| ![Pull requests that need your review, and others that change the same files as yours](assets/readme/for-you.png) | ![Merging three stacked pull requests at once](assets/readme/merge-stack.png) |
 
 ## Why
 
 Most of our day as engineers goes to reading and judging code. We review a branch, check what an agent changed in its worktree, or trace a function back through its history. The tools we have each get part of that right.
 
-IntelliJ comes closest. Its index understands the code, it maps old commits onto the current checkout, and its Git tools are the best I've used. It's also slow. Indexing is meant to run in the background, but the indexing is heavy - with no tuning options - and somehow stalls the main thread. Switch branches or worktrees, and you're starting all over.
-
-Zed is fast and never makes you wait. Its Git support is thin, though, and code navigation stops the moment you open an old commit. History turns into plain text.
-
-Agent apps show their changes as a flat diff. From there you can't jump to a definition, find a function's callers or see how a file got this way.
-
-## What Tarkka is for
-
 Working with agents means working in parallel, across several worktrees, branches and often projects. Tarkka believes that every switch between these should be instant. Opening a file, jumping to a commit, and moving to another worktree should never wait on an indexer.
-
-When you get there, the context is already on screen: what changed, the history of the line you're on, where a function is defined and who calls it. That holds on any commit, not only the one checked out. The slow work happens in the background, and the interface never waits for it.
-
-Tarkka also recognizes that indexing isn't binary, and strives to give users more configuration on what their LSP or custom indexer is actually doing. This means less memory, prioritized indexing, and the experience you choose.
 
 ## Download
 
-Not available yet.
+[Windows, macOS and Linux](https://pensivesoftware.net/tarkka/downloads). Tarkka is in early development.
 
 ## Contributing
 
