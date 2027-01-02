@@ -14,7 +14,6 @@ anyhow.workspace = true
 disk.workspace = true
 flate2 = "1"
 futures.workspace = true
-glob.workspace = true
 model.workspace = true
 notify.workspace = true
 plugin.workspace = true
@@ -24,7 +23,6 @@ sha2 = "0.10"
 tar = "0.4.46"
 text.workspace = true
 toml.workspace = true
-toml_edit.workspace = true
 ureq.workspace = true
 zip = { version = "9.5", default-features = false, features = ["deflate-flate2"] }
 
@@ -33,8 +31,12 @@ libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 find-msvc-tools = "0.1"
+glob.workspace = true
+toml_edit.workspace = true
 
 [dev-dependencies]
+glob.workspace = true
 model = { workspace = true, features = ["fixtures"] }
 plugin = { workspace = true, features = ["fixtures"] }
 tempfile.workspace = true
+toml_edit.workspace = true
