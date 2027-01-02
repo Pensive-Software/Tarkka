@@ -10,6 +10,7 @@ mod menu;
 mod own_text;
 mod pane_view;
 mod saving;
+mod selection;
 mod syntax;
 mod unchanged;
 mod vertical;

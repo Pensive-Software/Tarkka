@@ -16,7 +16,7 @@ use super::{
     display_line::DisplayLine,
     wrap::{WrapIndent, WrappedLine, row_count, stops},
 };
-use crate::text_editing::SelectedRows;
+use crate::text_editing::{GoesOn, SelectedRows};
 
 const NEWLINE_WIDTH: Dp = dp(6.);
 /// How close to the edge the cursor may get before the text scrolls sideways.
@@ -135,10 +135,18 @@ pub(super) struct LineElement {
     pub interaction: Option<LineInteraction>,
 }
 
+/// The part of the selection on one line.
+pub(super) struct LineSelection {
+    /// In document bytes.
+    pub bytes: Range<usize>,
+    /// Whether the line's break is selected too.
+    pub past_end: bool,
+    pub goes_on: GoesOn,
+}
+
 pub(super) struct LineInteraction {
     pub line: usize,
-    /// Selected document bytes on this line, and whether the selection continues past it.
-    pub selection: Option<(Range<usize>, bool)>,
+    pub selection: Option<LineSelection>,
     /// Where the cursor is on this line, while the editor has focus.
     pub cursor: Option<usize>,
     /// Set to scroll sideways so the cursor shows.
@@ -340,25 +348,31 @@ impl LineElement {
         };
         let mut rows = line.selected_rows.borrow_mut();
         let first = rows.len();
-        if let Some((selected, past_end)) = &line.selection {
-            let end = wrapped.len();
+        if let Some(selection) = &line.selection {
             let last = wrapped.rows.count() - 1;
-            let newline = match past_end {
-                true => NEWLINE_WIDTH.to_pixels(window.rem_size()),
-                false => Pixels::ZERO,
-            };
-            let mut spans: Vec<_> = wrapped.spans(self.display_range(selected)).collect();
+            let mut selected = self.display_range(&selection.bytes);
+            let mut newline = Pixels::ZERO;
+            if selection.past_end {
+                newline = NEWLINE_WIDTH.to_pixels(window.rem_size());
+                // The line's break is past any hint at its end.
+                selected.end = wrapped.len();
+            }
+            let mut spans: Vec<_> = wrapped.spans(selected.clone()).collect();
             // The line break shows even with no text selected before it.
-            if *past_end && spans.last().is_none_or(|(row, _)| *row != last) {
-                spans.push((last, end..end));
+            if selection.past_end && spans.is_empty() {
+                spans.push((last, selected.end..selected.end));
             }
             let line_height = window.line_height();
             let at = |row, x| self.place(row, x, bounds, line_height);
             for (row, span) in spans {
                 let past = if row == last { newline } else { Pixels::ZERO };
                 let (from, to) = (wrapped.x_on(row, span.start), wrapped.x_on(row, span.end));
+                let goes_on = GoesOn {
+                    above: selection.goes_on.above && row == 0,
+                    below: selection.goes_on.below && row == last,
+                };
                 let row = Bounds::from_corners(at(row, from), at(row + 1, to + past));
-                rows.push(row, window);
+                rows.push(row, goes_on, window);
             }
         }
         first..rows.len()

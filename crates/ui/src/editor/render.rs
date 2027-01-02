@@ -19,7 +19,7 @@ use super::{
     diff_line::{added_words, removed_words},
     display_line::{DisplayLine, InlineText, Underlines, local_range, runs},
     keys::CONTEXT,
-    line::{LineElement, LineInteraction},
+    line::{LineElement, LineInteraction, LineSelection},
     read_only::Look,
     rows::{Mode, Row, STEP},
     side_lines::{SideLine, nth_side},
@@ -27,7 +27,7 @@ use super::{
 };
 use crate::{
     blame::hang_card,
-    text_editing::{self, movement},
+    text_editing::{self, GoesOn, movement},
 };
 
 /// `row` with `card` over what's around it, inside the window. `left` and `top` are from the row's
@@ -168,7 +168,18 @@ impl Editor {
             .then(|| {
                 let from = selected.start.max(start);
                 let to = selected.end.min(end);
-                (from..to, selected.end > end)
+                let past_end = selected.end > end;
+                // A fold or a removed line between two lines sets their parts apart.
+                let beside = |row: Option<usize>| self.rows.get(row?)?.text_line();
+                LineSelection {
+                    bytes: from..to,
+                    past_end,
+                    goes_on: GoesOn {
+                        above: selected.start < start
+                            && beside(index.checked_sub(1)).is_some_and(|above| above + 1 == line),
+                        below: past_end && beside(Some(index + 1)) == Some(line + 1),
+                    },
+                }
             });
             let cursor = self.selection.cursor();
             let focused = self.focus_handle.is_focused(window);
