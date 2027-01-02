@@ -106,6 +106,7 @@ pub(crate) fn mocks() -> Vec<Mock> {
             blamed(Mode::Changes, window, cx)
         })
         .size(380., 520.),
+        Mock::new("editor", "selection", selection).size(760., 390.),
         Mock::new("editor", "menu", |window, cx| {
             menu("private final int limit", window, cx)
         })
@@ -218,6 +219,25 @@ fn blame_card(row: usize, window: &mut Window, cx: &mut App) -> AnyView {
                 editor.rest_on_blame(row, Duration::ZERO, cx)
             };
             cx.observe(&document, show).detach();
+        },
+        window,
+        cx,
+    )
+}
+
+/// From the middle of a line to the middle of another, over lines longer and shorter than the ones
+/// next to them.
+fn selection(window: &mut Window, cx: &mut App) -> AnyView {
+    open(
+        TARKKA_ROOT,
+        SYNTAX_SAMPLE,
+        Mode::File,
+        |editor, _, _, cx| {
+            let (start, end) = (
+                editor.offset_of("private", cx),
+                editor.offset_of("return", cx),
+            );
+            (editor.selection).select(start..end + "ret".len());
         },
         window,
         cx,

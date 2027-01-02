@@ -11,7 +11,7 @@ use components::{SmoothScroll, draw_again};
 use gpui::{
     App, AvailableSpace, Bounds, ContentMask, Context, CursorStyle, ElementId, ElementInputHandler,
     Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, Hsla,
-    LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
+    LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
     SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window, actions, div, fill,
     point, prelude::*, relative, size,
 };
@@ -21,7 +21,7 @@ use theme::{ActiveTheme, CARET, HAIRLINE};
 use self::laid::Laid;
 use crate::{
     key_binding,
-    text_editing::{self, Selection, TextEditing, utf16},
+    text_editing::{self, Caret, SelectedRows, Selection, TextEditing, utf16},
 };
 
 actions!(text_area, [Up, Down, SelectUp, SelectDown, Newline]);
@@ -65,6 +65,7 @@ pub(crate) struct TextInput {
     /// How far a one-line field's text sits past its left edge, to show the cursor.
     scrolled: Pixels,
     is_selecting: bool,
+    caret: Caret,
     area: Option<Area>,
 }
 
@@ -81,6 +82,7 @@ impl TextInput {
             last_bounds: None,
             scrolled: Pixels::ZERO,
             is_selecting: false,
+            caret: Caret::default(),
             area: None,
         }
     }
@@ -451,8 +453,9 @@ struct TextElement {
 struct PrepaintState {
     laid: Option<Laid>,
     origin: Point<Pixels>,
-    cursor: Option<PaintQuad>,
-    selection: Vec<PaintQuad>,
+    /// The cursor's offset and window position, when nothing is selected.
+    cursor: Option<(usize, Point<Pixels>)>,
+    selection: SelectedRows,
 }
 
 impl TextElement {
@@ -563,21 +566,21 @@ impl Element for TextElement {
         });
         let input = self.input.read(cx);
         let origin = input.text_origin(bounds.origin);
-        let colors = &cx.theme().colors;
         let selected = input.selection.range.clone();
-        let cursor = laid.position(input.selection.cursor());
-        let (selection, caret) = if selected.is_empty() {
-            let caret = Bounds::new(origin + cursor, size(CARET, line_height));
-            (Vec::new(), Some(fill(caret, colors.text_strong)))
+        let mut selection = SelectedRows::default();
+        let cursor = if selected.is_empty() {
+            let cursor = input.selection.cursor();
+            Some((cursor, origin + laid.position(cursor)))
         } else {
-            let rows = laid.rows(&selected, width).into_iter();
-            let rows = rows.map(|row| fill(row + origin, colors.selection));
-            (rows.collect(), None)
+            for row in laid.rows(&selected, width) {
+                selection.push(row + origin, window);
+            }
+            None
         };
         PrepaintState {
             laid: Some(laid),
             origin,
-            cursor: caret,
+            cursor,
             selection,
         }
     }
@@ -599,17 +602,27 @@ impl Element for TextElement {
             cx,
         );
         let laid = prepaint.laid.take();
+        let focused = focus_handle.is_focused(window);
+        let caret = self.input.update(cx, |input, cx| {
+            let Some((offset, to)) = prepaint.cursor.filter(|_| focused) else {
+                input.caret.hide();
+                return None;
+            };
+            Some(input.caret.paint_at(offset, to, window, cx))
+        });
+        let radius = cx.density().radius_sm.to_pixels(window.rem_size());
+        let colors = &cx.theme().colors;
+        let (selected, cursor) = (colors.selection, colors.text_strong);
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
-            for selected in prepaint.selection.drain(..) {
-                window.paint_quad(selected)
+            for row in 0..prepaint.selection.len() {
+                prepaint.selection.paint(row, radius, selected, window);
             }
             if let Some(laid) = &laid {
                 laid.paint(prepaint.origin, window, cx);
             }
-            if focus_handle.is_focused(window)
-                && let Some(cursor) = prepaint.cursor.take()
-            {
-                window.paint_quad(cursor);
+            if let Some(at) = caret {
+                let caret = Bounds::new(at, size(CARET, window.line_height()));
+                window.paint_quad(fill(caret, cursor));
             }
         });
 

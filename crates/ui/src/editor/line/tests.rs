@@ -9,6 +9,8 @@ fn layout(display: Rc<DisplayLine>, width: Option<Pixels>, window: &Window) -> L
     LineLayout {
         line: 0,
         bounds: Bounds::default(),
+        visible: Bounds::default(),
+        cursor: None,
         wrapped: wrapped_line(display, wrap, &window.text_style(), window),
         line_height: window.line_height(),
     }

@@ -7,12 +7,12 @@ use components::{
     Picked, SideLabel,
 };
 use gpui::{
-    AnchoredPositionMode, AnyElement, App, Context, CursorStyle, ElementId, ElementInputHandler,
-    Hsla, Length, MouseButton, Pixels, TextRun, UnderlineStyle, WeakEntity, Window, anchored,
-    canvas, deferred, div, list, point, prelude::*,
+    AnchoredPositionMode, AnyElement, App, Bounds, ContentMask, Context, CursorStyle, ElementId,
+    ElementInputHandler, Hsla, Length, MouseButton, Pixels, TextRun, UnderlineStyle, WeakEntity,
+    Window, anchored, canvas, deferred, div, fill, list, point, prelude::*, size,
 };
 use model::{ConflictSide, Diagnostic, DiagnosticSeverity, Document, DocumentSide, SyntaxViewport};
-use theme::{ActiveTheme, ThemeColors, Typeset, dp};
+use theme::{ActiveTheme, CARET, ThemeColors, Typeset, dp};
 
 use super::{
     Editor,
@@ -187,6 +187,7 @@ impl Editor {
                     cursor,
                     autoscroll: self.autoscroll.then(|| this.clone()),
                     layouts: self.layouts.clone(),
+                    selected_rows: self.selected_rows.clone(),
                 }),
                 scroll_x: self.scroll_x,
                 wrap: self.wrap_indent(),
@@ -380,6 +381,28 @@ impl Editor {
             .on_all(reveal(lines))
             .into_any_element()
     }
+
+    /// Paints over the rows once they're all painted, since a glide crosses them.
+    fn paint_caret(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let layouts = self.layouts.borrow();
+        let cursor = layouts.iter().find_map(|line| Some((line, line.cursor?)));
+        let Some((line, (offset, to))) = cursor else {
+            self.caret.hide();
+            return;
+        };
+        let at = self.caret.paint_at(offset, to, window, cx);
+        let caret = Bounds::new(at, size(CARET, line.line_height()));
+        // Only the text's column, which the line numbers are beside, over the height of the list.
+        let (column, page) = (line.visible, self.list.viewport_bounds());
+        let bounds = Bounds::from_corners(
+            point(column.left(), page.top()),
+            point(column.right(), page.bottom()),
+        );
+        let color = cx.theme().colors.text_strong;
+        window.with_content_mask(Some(ContentMask { bounds }), |window| {
+            window.paint_quad(fill(caret, color));
+        });
+    }
 }
 
 /// A click on the row doesn't place the cursor there.
@@ -509,6 +532,7 @@ impl Render for Editor {
         let heads = self.render_pane_heads(window, cx);
         // Lines record where they're painted this frame.
         self.layouts.borrow_mut().clear();
+        self.selected_rows.borrow_mut().clear();
         let theme = cx.theme();
         let code = cx.density().code;
         let rows = cx.entity().downgrade();
@@ -607,6 +631,7 @@ impl Render for Editor {
                             ElementInputHandler::new(bounds, entity.clone()),
                             cx,
                         );
+                        entity.update(cx, |this, cx| this.paint_caret(window, cx));
                     },
                 )
                 .absolute()

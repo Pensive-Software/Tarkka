@@ -35,7 +35,7 @@ mod tests;
 mod vertical;
 mod wrap;
 
-use std::ops::Range;
+use std::{cell::RefCell, ops::Range, rc::Rc};
 
 use blame::BlameColumn;
 use components::{SmoothScroll, draw_again};
@@ -73,7 +73,7 @@ pub(crate) use wrap::{Wrap, code_style, declare_settings as declare_wrap_setting
 use crate::{
     list_splice::splice_changed,
     popover::Popover,
-    text_editing::{Selection, TextEditing, movement},
+    text_editing::{Caret, SelectedRows, Selection, TextEditing, movement},
 };
 
 /// How far past the viewport the list lays out rows, so scrolling doesn't show gaps.
@@ -138,6 +138,10 @@ pub struct Editor {
     /// The row to show once the list is laid out.
     unshown: Option<Row>,
     layouts: Layouts,
+    /// Where the selection was painted last frame.
+    selected_rows: Rc<RefCell<SelectedRows>>,
+    /// Where the cursor is drawn, on its way to where it is.
+    caret: Caret,
     find: Option<find::Find>,
     blame: BlameColumn,
     menu: Popover<menu::CodeMenu>,
@@ -188,6 +192,8 @@ impl Editor {
             autoscroll: false,
             unshown: None,
             layouts: Layouts::default(),
+            selected_rows: Rc::default(),
+            caret: Caret::default(),
             find: None,
             blame: BlameColumn::default(),
             menu: Popover::default(),
@@ -226,6 +232,7 @@ impl Editor {
         self.auto_save_now(cx);
         self.release_syntax_viewport(cx);
         self.clear_hover(cx);
+        self.caret.hide();
         self._document = document.as_ref().map(|document| {
             let observed = cx.observe(document, |this, _, cx| {
                 if this.rows_from != this.lines_stamp(cx) {

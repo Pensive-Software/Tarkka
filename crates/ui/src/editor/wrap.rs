@@ -11,7 +11,7 @@ use settings::{AnySetting, Choice, Control, Page, Scope, Setting, Settings};
 use theme::WindowTheme;
 
 use super::{CATEGORY, Editor, display_line::DisplayLine, line, render};
-use crate::blame::BLAME;
+use crate::{blame::BLAME, text_editing::SMOOTH_CURSOR};
 
 /// Columns past the line's indentation that a hanging continuation row starts.
 const HANG: f32 = 4.;
@@ -75,7 +75,13 @@ pub(crate) static WRAP_GUTTER: Setting<WrapGutter> = Setting {
 };
 
 pub(crate) fn declare_settings(cx: &mut App) {
-    let settings: [&'static dyn AnySetting; 4] = [&SOFT_WRAP, &WRAP_INDENT, &WRAP_GUTTER, &BLAME];
+    let settings: [&'static dyn AnySetting; 5] = [
+        &SOFT_WRAP,
+        &WRAP_INDENT,
+        &WRAP_GUTTER,
+        &BLAME,
+        &SMOOTH_CURSOR,
+    ];
     Settings::declare(Page::new(&CATEGORY, "Display"), settings, cx);
 }
 
@@ -289,7 +295,7 @@ impl WrappedLine {
         self.stops.get(at).map_or(self.shaped.width, |&(_, x)| x)
     }
 
-    fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.display.text.len()
     }
 

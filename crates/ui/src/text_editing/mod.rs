@@ -1,8 +1,10 @@
 //! Moving the cursor, selecting, deleting and the clipboard, run the same way in every view that
 //! edits text.
 
+mod caret;
 mod keys;
 pub(crate) mod movement;
+mod selected_rows;
 mod selection;
 pub(crate) mod utf16;
 
@@ -11,7 +13,9 @@ use std::ops::Range;
 use gpui::{App, ClipboardItem, Context, InteractiveElement, Window};
 use model::Rope;
 
+pub(crate) use caret::{Caret, SMOOTH_CURSOR};
 pub(crate) use keys::*;
+pub(crate) use selected_rows::SelectedRows;
 pub(crate) use selection::Selection;
 
 /// A view that the shared text-editing actions work on.
