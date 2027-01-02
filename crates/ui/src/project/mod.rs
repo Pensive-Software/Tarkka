@@ -15,12 +15,14 @@ mod mocks;
 mod open_pull_request;
 mod pull_request_page;
 mod rail;
+mod recent_views;
 mod resolving;
 mod selected_file;
 mod shown_worktree;
 pub(crate) mod tab_options;
 mod trust_wanted;
 pub(crate) mod unsaved_files;
+mod view_switcher;
 mod wording;
 pub(crate) mod worktree_folder;
 
@@ -42,15 +44,18 @@ use self::{
     main_view::MainViewEvent,
     pull_request_page::PullRequestPage,
     rail::{PanelRail, RailEvent},
+    recent_views::RecentViews,
     resolving::Resolving,
     selected_file::SelectedFile,
     shown_worktree::ShownWorktree,
+    view_switcher::ViewSwitcher,
 };
 use crate::{
     blame::{ToggleBlame, toggle_blame},
     control_notice::ControlNotice,
     editor::Editor,
     key_binding,
+    popover::Popover,
     rail_gear::GearClicked,
     read_error::RunFix,
 };
@@ -81,6 +86,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
     files_panel::new_file::bind_keys(cx);
     main_view::markdown_page::bind_keys(cx);
     conflict_screen::bind_keys(cx);
+    view_switcher::bind_keys(cx);
 }
 
 /// Listed in the rail's order. A project opens on the first.
@@ -165,8 +171,10 @@ pub struct ProjectView {
     resolving: Option<Resolving>,
     /// Watches the terminal a fix for Git runs in.
     fixing: Option<Subscription>,
+    recent: RecentViews,
+    switcher: Popover<ViewSwitcher>,
     focus_handle: FocusHandle,
-    _subscriptions: [Subscription; 10],
+    _subscriptions: [Subscription; 13],
 }
 
 impl ProjectView {
@@ -259,6 +267,9 @@ impl ProjectView {
                 background_fetch::fetch(&this.worktree.projects, &this.worktree.path, cx);
             }
         });
+        let main_view_shows = cx.observe(&main_view, |this, _, cx| this.note_shown(cx));
+        let rail_shows = cx.observe(&rail, |this, _, cx| this.note_shown(cx));
+        let view_shows = cx.observe_self(Self::note_shown);
         let mut view = Self {
             worktree: shown,
             changes_panel,
@@ -268,6 +279,8 @@ impl ProjectView {
             pull_requests: None,
             resolving: None,
             fixing: None,
+            recent: RecentViews::default(),
+            switcher: Popover::default(),
             focus_handle,
             _subscriptions: [
                 refocused,
@@ -280,6 +293,9 @@ impl ProjectView {
                 gear_clicked,
                 changes_read,
                 committed,
+                main_view_shows,
+                rail_shows,
+                view_shows,
             ],
         };
         view.show_panel(Panel::VARIANTS[0], cx);
@@ -483,6 +499,7 @@ impl ProjectView {
             (self.changes_panel).update(cx, |panel, cx| panel.close_commit(cx));
         }
         (self.main_view).update(cx, |main_view, cx| main_view.close_commit_files(&shown, cx));
+        self.recent.forget_source(&shown);
     }
 
     /// A created file takes the caret.
@@ -526,6 +543,7 @@ impl ProjectView {
             MainViewEvent::OpenPullRequest(pull) => {
                 self.go_to_pull_request((**pull).clone(), window, cx)
             }
+            MainViewEvent::ClosedByHand(views) => self.recent.forget(views),
             MainViewEvent::ToggleStaged(path) => {
                 (self.changes_panel).update(cx, |panel, cx| panel.toggle_staged(path, cx))
             }
@@ -631,7 +649,10 @@ impl Render for ProjectView {
                 .flex_1()
                 .min_h_0()
                 .on_action(cx.listener(Self::run_fix))
+                .on_action(cx.listener(Self::next_view))
+                .on_action(cx.listener(Self::previous_view))
                 .child(screen)
+                .children(self.view_switcher(window, cx))
                 .into_any_element();
         }
         self.focus_pull_request(window, cx);
@@ -649,6 +670,8 @@ impl Render for ProjectView {
             .on_action(cx.listener(Self::on_new_file))
             .on_action(cx.listener(Self::disarm))
             .on_action(cx.listener(Self::run_fix))
+            .on_action(cx.listener(Self::next_view))
+            .on_action(cx.listener(Self::previous_view))
             .flex()
             .flex_1()
             .min_h_0()
@@ -661,6 +684,7 @@ impl Render for ProjectView {
                 _ => self.main_view.clone().into_any_element(),
             })
             .children(self.closed_terminals(cx))
+            .children(self.view_switcher(window, cx))
             .into_any_element()
     }
 }

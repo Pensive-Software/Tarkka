@@ -61,6 +61,13 @@ pub enum Key {
     StepBack,
     /// On a page, its end.
     PageEnd,
+    /// In a project, lists what showed most recently, or goes one further back in that list. Ctrl
+    /// stays held until [`super::Window::let_go`].
+    NextView,
+    /// The other way through that list.
+    PreviousView,
+    /// Escape while Ctrl is held.
+    DismissHoldingCtrl,
     /// The mock browser, from anywhere, and back to it from a mock.
     #[cfg(feature = "mocks")]
     ViewMocks,
@@ -110,6 +117,9 @@ impl Key {
             Key::StepBack => "shift-space",
             Key::PageEnd => "end",
             Key::PreviousConflict => "shift-f7",
+            Key::NextView => "ctrl-tab",
+            Key::PreviousView => "ctrl-shift-tab",
+            Key::DismissHoldingCtrl => "ctrl-escape",
             #[cfg(feature = "mocks")]
             Key::ViewMocks => "secondary-shift-m",
             #[cfg(feature = "mocks")]

@@ -6,6 +6,7 @@ mod conflicts;
 mod half;
 mod half_view;
 mod halves;
+mod left;
 pub(super) mod markdown_page;
 #[cfg(feature = "mocks")]
 pub(super) mod mocks;
@@ -36,6 +37,7 @@ use self::{
     close_unsaved::UnsavedClose,
     half::Half,
     halves::{Halves, Which},
+    left::{Left, LeftFile},
     tab_drag::TabDrag,
     tab_menu::TabMenu,
     tabs::{FileTab, Tab, TabId, TabItem},
@@ -43,6 +45,7 @@ use self::{
 use super::{
     Panel, TrustWanted,
     rail::PanelRail,
+    recent_views::RecentView,
     selected_file::SelectedFile,
     shown_worktree::ShownWorktree,
     tab_options::{TABS, TabsMode},
@@ -64,6 +67,8 @@ pub(crate) enum MainViewEvent {
     ResolvePicked(PathBuf),
     /// Goes to a pull request, which the list may not have.
     OpenPullRequest(Box<PullRequestSummary>),
+    /// The user closed their tabs, rather than something else taking their place.
+    ClosedByHand(Vec<RecentView>),
 }
 
 /// How the editor shows files beside each panel, until another mode is picked there.
@@ -107,6 +112,7 @@ pub(crate) struct MainView {
     reopened_unchecked: bool,
     /// The tabs as last remembered.
     remembered: OpenTabs,
+    left: Left,
     /// Set once one of its steps has run here.
     sign_in: Option<Entity<SignIn>>,
     rail: Entity<PanelRail>,
@@ -160,6 +166,7 @@ impl MainView {
             unpicked: Unpicked::default(),
             reopened_unchecked: false,
             remembered: OpenTabs::default(),
+            left: Left::default(),
             sign_in: None,
             rail,
             modes: Modes::default(),
@@ -294,6 +301,11 @@ impl MainView {
 
     /// Shows the file in its tab if it has one, or in a new tab at the end of the half used last.
     pub(super) fn select(&mut self, key: FileKey, cx: &mut Context<Self>) {
+        self.select_at(key, None, cx);
+    }
+
+    /// A tab it has already knows how it shows its file, so `left` is for a new one.
+    fn select_at(&mut self, key: FileKey, left: Option<LeftFile>, cx: &mut Context<Self>) {
         self.unpicked = Unpicked::Nothing;
         let id = TabId::File(key.clone());
         let which = self.halves.use_half_with(&id);
@@ -312,15 +324,19 @@ impl MainView {
             None => {
                 let changed = self.worktree.changes(cx).uncommitted_file(&key).is_some();
                 let preview = mode == TabsMode::Preview;
-                let tab = Tab::File(FileTab {
-                    rendered: self.opens_rendered(&key, cx),
-                    ..FileTab::new(key.clone(), changed, preview)
-                });
-                let tabs = &mut self.halves[which].tabs;
-                match tabs.preview() {
-                    Some(index) => tabs.replace(index, tab),
+                let mut tab = FileTab::new(key.clone(), changed, preview);
+                match left {
+                    Some(left) => left.restore(&mut tab),
+                    None => tab.rendered = self.opens_rendered(&key, cx),
+                }
+                let tab = Tab::File(tab);
+                match self.halves[which].tabs.preview() {
+                    Some(index) => {
+                        self.keep_left(which, index, cx);
+                        self.halves[which].tabs.replace(index, tab);
+                    }
                     None => {
-                        tabs.push(tab);
+                        self.halves[which].tabs.push(tab);
                     }
                 }
                 self.open(key.clone(), cx);
@@ -475,17 +491,19 @@ impl MainView {
         close: impl Fn(&Tab, &App) -> bool,
         cx: &mut Context<Self>,
     ) {
-        let tabs = &mut self.halves[which].tabs;
+        let tabs = &self.halves[which].tabs;
         let shown = tabs.selected().map(Tab::id);
         let closing: Vec<usize> = (tabs.iter().enumerate())
             .filter(|(_, tab)| close(tab, cx))
             .map(|(index, _)| index)
             .collect();
         for &index in closing.iter().rev() {
-            if let Tab::Item(item) = tabs.close(index) {
+            self.keep_left(which, index, cx);
+            if let Tab::Item(item) = self.halves[which].tabs.close(index) {
                 item.closed(cx);
             }
         }
+        let tabs = &self.halves[which].tabs;
         if tabs.selected().map(Tab::id) == shown {
             return cx.notify();
         }

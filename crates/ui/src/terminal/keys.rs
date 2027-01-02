@@ -19,12 +19,14 @@ pub(crate) fn bind_keys(cx: &mut App) {
 }
 
 /// Whether the shell gets `keystroke` before Tarkka's shortcuts, under Shell first: any Ctrl key
-/// but Ctrl Shift with a character, which stays with Tarkka.
+/// but Ctrl Shift with a character, and Ctrl Tab, which a shell can't tell from Tab. Those stay
+/// with Tarkka.
 pub(super) fn shell_first(keystroke: &Keystroke) -> bool {
     let modifiers = &keystroke.modifiers;
     modifiers.control
         && !modifiers.platform
         && !modifiers.function
+        && keystroke.key != "tab"
         && !ctrl_shift_character(keystroke)
 }
 

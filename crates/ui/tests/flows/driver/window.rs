@@ -3,8 +3,9 @@
 use std::{cell::Cell, collections::HashSet, path::PathBuf, rc::Rc, sync::Mutex, time::Duration};
 
 use gpui::{
-    Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    PlatformInput, Point, ScrollDelta, ScrollEvent, VisualContext as _, VisualTestContext, point,
+    Capslock, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent,
+    VisualContext as _, VisualTestContext, point,
 };
 use theme::WindowTheme as _;
 
@@ -69,6 +70,14 @@ impl Window {
         for keystroke in keystrokes.split(' ') {
             self.send_keystroke(keystroke);
         }
+    }
+
+    /// Lets go of Ctrl and any other modifier held.
+    pub fn let_go(&mut self) {
+        self.send(PlatformInput::ModifiersChanged(ModifiersChangedEvent {
+            modifiers: Modifiers::none(),
+            capslock: Capslock { on: false },
+        }));
     }
 
     /// Opens the palette, types `text` and presses Enter on the row it picks.

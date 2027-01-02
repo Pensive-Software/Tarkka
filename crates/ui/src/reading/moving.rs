@@ -1,6 +1,9 @@
 //! Moves through the page: steps, jumps and the wheel, and which change is the one being read.
 
-use std::{path::PathBuf, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use gpui::{App, Context, Pixels, ScrollEvent, Window};
 use theme::{Dp, dp};
@@ -64,6 +67,12 @@ impl ReadingView {
         let opens = !matches!(self.loading, Loading::Done { .. });
         self.wanted = Some(Wanted { path, opens });
         cx.notify();
+    }
+
+    /// The path of the file it was asked to go to and hasn't yet, or else of the one being read.
+    pub fn heading_for(&self) -> Option<&Path> {
+        let wanted = self.wanted.as_ref().map(|wanted| &*wanted.path);
+        wanted.or_else(|| self.reading())
     }
 
     /// True until the page has opened on the file it was asked for.

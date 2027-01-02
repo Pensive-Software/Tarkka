@@ -51,6 +51,11 @@ impl<K> Popover<K> {
         self.open.as_ref().map(|open| &open.key)
     }
 
+    /// For a popover that changes while it's open.
+    pub fn key_mut(&mut self) -> Option<&mut K> {
+        self.open.as_mut().map(|open| &mut open.key)
+    }
+
     /// `None` unless it's open on `key`.
     pub fn opened(&self, key: &K) -> Option<Opened>
     where

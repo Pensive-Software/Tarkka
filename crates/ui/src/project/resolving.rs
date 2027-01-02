@@ -18,6 +18,13 @@ pub(super) struct Resolving {
     _subscriptions: [Subscription; 2],
 }
 
+impl Resolving {
+    /// Whether or not it shows.
+    pub fn screen(&self) -> &Entity<ConflictScreen> {
+        &self.screen
+    }
+}
+
 impl ProjectView {
     /// `None` while the project shows.
     pub(crate) fn conflict_screen(&self) -> Option<&Entity<ConflictScreen>> {

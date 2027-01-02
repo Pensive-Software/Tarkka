@@ -34,6 +34,7 @@ mod server_items;
 mod settings;
 mod settling;
 mod stashes;
+mod switching;
 mod syncing;
 mod tabs;
 mod terminals;

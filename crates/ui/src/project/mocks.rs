@@ -105,6 +105,7 @@ pub(crate) fn mocks() -> Vec<Mock> {
     mocks.extend(markdown::mocks());
     mocks.extend(open_pull_request::mocks());
     mocks.extend(reading_tab::mocks());
+    mocks.extend(super::view_switcher::mocks());
     mocks
 }
 
