@@ -58,9 +58,9 @@ struct Entry {
 }
 
 #[derive(Default, Serialize, Deserialize)]
-struct TabsFile {
+struct TabsFile<T> {
     #[serde(default, rename = "worktree")]
-    worktrees: Vec<WorktreeTabs>,
+    worktrees: Vec<T>,
 }
 
 /// Empty when there's no file at `path`.
@@ -106,14 +106,19 @@ impl RecentBackend for RecentFiles {
     }
 
     fn read_tabs(&self) -> Result<Vec<WorktreeTabs>> {
-        let file: TabsFile = read_toml(&self.tabs_path())?;
-        Ok(file.worktrees)
+        let file: TabsFile<toml::Table> = read_toml(&self.tabs_path())?;
+        // One that can't be read, such as a newer Tarkka's, mustn't lose the others.
+        let read = file
+            .worktrees
+            .into_iter()
+            .filter_map(|it| it.try_into().ok());
+        Ok(read.collect())
     }
 
     fn write_tabs(&self, tabs: &[WorktreeTabs]) -> Result<()> {
         // TOML has no way to write a path that isn't Unicode, and one would fail the whole file.
         let written = tabs.iter().filter(|it| it.worktree.to_str().is_some());
-        let worktrees = written.cloned().collect();
+        let worktrees: Vec<_> = written.collect();
         let text = toml::to_string(&TabsFile { worktrees })?;
         replace_file(&self.tabs_path(), &text)
     }

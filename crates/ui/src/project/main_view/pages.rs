@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use gpui::{App, AppContext, Context, Entity, Focusable, Window};
-use model::{CommentsOn, FileChange, FileKey, Source};
+use model::{CommentsOn, FileChange, FileKey, Load, Source, Unread};
 
 use super::{
     MainView, MainViewEvent,
@@ -131,7 +131,13 @@ impl MainView {
         if let Some(commit) = commit {
             return page.update(cx, |page, cx| page.read_commit(commit, open, cx));
         }
-        self.followed = self.worktree.changes(cx);
+        let Some(changes) = self.worktree.state.read(cx).changes().cloned() else {
+            page.update(cx, |page, cx| page.wait_again(cx));
+            let (projects, worktree) = (&self.worktree.projects, self.worktree.path.clone());
+            let read = projects.update(cx, |projects, cx| projects.read_changes(worktree, cx));
+            return read.detach();
+        };
+        self.followed = changes;
         let files = &self.followed.uncommitted;
         let openings = open(files, cx);
         let files = files.iter().cloned().zip(openings).collect();
@@ -175,11 +181,19 @@ impl MainView {
         }
     }
 
-    /// Closes the page when there are no files left.
+    /// Closes the page when there are no files left. One that's yet to show waits for
+    /// [`Self::read_if_unread`].
     pub(super) fn follow_uncommitted(&mut self, cx: &mut Context<Self>) {
         let source = Source::Uncommitted;
-        let Some(changes) = self.worktree.state.read(cx).changes().cloned() else {
-            return;
+        let changes = match self.worktree.state.read(cx).changes_load().cloned() {
+            Some(Load::Ready(changes)) => changes,
+            Some(Load::Failed(why)) => {
+                if let Some(page) = self.page(&source, cx) {
+                    page.update(cx, |page, cx| page.failed(Unread::Failed(why), cx));
+                }
+                return;
+            }
+            Some(Load::Loading) | None => return,
         };
         if Arc::ptr_eq(&changes, &self.followed) {
             return;
@@ -187,7 +201,9 @@ impl MainView {
         if changes.uncommitted.is_empty() {
             self.close_page(&source, cx);
         }
-        if let Some(page) = self.page(&source, cx) {
+        if let Some(page) = self.page(&source, cx)
+            && !page.read(cx).is_untold()
+        {
             self.read_page(&source, &page, cx);
         }
     }

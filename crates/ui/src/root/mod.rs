@@ -748,6 +748,8 @@ impl Tarkka {
                     return;
                 };
                 let worktree = worktree.to_path_buf();
+                // The worktree may have been deleted while another project showed.
+                (self.projects).update(cx, |it, cx| it.read_repository(project, cx).detach());
                 if !new_window {
                     self.show_worktree(project, worktree, window, cx);
                     return self.close_palette(window, cx);

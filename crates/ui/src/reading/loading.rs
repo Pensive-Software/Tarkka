@@ -57,7 +57,7 @@ impl ReadingView {
     }
 
     /// Leaves out why it failed while it's tried again.
-    pub(super) fn wait_again(&mut self, cx: &mut Context<Self>) {
+    pub fn wait_again(&mut self, cx: &mut Context<Self>) {
         if matches!(self.loading, Loading::Failed(_)) {
             self.wait(cx);
         }
@@ -111,7 +111,7 @@ impl ReadingView {
         }));
     }
 
-    pub(super) fn failed(&mut self, why: Unread, cx: &mut Context<Self>) {
+    pub fn failed(&mut self, why: Unread, cx: &mut Context<Self>) {
         self.tried_again(true, cx);
         // Files that are on the page stay.
         if !matches!(self.loading, Loading::Done { .. }) {

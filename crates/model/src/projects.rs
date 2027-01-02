@@ -457,7 +457,11 @@ impl Projects {
 
     /// Reads the project's worktrees, branches and identity again, so a repository put where it
     /// was stops being trusted. Unlike [`Self::open`], this leaves when it was last opened alone.
-    fn read_repository(&mut self, project: ProjectId, cx: &mut Context<Self>) -> Task<Result<()>> {
+    pub fn read_repository(
+        &mut self,
+        project: ProjectId,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<()>> {
         let Some(root) = self.project(project).map(|it| it.repository.root.clone()) else {
             return Task::ready(Ok(()));
         };
