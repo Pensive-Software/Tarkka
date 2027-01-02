@@ -10,10 +10,10 @@ use std::{
 
 use gpui::{AppContext as _, Entity, Global, TestAppContext, VisualTestContext};
 use model::{
-    Changes, Desktop, Earlier, FileChange, FileKey, FileManager, GitBackend as _, OpenTabs,
-    ProjectId, Projects, PullRequestLists, Repository, Runs, ServerItem, Source, TabRow, Terminals,
-    Trust, TrustedRepositories, Updates, Version,
-    fixtures::{self, FakeForge, FakeGit, FakeLanguageServers, FakePty, FakeUpdates},
+    Changes, Desktop, Earlier, FileChange, FileKey, FileManager, GitBackend as _, OpenTab,
+    OpenTabs, ProjectId, Projects, PullRequestLists, Repository, Runs, ServerItem, Source, TabRow,
+    Terminals, Trust, TrustedRepositories, Updates, Version,
+    fixtures::{self, FakeForge, FakeGit, FakeLanguageServers, FakePty, FakeRecent, FakeUpdates},
 };
 use ui::Tarkka;
 
@@ -70,6 +70,17 @@ impl App {
         init(cx);
         let projects = cx.new(|cx| fixture(cx));
         Self::of(projects, None, cx)
+    }
+
+    /// Keeps the tabs open in `recent` from now on, which another app given it reads at launch.
+    pub fn remembering_in(mut self, recent: &Arc<FakeRecent>) -> Self {
+        let recent = recent.clone();
+        let launching = self.projects.update(&mut self.cx, |projects, cx| {
+            projects.launch(Some(recent), Vec::new(), cx)
+        });
+        self.cx.run_until_parked();
+        drop(launching);
+        self
     }
 
     fn of(projects: Entity<Projects>, git: Option<Arc<FakeGit>>, cx: &mut TestAppContext) -> Self {
@@ -225,7 +236,9 @@ impl App {
     pub fn left_open(&mut self, worktree: &str, files: &[&str]) {
         let tabs = OpenTabs {
             first: TabRow {
-                files: files.iter().map(PathBuf::from).collect(),
+                tabs: (files.iter())
+                    .map(|file| OpenTab::File(file.into()))
+                    .collect(),
                 selected: Some(files.len() - 1),
                 ..TabRow::default()
             },
@@ -339,6 +352,14 @@ impl App {
     /// Ends the app without closing a window first, as Quit in the macOS Dock does.
     pub fn quit_from_outside(&mut self) {
         self.cx.update(|cx| cx.shutdown());
+    }
+
+    /// [`Self::quit_from_outside`], before anything that `act` starts has run.
+    pub fn quit_right_after(&mut self, act: impl FnOnce()) {
+        self.waits.set(false);
+        act();
+        self.quit_from_outside();
+        self.waits.set(true);
     }
 
     /// Changes the repositories with `act` as a command run outside Tarkka would, which a window

@@ -160,6 +160,16 @@ impl Projects {
         cx.notify();
     }
 
+    /// The worktree of `project` that a window showed last, or its main one.
+    pub fn last_shown(&self, project: ProjectId) -> Option<&Path> {
+        let repository = &self.project(project)?.repository;
+        let mut recent = self.recent.iter().flat_map(|recent| &recent.projects);
+        let last = recent.find(|known| known.root == repository.root);
+        let mut worktrees = repository.worktrees.iter().map(|it| it.path.as_path());
+        let there = last.and_then(|last| worktrees.find(|path| *path == last.worktree));
+        Some(there.unwrap_or(&repository.root))
+    }
+
     pub(super) fn remember(&mut self, project: RecentProject, cx: &mut Context<Self>) {
         if let Some(recent) = &mut self.recent {
             recent.remember(project, cx);

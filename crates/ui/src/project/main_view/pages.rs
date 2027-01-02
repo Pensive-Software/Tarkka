@@ -66,9 +66,22 @@ impl MainView {
     }
 
     fn new_page(&mut self, source: &Source, cx: &mut Context<Self>) -> Option<Entity<ReadingView>> {
+        if *source == Source::Uncommitted && self.worktree.changes(cx).uncommitted.is_empty() {
+            return None;
+        }
+        let page = self.unread_page(source, cx)?;
+        self.read_page(source, &page, cx);
+        Some(page)
+    }
+
+    /// A page that [`Self::read_page`] is yet to read.
+    pub(super) fn unread_page(
+        &self,
+        source: &Source,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<ReadingView>> {
         let changes = self.worktree.changes(cx);
         let subject = match source {
-            Source::Uncommitted if changes.uncommitted.is_empty() => return None,
             Source::Uncommitted => Subject::Uncommitted,
             Source::Commit(sha) => Subject::Commit {
                 sha: sha.to_string(),
@@ -95,11 +108,15 @@ impl MainView {
             this.follow_page(&of, &page, event, cx)
         })
         .detach();
-        self.read_page(source, &page, cx);
         Some(page)
     }
 
-    fn read_page(&mut self, source: &Source, page: &Entity<ReadingView>, cx: &mut Context<Self>) {
+    pub(super) fn read_page(
+        &mut self,
+        source: &Source,
+        page: &Entity<ReadingView>,
+        cx: &mut Context<Self>,
+    ) {
         let (projects, worktree) = (self.worktree.projects.clone(), self.worktree.path.clone());
         let commit = source.commit().cloned().map(|sha| {
             projects.update(cx, |projects, cx| projects.read_commit(&worktree, sha, cx))
@@ -161,7 +178,9 @@ impl MainView {
     /// Closes the page when there are no files left.
     pub(super) fn follow_uncommitted(&mut self, cx: &mut Context<Self>) {
         let source = Source::Uncommitted;
-        let changes = self.worktree.changes(cx);
+        let Some(changes) = self.worktree.state.read(cx).changes().cloned() else {
+            return;
+        };
         if Arc::ptr_eq(&changes, &self.followed) {
             return;
         }

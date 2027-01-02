@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use gpui::{Context, Task};
+use gpui::{App, Context, Task};
 
 use super::Projects;
 use crate::{Backend, Failure, OpenTabs, RecentBackend, Unpicked, WorktreeTabs, queue::Queue};
@@ -28,10 +28,10 @@ impl Projects {
         Some(&known.find(|it| it.worktree == worktree)?.tabs)
     }
 
-    /// Whether `worktree` has no files to reopen, and not because the user closed them all.
+    /// Whether `worktree` has no tabs to reopen, and not because the user closed them all.
     pub fn opens_afresh(&self, worktree: &Path) -> bool {
         self.remembered_tabs(worktree)
-            .is_none_or(|tabs| tabs.first.files.is_empty() && tabs.unpicked != Unpicked::ClosedAll)
+            .is_none_or(|tabs| tabs.first.tabs.is_empty() && tabs.unpicked != Unpicked::ClosedAll)
     }
 
     /// Remembers `tabs` as those open in `worktree`, in place of any before.
@@ -73,6 +73,17 @@ impl Projects {
             })
             .ok();
         })
+    }
+
+    /// Writes the tabs as the app quits, unless they're written already. Only work off the UI thread
+    /// still runs by then, so a write that waits never starts.
+    pub fn save_tabs_at_quit(&self, cx: &App) -> Task<()> {
+        let Some(backend) = (self.tabs.backend.as_ref()).filter(|_| self.tabs.writes.is_busy())
+        else {
+            return Task::ready(());
+        };
+        let tabs = self.tabs.worktrees.clone();
+        backend.last_call(move |backend| backend.write_tabs(&tabs), cx)
     }
 
     fn save_tabs(&mut self, cx: &mut Context<Self>) {

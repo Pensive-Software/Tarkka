@@ -60,11 +60,7 @@ fn the_worktree_shown_the_main_one_and_the_base_branch_have_no_trash(cx: &mut gp
         cx,
     );
     assert_eq!(shown_there, None);
-    let main = Action::Emit(PaletteEvent::Open {
-        project: HARBOR,
-        worktree: None,
-        new_window: false,
-    });
+    let main = worktree("~/code/harbor");
     assert_eq!(
         Deletion::of(&projects, Some((HARBOR, linked)), &main, cx),
         None

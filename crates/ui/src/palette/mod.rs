@@ -168,7 +168,7 @@ pub struct NewRepository {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PaletteEvent {
-    /// Shows the project, at its linked worktree at `worktree` when there's one.
+    /// Shows the project's worktree at `worktree`, or the one it last showed.
     Open {
         project: ProjectId,
         worktree: Option<PathBuf>,

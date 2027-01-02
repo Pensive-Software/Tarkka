@@ -117,7 +117,8 @@ pub use pull_request::{
 };
 pub use pull_request_list::{PullRequestList, PullRequestLists, Unread};
 pub use recent::{
-    OpenTabs, RecentBackend, RecentProject, TabRow, TabSplit, Unpicked, WorktreeTabs,
+    OpenPanel, OpenTab, OpenTabs, PageOf, RecentBackend, RecentProject, TabRow, TabSplit, Unpicked,
+    WorktreeTabs,
 };
 pub use review::{
     CommentOnForge, DiffLine, Remark, ReviewComment, ReviewPlace, ReviewThread, ThreadOnForge,

@@ -121,7 +121,7 @@ pub(crate) struct MainView {
     followed: Arc<Changes>,
     /// The one the half used last shows, which may be read on a page.
     selected_file: Entity<SelectedFile>,
-    _subscriptions: [Subscription; 6],
+    _subscriptions: [Subscription; 7],
 }
 
 impl EventEmitter<MainViewEvent> for MainView {}
@@ -151,6 +151,7 @@ impl MainView {
                 this.report_selection(cx);
                 this.remember_tabs(cx)
             }),
+            cx.observe(&rail, |this, _, cx| this.remember_tabs(cx)),
             Self::join_when_tabs_off(cx),
             Self::refocus_after_join(window, cx),
             Self::follow_failed_runs(window, cx),
@@ -521,7 +522,7 @@ impl MainView {
         let shows = match self.unpicked {
             Unpicked::Nothing => self.halves.used().tabs.selected().is_none(),
             Unpicked::ClosedAll => false,
-            Unpicked::LeftOnPage | Unpicked::OnReadme => true,
+            Unpicked::OnReadme => true,
         };
         if !beside_changes || !shows {
             return;

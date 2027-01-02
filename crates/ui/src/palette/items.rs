@@ -384,6 +384,8 @@ fn work_item(
             new_window,
         })
     };
+    let project = query.projects.project(work.project);
+    let root = || project.map(|it| it.repository.root.clone());
     let (icon, action, secondary, hints) = match &work.kind {
         WorkKind::Branch => (
             IconName::GitBranch,
@@ -396,8 +398,8 @@ fn work_item(
         ),
         WorkKind::Main => (
             IconName::GitBranch,
-            open(None, false),
-            open(None, true),
+            open(root(), false),
+            open(root(), true),
             open_hints(query, "Switch"),
         ),
         WorkKind::Linked(path) => (
@@ -407,7 +409,6 @@ fn work_item(
             open_hints(query, "Switch"),
         ),
     };
-    let project = query.projects.project(work.project);
     let branches = project.into_iter().flat_map(|it| &it.repository.branches);
     let branch = branches.into_iter().find(|it| it.name == work.name);
     let marks = branch.map(|branch| upstream_marks(query, work.project, branch));

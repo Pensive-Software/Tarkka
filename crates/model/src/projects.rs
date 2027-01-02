@@ -661,9 +661,9 @@ impl Projects {
         projects
     }
 
-    /// The branch checked out in the project's root.
+    /// The branch checked out in the worktree that opening the project shows.
     pub fn current_branch(&self, id: ProjectId) -> Option<&SharedString> {
-        self.branch(id, &self.project(id)?.repository.root)
+        self.branch(id, self.last_shown(id)?)
     }
 
     /// The branch checked out in the project's worktree at `worktree`, or none when its head is

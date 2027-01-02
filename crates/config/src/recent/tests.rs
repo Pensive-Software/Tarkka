@@ -1,3 +1,5 @@
+use model::{OpenTab, OpenTabs, TabRow};
+
 use super::*;
 
 model::recent_contract!(keeps_the_recent_contract, |check| {
@@ -32,10 +34,43 @@ fn a_worktree_whose_path_isnt_unicode_doesnt_stop_the_others_tabs_being_kept() {
     let files = RecentFiles::new(dir.path().into());
     let tabs = |worktree: &OsStr| WorktreeTabs {
         worktree: worktree.into(),
-        tabs: model::OpenTabs::default(),
+        tabs: OpenTabs::default(),
     };
     let harbor = tabs("harbor".as_ref());
     let unwritable = tabs(OsStr::from_bytes(b"caf\xe9"));
     files.write_tabs(&[unwritable, harbor.clone()]).unwrap();
     assert_eq!(files.read_tabs().unwrap(), [harbor]);
+}
+
+/// Tarkka 0.1.5 had only files as tabs, and didn't say which page showed.
+#[test]
+fn tabs_from_before_an_update_are_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let before = r#"
+        [[worktree]]
+        worktree = "harbor"
+
+        [worktree.tabs]
+        unpicked = "left_on_page"
+
+        [worktree.tabs.first]
+        files = ["README.md", "src/main.rs"]
+        selected = 1
+        pages = [0]
+    "#;
+    fs::write(dir.path().join("tabs.toml"), before).unwrap();
+    let read = RecentFiles::new(dir.path().into()).read_tabs().unwrap();
+    let tabs = ["README.md", "src/main.rs"].map(|file| OpenTab::File(file.into()));
+    let first = TabRow {
+        tabs: tabs.into(),
+        selected: Some(1),
+        preview: None,
+        pages: vec![0],
+    };
+    let tabs = OpenTabs {
+        first,
+        ..OpenTabs::default()
+    };
+    let worktree = "harbor".into();
+    assert_eq!(read, [WorktreeTabs { worktree, tabs }]);
 }

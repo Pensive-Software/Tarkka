@@ -33,7 +33,7 @@ use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Subscription, Task,
     Window, actions, div, prelude::*,
 };
-use model::{Checkout, FileKey, Finished, Load, Notice, ProjectId, Projects, Source};
+use model::{Checkout, FileKey, Finished, Load, Notice, OpenPanel, ProjectId, Projects, Source};
 use strum::VariantArray;
 use theme::Dp;
 
@@ -95,6 +95,26 @@ pub enum Panel {
     Files,
     Changes,
     PullRequests,
+}
+
+impl From<OpenPanel> for Panel {
+    fn from(panel: OpenPanel) -> Self {
+        match panel {
+            OpenPanel::Files => Panel::Files,
+            OpenPanel::Changes => Panel::Changes,
+            OpenPanel::PullRequests => Panel::PullRequests,
+        }
+    }
+}
+
+impl From<Panel> for OpenPanel {
+    fn from(panel: Panel) -> Self {
+        match panel {
+            Panel::Files => OpenPanel::Files,
+            Panel::Changes => OpenPanel::Changes,
+            Panel::PullRequests => OpenPanel::PullRequests,
+        }
+    }
 }
 
 impl Panel {
@@ -428,6 +448,14 @@ impl ProjectView {
 
     fn on_new_file(&mut self, _: &NewFile, window: &mut Window, cx: &mut Context<Self>) {
         self.new_file(window, cx);
+    }
+
+    /// Shows the panel that did when the worktree last showed.
+    pub(crate) fn show_remembered_panel(&mut self, cx: &mut Context<Self>) {
+        let projects = self.worktree.projects.read(cx);
+        if let Some(tabs) = projects.remembered_tabs(&self.worktree.path) {
+            self.show_panel(tabs.panel.into(), cx);
+        }
     }
 
     /// Pull requests answer with a notice instead where there's no forge to read them from.

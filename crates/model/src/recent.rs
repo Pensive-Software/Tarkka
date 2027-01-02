@@ -3,6 +3,7 @@
 use std::{fmt::Debug, path::PathBuf, time::SystemTime};
 
 use anyhow::Result;
+use gpui::SharedString;
 use serde::{Deserialize, Serialize};
 
 /// A project as remembered: its repository, the worktree last shown, and when.
@@ -14,11 +15,13 @@ pub struct RecentProject {
     pub opened: SystemTime,
 }
 
-/// The files open in a worktree's main view.
+/// The tabs open in a worktree's main view, and the panel beside them.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpenTabs {
     #[serde(default)]
     pub unpicked: Unpicked,
+    #[serde(default)]
+    pub panel: OpenPanel,
     /// The left or top half's, or the only ones.
     pub first: TabRow,
     pub split: Option<TabSplit>,
@@ -28,22 +31,50 @@ pub struct OpenTabs {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Unpicked {
-    /// There's no reason to, so it shows the selected file if there is one.
+    /// There's no reason to, so it shows the selected tab if there is one.
     #[default]
+    // Tarkka 0.1.5 wrote this for a page, which wasn't among the tabs.
+    #[serde(alias = "left_on_page")]
     Nothing,
     /// The user closed every tab.
     ClosedAll,
-    /// A page of changes showed in place of the selected file.
-    LeftOnPage,
     /// The README opened by itself. The changes take its place once their panel shows.
     OnReadme,
 }
 
-/// A row of tabs. Each index is into `files`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OpenPanel {
+    #[default]
+    Files,
+    Changes,
+    PullRequests,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum OpenTab {
+    /// An uncommitted one, relative to the worktree.
+    File(PathBuf),
+    Page {
+        page: PageOf,
+    },
+}
+
+/// What a page shows every change of.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PageOf {
+    Uncommitted,
+    /// By its SHA in full.
+    Commit(SharedString),
+}
+
+/// A row of tabs. Each index is into `tabs`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TabRow {
-    /// Uncommitted ones, relative to the worktree.
-    pub files: Vec<PathBuf>,
+    #[serde(rename = "files")]
+    pub tabs: Vec<OpenTab>,
     /// The one used last.
     pub selected: Option<usize>,
     /// The one the next file opened takes the place of.
